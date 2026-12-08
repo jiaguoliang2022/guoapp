@@ -598,7 +598,19 @@ class ExplorePageState extends State<ExplorePage> {
         onDetail: () => _open(drama),
       );
     }
-    if (explore.featuredIn(tab) case final drama?) {
+    if (explore.featuredsIn(tab) case final featureds
+        when featureds.isNotEmpty) {
+      void play(Drama drama) => _open(drama, autoplay: true);
+      void detail(Drama drama) => _open(drama);
+      if (AppScope.formFactorOf(context) == FormFactor.phone) {
+        return _HeroCarousel(
+          key: ValueKey(('carousel', tab.id)),
+          dramas: featureds,
+          onPlay: play,
+          onDetail: detail,
+        );
+      }
+      final drama = featureds.first;
       return ExploreHero(
         key: ValueKey(('featured', drama.id)),
         drama: drama,
@@ -608,11 +620,84 @@ class ExplorePageState extends State<ExplorePage> {
           if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
         ].join(' · '),
         action: tr('立即观看'),
-        onPlay: () => _open(drama, autoplay: true),
-        onDetail: () => _open(drama),
+        onPlay: () => play(drama),
+        onDetail: () => detail(drama),
       );
     }
     return null;
+  }
+}
+
+/// 手机首页「今日推荐」：多张全幅海报定时轮播，背景与文案分开淡入淡出，
+/// 按钮固定不动；只有一张时等价于原来的静态 hero。
+class _HeroCarousel extends StatefulWidget {
+  const _HeroCarousel({
+    super.key,
+    required this.dramas,
+    required this.onPlay,
+    required this.onDetail,
+  });
+  final List<Drama> dramas;
+  final void Function(Drama drama) onPlay;
+  final void Function(Drama drama) onDetail;
+
+  /// 每张海报停留时长。
+  static const interval = Duration(seconds: 1);
+
+  @override
+  State<_HeroCarousel> createState() => _HeroCarouselState();
+}
+
+class _HeroCarouselState extends State<_HeroCarousel> {
+  int _index = 0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _restart();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HeroCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dramas.length != widget.dramas.length ||
+        oldWidget.dramas.firstOrNull?.id != widget.dramas.firstOrNull?.id) {
+      _index = 0;
+      _restart();
+    }
+  }
+
+  void _restart() {
+    _timer?.cancel();
+    _timer = null;
+    if (widget.dramas.length < 2) return;
+    _timer = Timer.periodic(_HeroCarousel.interval, (_) {
+      if (!mounted) return;
+      setState(() => _index = (_index + 1) % widget.dramas.length);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final drama = widget.dramas[math.min(_index, widget.dramas.length - 1)];
+    return ExploreHero(
+      drama: drama,
+      kicker: tr('今日推荐'),
+      meta: [
+        if (drama.category.isNotEmpty) drama.category,
+        if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+      ].join(' · '),
+      action: tr('立即观看'),
+      onPlay: () => widget.onPlay(drama),
+      onDetail: () => widget.onDetail(drama),
+    );
   }
 }
 

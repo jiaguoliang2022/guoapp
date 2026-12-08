@@ -835,7 +835,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                         style: _text(
                           16,
                           20,
-                          selected ? Colors.white : Colors.white.withValues(alpha: .6),
+                          selected
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: .6),
                           selected ? FontWeight.w700 : FontWeight.w400,
                         ),
                       ),
@@ -900,7 +902,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                         style: _text(
                           13,
                           16,
-                          selected ? Colors.white : Colors.white.withValues(alpha: .6),
+                          selected
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: .6),
                           selected ? FontWeight.w700 : FontWeight.w400,
                         ),
                       ),
@@ -1061,9 +1065,7 @@ class _EpisodeTile extends StatelessWidget {
   Widget build(BuildContext context) => _Surface(
     focused: focused,
     scale: 1.1,
-    color: current
-        ? Colors.white
-        : Colors.white.withValues(alpha: .07),
+    color: current ? Colors.white : Colors.white.withValues(alpha: .07),
     radius: 8,
     height: _cellHeight,
     onTap: onTap,
