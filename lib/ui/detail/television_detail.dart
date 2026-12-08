@@ -756,7 +756,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           Builder(
             builder: (context) {
               final focused = _focused(_Row.actions) && _action == index;
-              final color = focused ? _focusText : const Color(0xFFF2F2F5);
+              const color = Color(0xFFF2F2F5);
               return _Surface(
                 focused: focused,
                 scale: 1.06,
@@ -835,11 +835,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                         style: _text(
                           16,
                           20,
-                          focused
-                              ? _focusText
-                              : selected
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: .6),
+                          selected ? Colors.white : Colors.white.withValues(alpha: .6),
                           selected ? FontWeight.w700 : FontWeight.w400,
                         ),
                       ),
@@ -904,11 +900,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                         style: _text(
                           13,
                           16,
-                          focused
-                              ? _focusText
-                              : selected
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: .6),
+                          selected ? Colors.white : Colors.white.withValues(alpha: .6),
                           selected ? FontWeight.w700 : FontWeight.w400,
                         ),
                       ),
@@ -1034,8 +1026,9 @@ class _Surface extends StatelessWidget {
       duration: _focusDuration,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: focused ? Colors.white : color,
+          color: color,
           borderRadius: BorderRadius.circular(radius),
+          border: focused ? Border.all(color: _accent, width: 2) : null,
           boxShadow: focused ? _focusShadow : null,
         ),
         child: SizedBox(
@@ -1068,7 +1061,9 @@ class _EpisodeTile extends StatelessWidget {
   Widget build(BuildContext context) => _Surface(
     focused: focused,
     scale: 1.1,
-    color: Colors.white.withValues(alpha: .07),
+    color: current
+        ? Colors.white
+        : Colors.white.withValues(alpha: .07),
     radius: 8,
     height: _cellHeight,
     onTap: onTap,
@@ -1081,10 +1076,8 @@ class _EpisodeTile extends StatelessWidget {
             style: _text(
               17,
               22,
-              focused
+              current
                   ? _focusText
-                  : current
-                  ? Colors.white
                   : watched
                   ? const Color(0xFF85859A)
                   : const Color(0xFFD2D2DC),

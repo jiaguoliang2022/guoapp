@@ -42,7 +42,7 @@ class PillButton extends StatelessWidget {
     final height = dense ? 36.0 : 52.0;
     final (
       Color background,
-      Color foreground,
+      Color _,
       BorderSide? side,
     ) = switch (style) {
       PillStyle.primary => (skin.primaryText, skin.background, null),
@@ -54,7 +54,12 @@ class PillButton extends StatelessWidget {
       PillStyle.chip => (skin.chipFill, skin.chipText, null),
     };
     final enabled = onPressed != null;
-    final fg = enabled ? foreground : foreground.withValues(alpha: 0.4);
+    // 通用规则：胶囊文字按实际底色明暗自动反色，浅底给深字、深底给白字。
+    final solid = Color.alphaBlend(background, Theme.of(context).colorScheme.surface);
+    final auto = ThemeData.estimateBrightnessForColor(solid) == Brightness.dark
+        ? Colors.white
+        : const Color(0xFF0B0B0F);
+    final fg = enabled ? auto : auto.withValues(alpha: 0.4);
     final radius = BorderRadius.circular(999);
     return Opacity(
       opacity: enabled ? 1 : 0.7,
