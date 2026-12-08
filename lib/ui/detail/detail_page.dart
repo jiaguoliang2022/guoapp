@@ -23,6 +23,7 @@ import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/follow_button.dart';
+import '../theme/chip_ink.dart';
 import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/pull_refresh.dart';
@@ -1713,8 +1714,8 @@ class _EpisodeCell extends StatelessWidget {
     final skin = appSkinOf(context);
     final dark = theme.brightness == Brightness.dark;
     final radius = BorderRadius.circular(metrics.cellRadius);
-    final inverseFill = dark ? Colors.white : const Color(0xFF141416);
-    final inverseText = dark ? const Color(0xFF0B0B0F) : Colors.white;
+    final inverseFill = dark ? chipInkLight : const Color(0xFF141416);
+    final inverseText = inkOn(inverseFill, theme.colorScheme.surface);
     final style = TextStyle(
       fontSize: named && metrics.columns == 0 ? 14 : metrics.cellText,
       fontWeight: current

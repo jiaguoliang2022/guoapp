@@ -9,13 +9,13 @@ import '../../content_translation.dart';
 import '../../drama_details.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../theme/chip_ink.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/translated_text.dart';
 import 'poster_glow.dart';
 
 const _background = Color(0xFF101015);
 const _accent = Color(0xFF8C7BFF);
-const _focusText = Color(0xFF121216);
 const _scoreColor = Color(0xFFF5C451);
 const _inset = 48.0;
 const _columns = 10;
@@ -1079,7 +1079,7 @@ class _EpisodeTile extends StatelessWidget {
               17,
               22,
               current
-                  ? _focusText
+                  ? inkOn(Colors.white, Theme.of(context).colorScheme.surface)
                   : watched
                   ? const Color(0xFF85859A)
                   : const Color(0xFFD2D2DC),

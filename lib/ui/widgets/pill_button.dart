@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_skin.dart';
+import '../theme/chip_ink.dart';
 
 enum PillStyle {
   /// 白底反色：全屏只有一个，用于最主要的动作（播放 / 登录 / 应用筛选）。
@@ -51,21 +52,14 @@ class PillButton extends StatelessWidget {
     };
     final enabled = onPressed != null;
     // 通用规则：胶囊文字按实际底色明暗自动反色，浅底给深字、深底给白字。
-    final solid = Color.alphaBlend(
-      background,
-      Theme.of(context).colorScheme.surface,
-    );
-    final auto = ThemeData.estimateBrightnessForColor(solid) == Brightness.dark
-        ? Colors.white
-        : const Color(0xFF0B0B0F);
-    final fg = enabled ? auto : auto.withValues(alpha: 0.4);
+    // 底色原样保留（半透明玻璃底不会被写成实心白），字色与最终呈现色算对比度。
+    final ink = chipInk(context, background);
+    final fg = enabled ? ink.text : ink.text.withValues(alpha: 0.4);
     final radius = BorderRadius.circular(999);
     return Opacity(
       opacity: enabled ? 1 : 0.7,
       child: Material(
-        color: style == PillStyle.chip
-            ? background.withValues(alpha: enabled ? 1 : 0.5)
-            : background,
+        color: ink.fill,
         shape: RoundedRectangleBorder(
           borderRadius: radius,
           side: side ?? BorderSide.none,
