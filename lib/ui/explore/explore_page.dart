@@ -535,7 +535,7 @@ class ExplorePageState extends State<ExplorePage> {
                 inset,
                 8,
                 inset,
-                television ? 27 : 16,
+                television ? 27 : (phone ? 96 : 16),
               ),
               sliver: SliverToBoxAdapter(child: FeedFooter(feed: feed)),
             ),

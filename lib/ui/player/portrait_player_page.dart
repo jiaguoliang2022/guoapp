@@ -753,18 +753,43 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         Positioned(
           key: const ValueKey('episodes'),
           left: left + 16,
-          right: right + (widget.onFullscreen == null ? 16 : 68),
+          right: right + (widget.onFullscreen == null ? 128 : 184),
           bottom: bottom + 16,
-          height: 44,
+          height: 48,
           child: _chrome(_episodeStrip()),
+        ),
+        Positioned(
+          key: const ValueKey('settings'),
+          right: right + (widget.onFullscreen == null ? 72 : 128),
+          bottom: bottom + 16,
+          width: 48,
+          height: 48,
+          child: _chrome(
+            IconButton(
+              onPressed: () {
+                setState(_wake);
+                unawaited(_openSettings());
+              },
+              icon: const Icon(Icons.tune_rounded),
+              color: Colors.white,
+              tooltip: tr('播放设置'),
+              style: IconButton.styleFrom(
+                backgroundColor: Colors.white.withValues(alpha: .10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24),
+                  side: BorderSide(color: Colors.white.withValues(alpha: .18)),
+                ),
+              ),
+            ),
+          ),
         ),
         if (widget.onFullscreen case final onFullscreen?)
           Positioned(
             key: const ValueKey('fullscreen'),
             right: right + 16,
             bottom: bottom + 16,
-            width: 44,
-            height: 44,
+            width: 48,
+            height: 48,
             child: _chrome(
               IconButton(
                 onPressed: () {
@@ -775,9 +800,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 color: Colors.white,
                 tooltip: tr('全屏'),
                 style: IconButton.styleFrom(
-                  backgroundColor: Colors.white.withValues(alpha: .14),
+                  backgroundColor: Colors.white.withValues(alpha: .10),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(24),
+                    side: BorderSide(
+                      color: Colors.white.withValues(alpha: .18),
+                    ),
                   ),
                 ),
               ),
@@ -1061,8 +1089,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     final count = _session.detail.episodes.length;
     final status = _status(drama);
     return Material(
-      color: Colors.white.withValues(alpha: .14),
-      borderRadius: BorderRadius.circular(12),
+      color: Colors.white.withValues(alpha: .10),
+      borderRadius: BorderRadius.circular(24),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _openEpisodes,

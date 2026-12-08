@@ -26,6 +26,7 @@ const _rowExtent = _cellHeight + _rowGap;
 const _focusDuration = Duration(milliseconds: 150);
 const _focusShadow = [
   BoxShadow(color: Color(0x80000000), blurRadius: 22, offset: Offset(0, 8)),
+  BoxShadow(color: Color(0x668C7BFF), spreadRadius: 4),
 ];
 final _arrows = {
   LogicalKeyboardKey.arrowUp,
@@ -498,7 +499,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         child: ValueListenableBuilder(
           valueListenable: contentTranslation.active,
           builder: (_, translating, _) =>
-              SizedBox(height: translating ? 264 : 225, child: _header()),
+              SizedBox(height: translating ? 296 : 256, child: _header()),
         ),
       ),
       if (_seasoned)
@@ -596,16 +597,16 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: _text(
-                  32,
-                  40,
+                  38,
+                  46,
                   Colors.white,
                   FontWeight.w700,
-                ).copyWith(letterSpacing: 1),
+                ).copyWith(letterSpacing: 0.6),
               ),
               TranslatedText(
                 drama.title,
                 maxLines: 1,
-                style: _text(16, 24, const Color(0xFFC9C9D3)),
+                style: _text(18, 26, const Color(0xFFC9C9D3)),
               ),
               const SizedBox(height: 6),
               Text.rich(
@@ -620,7 +621,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: _text(14, 20, const Color(0xFFA9A9B6)),
+                style: _text(17, 24, const Color(0xFFA9A9B6)),
               ),
               if (drama.tags.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -672,13 +673,13 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           drama.description,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: _text(14, 22, const Color(0xFFB9B9C4)),
+                          style: _text(18, 28, const Color(0xFFB9B9C4)),
                         ),
                         Text(
                           translation,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: _text(14, 22, const Color(0xFFB9B9C4)),
+                          style: _text(18, 28, const Color(0xFFB9B9C4)),
                         ),
                       ],
                     ),
@@ -686,7 +687,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       drama.description,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: _text(14, 22, const Color(0xFFB9B9C4)),
+                      style: _text(18, 28, const Color(0xFFB9B9C4)),
                     ),
                   ),
                 ),
