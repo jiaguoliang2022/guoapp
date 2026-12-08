@@ -16,7 +16,7 @@ ENVIRONMENT_DEFINES = [
 
 class AppBuild:
     slug = 'guoapp'
-    display_name = '小果影视'
+    display_name = '糖果'
 
     @property
     def bundle_identifier(self):

@@ -1,4 +1,4 @@
-"""生成小果影视的下载站（GitHub Pages）与内置更新清单。
+"""生成糖果的下载站（GitHub Pages）与内置更新清单。
 
 产物：
   dist-pages/index.html   下载页
@@ -152,7 +152,7 @@ def render_latest(release: dict) -> str:
   <div class="hero-head">
     <span class="pulse"></span>已同步最新版本
   </div>
-  <h1>小果影视</h1>
+  <h1>糖果</h1>
   <p class="tagline">短剧客户端 · 全平台安装包下载</p>
   <div class="version-row">
     <strong>{html.escape(version)}</strong>
@@ -224,7 +224,7 @@ PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>小果影视 · 安装包下载</title>
+<title>糖果 · 安装包下载</title>
 <style>
 :root {
   color-scheme: dark;

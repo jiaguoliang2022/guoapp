@@ -760,6 +760,7 @@ class SettingsSection extends StatelessWidget {
         children: [
           SettingsTile(
             title: appName,
+            subtitle: appTagline,
             value: version.isEmpty ? tr('版本未知') : tr('版本 {0}', [version]),
           ),
           const _UpdateCheckTile(),

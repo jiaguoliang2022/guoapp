@@ -2,6 +2,21 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.1.6+129
+
+- 品牌更换为「糖果 / Candy」：应用内名称、安卓桌面名、iOS/macOS/Windows 显示名统一改为糖果，电视版显示「糖果TV」，设置关于页增加副标题「随便看，随手追」。
+- 全新糖果图标：方图切出安卓自适应图标（含单色层）、iOS 全尺寸 AppIcon、macOS 图标集、Windows ico 与 Linux png。
+- 启动页换成深紫底 + 居中糖果标：安卓 LaunchTheme、iOS LaunchScreen 同步，浅色系统下也不再白屏闪一下。
+- 安卓包名改为 `com.jiaguoliang.candy`，与旧版共存安装，互不覆盖（旧版数据不会自动迁移，需要先在旧版导出备份再导入）。
+
+## 2.1.6+129
+
+- 品牌改名：中文名「糖果」，英文名 Candy，副标题「随便看，随手追」；桌面图标、启动页、关于页、电视版名称同步换成糖果。
+- 新图标使用上传的彩虹糖果方图，按各端尺寸重新生成：安卓 mipmap/自适应图标/单色图标、iOS AppIcon 全尺寸、macOS 图标集、Windows ico、Linux png；安卓电视横幅改用深色糖果横图。
+- 启动页换成深色底 + 居中糖果标：安卓 LaunchTheme 的 windowBackground 指向新 launch_background，iOS LaunchScreen 背景改深色并替换 LaunchImage，冷启动不再先白一下。
+- 关于页标题改为「糖果」并加副标题「随便看，随手追」。
+- 包名从 `com.jiaguoliang.guoapp` 改为 `com.jiaguoliang.candy`：这是一个新应用，不能覆盖安装旧版，需要单独装一次；签名与更新链路不变。
+
 ## 2.1.5+128
 
 - 首页全幅剧照的底部遮罩加重：剧照自带的片名文字被压暗，不再和界面大标题叠字；正文区渐变过渡更早开始，白字始终落在足够暗的底上。

@@ -37,7 +37,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        manifestPlaceholders["appLabel"] = "小果影视"
+        manifestPlaceholders["appLabel"] = "糖果"
         manifestPlaceholders["appBanner"] = "@drawable/tv_banner"
     }
 
@@ -47,11 +47,11 @@ android {
     productFlavors {
         create("mobile") {
             dimension = "device"
-            manifestPlaceholders["appLabel"] = "小果影视"
+            manifestPlaceholders["appLabel"] = "糖果"
         }
         create("tv") {
             dimension = "device"
-            manifestPlaceholders["appLabel"] = "小果影视TV"
+            manifestPlaceholders["appLabel"] = "糖果TV"
         }
     }
 
