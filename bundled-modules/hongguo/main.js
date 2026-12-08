@@ -3161,12 +3161,14 @@ function searchVideo(page, keyword) {
 function search(page, query) {
   page = Math.max(page, 1);
   const keyword = searchKeyword(query);
-  let audio = null;
-  let audioError = null;
-  try {
-    audio = searchAudio(page, query, Date.now() + audioSearchTimeoutMs);
-  } catch (error) {
-    audioError = error;
+  const phaseKey = "searchAudioPhase:" + keyword;
+  if (page === 1) {
+    host.cacheSet(phaseKey, null, 0);
+  }
+  const phase = page > 1 ? cacheRead(phaseKey) : null;
+  if (phase !== null && page > phase.videoEnd) {
+    const audio = searchAudio(page - phase.videoEnd + 1, query, Date.now() + audioSearchTimeoutMs);
+    return { items: audio.items, hasMore: audio.hasMore, warning: "" };
   }
   let video = null;
   let videoError = null;
@@ -3175,8 +3177,24 @@ function search(page, query) {
   } catch (error) {
     videoError = error;
   }
+  if (video !== null && video.hasMore) {
+    return { items: video.items, hasMore: true, warning: video.warning };
+  }
+  if (video === null && page > 1) {
+    throw videoError;
+  }
+  let audio = null;
+  let audioError = null;
+  try {
+    audio = searchAudio(1, query, Date.now() + audioSearchTimeoutMs);
+  } catch (error) {
+    audioError = error;
+  }
   if (video === null && audio === null) {
     throw videoError;
+  }
+  if (video !== null && audio !== null) {
+    cacheWrite(phaseKey, { videoEnd: page }, 30 * minuteMs);
   }
   const warnings = [];
   if (video !== null && video.warning !== "") {
@@ -3190,7 +3208,7 @@ function search(page, query) {
   }
   return {
     items: (video === null ? [] : video.items).concat(audio === null ? [] : audio.items),
-    hasMore: (video !== null && video.hasMore) || (audio !== null && audio.hasMore),
+    hasMore: audio !== null && audio.hasMore,
     warning: warnings.join("；"),
   };
 }
