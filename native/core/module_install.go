@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -370,4 +372,53 @@ func readPackageFile(file *zip.File, limit int) ([]byte, error) {
 		return nil, fmt.Errorf("%s 超过 %d KB", path.Base(file.Name), limit>>10)
 	}
 	return data, nil
+}
+
+// exportModule 返回模块的清单与脚本原文，供客户端导出成可再次安装的模块包，
+// 或与在线版本做逐行对比。先查已安装目录，再回退到随包内置的版本。
+func (engine *nativeEngine) exportModule(source string) (map[string]any, error) {
+	if source == "" || !filepath.IsLocal(source) || filepath.Base(source) != source || strings.HasPrefix(source, ".") {
+		return nil, errors.New("模块标识无效")
+	}
+	directory := filepath.Join(engine.downloader.moduleRoot(), source)
+	raw, err := os.ReadFile(filepath.Join(directory, moduleManifest))
+	code, codeErr := os.ReadFile(filepath.Join(directory, moduleEntry))
+	if err != nil || codeErr != nil {
+		bundled, failures := readBundledModules()
+		item, ok := bundled[source]
+		if !ok {
+			if len(failures) > 0 {
+				return nil, failures[0]
+			}
+			return nil, errors.New("模块不存在")
+		}
+		raw, code = item.raw, item.code
+	}
+	var manifest ModuleManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return nil, fmt.Errorf("%s 无法解析：%w", moduleManifest, err)
+	}
+	return map[string]any{
+		"id":       manifest.ID,
+		"name":     manifest.Name,
+		"version":  manifest.Version,
+		"manifest": string(raw),
+		"code":     string(code),
+	}, nil
+}
+
+// exportModulePackage 把 prepareModule 暂存的原始安装包返回给客户端，
+// 用于把在线模块直接下载到设备目录而不安装。
+func (engine *nativeEngine) exportModulePackage(token string) (map[string]any, error) {
+	if !modulePackageToken.MatchString(token) {
+		return nil, errors.New("安装包已失效，请重新下载")
+	}
+	raw, err := os.ReadFile(filepath.Join(engine.cacheDirectory, modulePackageFolder, token+".zip"))
+	if err != nil {
+		return nil, errors.New("安装包已失效，请重新下载")
+	}
+	return map[string]any{
+		"name": base64.StdEncoding.EncodeToString(raw),
+		"size": len(raw),
+	}, nil
 }

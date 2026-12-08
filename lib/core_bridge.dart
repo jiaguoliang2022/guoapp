@@ -252,6 +252,10 @@ abstract class AppRepository {
   Future<void> uninstallModule(String id) async =>
       throw AppFailure(tr('当前环境不支持卸载模块'));
   Future<bool> updateBundledModules() async => false;
+  Future<ModuleCode> moduleCode(String id) async =>
+      throw AppFailure(tr('当前环境不支持导出模块'));
+  Future<List<int>> modulePackageBytes(String token) async =>
+      throw AppFailure(tr('当前环境不支持下载模块'));
   Map<String, int> missingSourceDownloads() => const {};
   Future<List<String>> suggestions(String source, String query) async =>
       const [];
@@ -1145,6 +1149,24 @@ class NativeRepository extends AppRepository {
     _adminPermission();
     final result = await _call({'action': 'uninstallModule', 'source': id});
     _installSources(result['sources']);
+  }
+
+  @override
+  Future<ModuleCode> moduleCode(String id) async {
+    _adminPermission();
+    return ModuleCode.fromJson(
+      await _call({'action': 'exportModule', 'source': id}),
+    );
+  }
+
+  @override
+  Future<List<int>> modulePackageBytes(String token) async {
+    _adminPermission();
+    final result = await _call({
+      'action': 'exportModulePackage',
+      'token': token,
+    });
+    return base64Decode(result['name'] as String? ?? '');
   }
 
   @override

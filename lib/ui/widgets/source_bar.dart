@@ -48,27 +48,35 @@ class SourceBar extends StatelessWidget {
       onPressed: onOpenSearch,
     );
     return switch (form) {
-      FormFactor.phone || FormFactor.pad => PageHeader(
-        title: source,
-        actions: [...leading, switcher, search, ...actions],
+      FormFactor.phone || FormFactor.pad => Builder(
+        builder: (anchor) => PageHeader(
+          title: source,
+          titleTooltip: tr('点击切换站源'),
+          onTitleTap: () => onSwitchSource(anchor),
+          actions: [...leading, switcher, search, ...actions],
+        ),
       ),
-      FormFactor.window => PageHeader(
-        title: source,
-        actions: [
-          ...leading,
-          switcher,
-          const SizedBox(width: 4),
-          _RecentSearchField(
-            width: MediaQuery.sizeOf(context).width >= 900 ? 320 : 240,
-            hint: hint,
-            controller: searchController,
-            recent: recentSearches,
-            onSubmitted: onSearchSubmitted,
-            onForget: onForgetSearch,
-          ),
-          const SizedBox(width: 4),
-          ...actions,
-        ],
+      FormFactor.window => Builder(
+        builder: (anchor) => PageHeader(
+          title: source,
+          titleTooltip: tr('点击切换站源'),
+          onTitleTap: () => onSwitchSource(anchor),
+          actions: [
+            ...leading,
+            switcher,
+            const SizedBox(width: 4),
+            _RecentSearchField(
+              width: MediaQuery.sizeOf(context).width >= 900 ? 320 : 240,
+              hint: hint,
+              controller: searchController,
+              recent: recentSearches,
+              onSubmitted: onSearchSubmitted,
+              onForget: onForgetSearch,
+            ),
+            const SizedBox(width: 4),
+            ...actions,
+          ],
+        ),
       ),
       FormFactor.television => SizedBox(
         height: 48,
@@ -77,9 +85,15 @@ class SourceBar extends StatelessWidget {
           children: [
             ?televisionLeading,
             const Spacer(),
-            Text(
-              source,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            GestureDetector(
+              onTap: () => onSwitchSource(context),
+              child: Text(
+                source,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
             switcher,
             search,

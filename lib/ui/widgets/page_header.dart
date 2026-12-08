@@ -3,9 +3,17 @@ import 'package:flutter/material.dart';
 import '../app_scope.dart';
 
 class PageHeader extends StatelessWidget {
-  const PageHeader({super.key, required this.title, this.actions = const []});
+  const PageHeader({
+    super.key,
+    required this.title,
+    this.actions = const [],
+    this.onTitleTap,
+    this.titleTooltip,
+  });
   final String title;
   final List<Widget> actions;
+  final VoidCallback? onTitleTap;
+  final String? titleTooltip;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -17,13 +25,25 @@ class PageHeader extends StatelessWidget {
           Expanded(
             child: Semantics(
               header: true,
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
+              button: onTitleTap != null,
+              child: Tooltip(
+                message: titleTooltip ?? '',
+                child: InkWell(
+                  onTap: onTitleTap,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 2,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.headlineMedium
+                          ?.copyWith(fontSize: 28, fontWeight: FontWeight.w800),
+                    ),
+                  ),
                 ),
               ),
             ),

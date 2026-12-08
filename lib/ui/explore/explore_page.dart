@@ -642,7 +642,7 @@ class _HeroCarousel extends StatefulWidget {
   final void Function(Drama drama) onDetail;
 
   /// 每张海报停留时长。
-  static const interval = Duration(seconds: 1);
+  static const interval = Duration(seconds: 5);
 
   @override
   State<_HeroCarousel> createState() => _HeroCarouselState();

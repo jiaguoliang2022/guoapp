@@ -16,6 +16,7 @@ import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
 import 'lan_transfer_dialog.dart';
+import 'module_export.dart';
 import 'module_install.dart';
 import '../settings/source_account_view.dart';
 import '../widgets/bar_button.dart';
@@ -322,6 +323,59 @@ class _ModulesPageState extends State<ModulesPage>
     _show(tr('{0} 已卸载', [module.name]));
   });
 
+  Future<void> _export(SourceModule module) => _run(() async {
+    final path = await exportModuleArchive(_repository, module);
+    if (!mounted) return;
+    await _showArchivePath(tr('已导出 {0}', [module.name]), path);
+  });
+
+  Future<void> _download(ModuleIndexEntry entry) => _run(() async {
+    final path = await downloadModuleArchive(_repository, entry);
+    if (!mounted) return;
+    await _showArchivePath(tr('已下载 {0}', [entry.name]), path);
+  });
+
+  Future<void> _showArchivePath(String title, String path) => showDialog<void>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      title: Text(title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(tr('模块包已保存到固定目录：')),
+          const SizedBox(height: 8),
+          SelectableText(path),
+          const SizedBox(height: 12),
+          Text(
+            tr('可以直接拷到另一台手机或电视，用「选择本地文件」安装，也可用来和在线版本比对。'),
+            style: Theme.of(dialog).textTheme.bodySmall,
+          ),
+        ],
+      ),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            autofocus: true,
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: path));
+              Navigator.pop(dialog);
+            },
+            child: Text(tr('复制路径')),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(tr('好')),
+          ),
+        ),
+      ],
+    ),
+  );
+
   Future<void> _toggle(SourceModule module, bool value) {
     final repository = _repository;
     return saveSetting(context, () async {
@@ -341,7 +395,14 @@ class _ModulesPageState extends State<ModulesPage>
 
   Future<void> _details(SourceModule module) => showDialog<void>(
     context: context,
-    builder: (_) => _ModuleDialog(module: module, install: false),
+    builder: (dialog) => _ModuleDialog(
+      module: module,
+      install: false,
+      onExport: () {
+        Navigator.pop(dialog);
+        _export(module);
+      },
+    ),
   );
 
   Future<void> _menu(SourceModule module, ModuleIndexEntry? update) =>
@@ -363,6 +424,10 @@ class _ModulesPageState extends State<ModulesPage>
                       _installIndexed(update);
                     }
                   : null,
+              onExport: () {
+                Navigator.pop(menu);
+                _export(module);
+              },
               onUninstall: enabled
                   ? () async {
                       if (!await _confirmUninstall(module) || !menu.mounted) {
@@ -424,6 +489,148 @@ class _ModulesPageState extends State<ModulesPage>
         ),
     ],
   );
+
+  Future<void> _compare() async {
+    setState(() => _busy = true);
+    try {
+      final index = await _repository.moduleIndex();
+      final modules = await _repository.modules();
+      if (!mounted) return;
+      setState(() {
+        _index = index;
+        _modules = modules;
+        _indexError = null;
+      });
+      final latest = <String, ModuleIndexEntry>{};
+      for (final entry in index.entries) {
+        final current = latest[entry.id];
+        if (current == null ||
+            isNewerModuleVersion(entry.version, current.version)) {
+          latest[entry.id] = entry;
+        }
+      }
+      final local = {for (final module in modules) module.id: module};
+      final added = [
+        for (final entry in latest.values)
+          if (!local.containsKey(entry.id)) entry,
+      ];
+      final removed = [
+        for (final module in modules)
+          if (!latest.containsKey(module.id)) module,
+      ];
+      final changed = [
+        for (final module in modules)
+          if (latest[module.id] case final entry?)
+            if (entry.version != module.version)
+              (local: module, online: entry),
+      ];
+      final same = modules.length - removed.length - changed.length;
+      await showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(tr('在线与本地模块对比')),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    tr('在线 {0} 个，本地 {1} 个，版本一致 {2} 个', [
+                      latest.length,
+                      modules.length,
+                      same < 0 ? 0 : same,
+                    ]),
+                  ),
+                  if (index.warning.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      index.warning,
+                      style: TextStyle(
+                        color: Theme.of(dialog).colorScheme.error,
+                      ),
+                    ),
+                  ],
+                  _CompareGroup(
+                    title: tr('在线新增（本地没有）'),
+                    empty: tr('没有新增模块'),
+                    lines: [
+                      for (final entry in added)
+                        '${entry.name} · ${entry.version} · ${entry.id}',
+                    ],
+                  ),
+                  _CompareGroup(
+                    title: tr('在线已移除（本地还有）'),
+                    empty: tr('在线仓库里的模块都在'),
+                    lines: [
+                      for (final module in removed)
+                        '${module.name} · ${module.version} · ${module.id}',
+                    ],
+                  ),
+                  _CompareGroup(
+                    title: tr('版本不同'),
+                    empty: tr('版本都一致'),
+                    lines: [
+                      for (final pair in changed)
+                        '${pair.local.name} · 本地 ${pair.local.version} → 在线 ${pair.online.version}',
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            FocusRing(
+              radius: 20,
+              child: TextButton(
+                onPressed: () {
+                  Navigator.pop(dialog);
+                  _downloadMissing(added);
+                },
+                child: Text(tr('下载新增模块')),
+              ),
+            ),
+            FocusRing(
+              radius: 20,
+              child: FilledButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(dialog),
+                child: Text(tr('关闭')),
+              ),
+            ),
+          ],
+        ),
+      );
+    } catch (failure) {
+      _show('$failure');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _downloadMissing(List<ModuleIndexEntry> entries) async {
+    if (entries.isEmpty) {
+      _show(tr('没有需要下载的模块'));
+      return;
+    }
+    setState(() => _busy = true);
+    final saved = <String>[];
+    try {
+      for (final entry in entries) {
+        saved.add(await downloadModuleArchive(_repository, entry));
+      }
+    } catch (failure) {
+      _show('$failure');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (saved.isEmpty || !mounted) return;
+    await _showArchivePath(
+      tr('已下载 {0} 个模块包', [saved.length]),
+      saved.join('\n'),
+    );
+  }
 
   Widget _installedTab() {
     final modules = switch (_modules) {
@@ -521,6 +728,7 @@ class _ModulesPageState extends State<ModulesPage>
             entry: entry,
             records: missing[entry.id],
             onInstall: enabled ? () => _installIndexed(entry) : null,
+            onDownload: enabled ? () => _download(entry) : null,
           ),
     ]);
   }
@@ -558,6 +766,12 @@ class _ModulesPageState extends State<ModulesPage>
       ),
     ]);
   }
+
+  Widget _compareButton() => BarButton(
+    icon: Icons.compare_arrows_rounded,
+    tooltip: tr('对比在线与本地'),
+    onPressed: _busy ? null : _compare,
+  );
 
   Widget? _refreshButton() => _tabs.index == 1
       ? BarButton(
@@ -711,6 +925,7 @@ class _ModulesPageState extends State<ModulesPage>
                   ),
                 ),
               ),
+              _compareButton(),
               ?_refreshButton(),
             ],
           ),
@@ -766,7 +981,11 @@ class _ModulesPageState extends State<ModulesPage>
         : Scaffold(
             appBar: AppBar(
               title: Text(tr('模块')),
-              actions: [?_refreshButton(), const SizedBox(width: 8)],
+              actions: [
+                _compareButton(),
+                ?_refreshButton(),
+                const SizedBox(width: 8),
+              ],
               bottom: PreferredSize(
                 preferredSize: const Size.fromHeight(48),
                 child: _tabBar(),
@@ -1019,10 +1238,12 @@ class _IndexCard extends StatelessWidget {
     required this.entry,
     required this.records,
     required this.onInstall,
+    this.onDownload,
   });
   final ModuleIndexEntry entry;
   final String? records;
   final VoidCallback? onInstall;
+  final VoidCallback? onDownload;
 
   @override
   Widget build(BuildContext context) {
@@ -1049,6 +1270,16 @@ class _IndexCard extends StatelessWidget {
           label: Text(tr('安装')),
         ),
       ),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: OutlinedButton.icon(
+            onPressed: onDownload,
+            icon: const Icon(Icons.save_alt_rounded, size: 18),
+            label: Text(tr('下载到本地')),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1389,9 +1620,14 @@ class _InstalledDialog extends StatelessWidget {
 }
 
 class _ModuleDialog extends StatelessWidget {
-  const _ModuleDialog({required this.module, required this.install});
+  const _ModuleDialog({
+    required this.module,
+    required this.install,
+    this.onExport,
+  });
   final SourceModule module;
   final bool install;
+  final VoidCallback? onExport;
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -1420,7 +1656,14 @@ class _ModuleDialog extends StatelessWidget {
             child: Text(module.installed ? tr('更新') : tr('安装')),
           ),
         ),
-      ] else
+      ] else ...[
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: onExport,
+            child: Text(tr('导出模块')),
+          ),
+        ),
         FocusRing(
           radius: 20,
           child: TextButton(
@@ -1429,6 +1672,7 @@ class _ModuleDialog extends StatelessWidget {
             child: Text(tr('关闭')),
           ),
         ),
+      ],
     ],
   );
 }
@@ -1442,6 +1686,7 @@ class _ModuleMenu extends StatelessWidget {
     required this.admin,
     required this.onUpdate,
     required this.onUninstall,
+    this.onExport,
   });
   final SourceModule module;
   final ModuleIndexEntry? update;
@@ -1450,6 +1695,7 @@ class _ModuleMenu extends StatelessWidget {
   final bool admin;
   final VoidCallback? onUpdate;
   final VoidCallback? onUninstall;
+  final VoidCallback? onExport;
 
   @override
   Widget build(BuildContext context) {
@@ -1486,6 +1732,14 @@ class _ModuleMenu extends StatelessWidget {
               label: Text(tr('更新')),
             ),
           ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton.tonalIcon(
+            onPressed: onExport,
+            icon: const Icon(Icons.save_alt_rounded),
+            label: Text(tr('导出')),
+          ),
+        ),
         FocusRing(
           radius: 20,
           child: FilledButton.tonalIcon(
@@ -1580,6 +1834,38 @@ class _Note extends StatelessWidget {
         color: Theme.of(context).colorScheme.onSurfaceVariant,
         height: 1.6,
       ),
+    ),
+  );
+}
+
+
+class _CompareGroup extends StatelessWidget {
+  const _CompareGroup({
+    required this.title,
+    required this.empty,
+    required this.lines,
+  });
+  final String title;
+  final String empty;
+  final List<String> lines;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        if (lines.isEmpty)
+          Text(empty, style: Theme.of(context).textTheme.bodySmall)
+        else
+          for (final line in lines)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(line),
+            ),
+      ],
     ),
   );
 }
