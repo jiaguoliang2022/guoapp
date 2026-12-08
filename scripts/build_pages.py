@@ -60,7 +60,18 @@ def api(path: str) -> object:
 
 def releases() -> list[dict]:
     data = api("/releases?per_page=40")
-    return [item for item in data if not item.get("draft")]
+    items = [item for item in data if not item.get("draft")]
+    # GitHub 的列表顺序偶发把新 Release 排到中间，按语义版本自己排序，避免清单回落旧版。
+    return sorted(items, key=release_key, reverse=True)
+
+
+def release_key(release: dict) -> tuple[int, ...]:
+    text = f"{release.get('name') or ''} {release.get('tag_name') or ''}"
+    match = re.search(r"\d+\.\d+\.\d+(?:\+\d+)?", text)
+    if not match:
+        return (0,)
+    parts = re.split(r"[.+]", match.group(0))
+    return tuple(int(part) for part in parts if part.isdigit())
 
 
 def display(tag: str, name: str) -> str:
