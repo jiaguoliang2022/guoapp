@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' show ChangeNotifier, Uint8List, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -28,6 +29,14 @@ class AppUpdater {
 
   static Future<void> restart() async =>
       _channel.invokeMethod<void>('restart');
+
+  /// 安卓走 MediaStore 写入公共下载目录，文件管理器和电视文件管理器都能直接看到、删除。
+  static Future<String> saveArchive(Uint8List bytes, String name) async =>
+      await _channel.invokeMethod<String>('saveArchive', {
+        'name': name,
+        'data': base64Encode(bytes),
+      }) ??
+      '';
 }
 
 class UpdateDownload {

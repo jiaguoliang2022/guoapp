@@ -343,12 +343,12 @@ class _ModulesPageState extends State<ModulesPage>
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(tr('模块包已保存到固定目录：')),
+          Text(tr('模块包已保存到公共下载目录（Download/Candy/modules）：')),
           const SizedBox(height: 8),
           SelectableText(path),
           const SizedBox(height: 12),
           Text(
-            tr('可以直接拷到另一台手机或电视，用「选择本地文件」安装，也可用来和在线版本比对。'),
+            tr('这个目录用系统文件管理器就能打开、复制或删除；也可以拷到另一台手机或电视，用「选择本地文件」安装。'),
             style: Theme.of(dialog).textTheme.bodySmall,
           ),
         ],

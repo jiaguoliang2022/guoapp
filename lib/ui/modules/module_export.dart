@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../app_language.dart';
+import '../../app_updater.dart';
 import '../../core_bridge.dart';
 import '../../source_modules.dart';
 
@@ -12,19 +13,9 @@ import '../../source_modules.dart';
 /// 安卓优先写到公共存储的 Candy/modules，没有权限时退回应用外部目录，
 /// 桌面端放在应用文档目录，都不需要额外申请敏感权限。
 Future<Directory> moduleArchiveDirectory() async {
+  // 安卓正常走 MediaStore 的公共下载目录（见 saveModuleArchive），
+  // 这里只作为桌面端和保存失败时的兜底位置。
   if (Platform.isAndroid) {
-    for (final root in const ['/storage/emulated/0', '/sdcard']) {
-      final directory = Directory('$root/Candy/modules');
-      try {
-        await directory.create(recursive: true);
-        final probe = File('${directory.path}/.probe');
-        await probe.writeAsString('ok');
-        await probe.delete();
-        return directory;
-      } catch (_) {
-        continue;
-      }
-    }
     final external = await getExternalStorageDirectory();
     if (external != null) {
       final directory = Directory('${external.path}/Candy/modules');
@@ -38,6 +29,20 @@ Future<Directory> moduleArchiveDirectory() async {
   return directory;
 }
 
+/// 保存模块 zip：安卓写入 `/storage/emulated/0/Download/Candy/modules`，
+/// 这是公共下载目录，文件管理器和电视文件管理器都能直接看到并删除；
+/// 其它平台写入应用文档目录。
+Future<String> saveModuleArchive(Uint8List bytes, String name) async {
+  if (AppUpdater.supported) {
+    final path = await AppUpdater.saveArchive(bytes, name);
+    if (path.isNotEmpty) return path;
+  }
+  final directory = await moduleArchiveDirectory();
+  final file = File('${directory.path}/$name');
+  await file.writeAsBytes(bytes);
+  return file.path;
+}
+
 /// 导出已安装（或随包内置）的模块，生成可直接再次安装的 zip。
 Future<String> exportModuleArchive(
   AppRepository repository,
@@ -47,17 +52,15 @@ Future<String> exportModuleArchive(
   if (code.manifest.isEmpty || code.code.isEmpty) {
     throw AppFailure(tr('模块文件不完整，无法导出'));
   }
-  final directory = await moduleArchiveDirectory();
-  final file = File(
-    '${directory.path}/${code.id}-${code.version.isEmpty ? 'unknown' : code.version}.zip',
-  );
-  await file.writeAsBytes(
+  final name =
+      '${code.id}-${code.version.isEmpty ? 'unknown' : code.version}.zip';
+  return saveModuleArchive(
     buildStoreZip({
       'manifest.json': Uint8List.fromList(code.manifest.codeUnits),
       'main.js': Uint8List.fromList(code.code.codeUnits),
     }),
+    name,
   );
-  return file.path;
 }
 
 /// 把在线仓库里的模块直接下载成 zip，不安装、不覆盖本地版本。
@@ -71,12 +74,9 @@ Future<String> downloadModuleArchive(
   );
   final bytes = await repository.modulePackageBytes(prepared.token);
   if (bytes.isEmpty) throw AppFailure(tr('下载到的模块包为空'));
-  final directory = await moduleArchiveDirectory();
-  final file = File(
-    '${directory.path}/${entry.id}-${entry.version.isEmpty ? 'unknown' : entry.version}.zip',
-  );
-  await file.writeAsBytes(bytes);
-  return file.path;
+  final name =
+      '${entry.id}-${entry.version.isEmpty ? 'unknown' : entry.version}.zip';
+  return saveModuleArchive(Uint8List.fromList(bytes), name);
 }
 
 /// 生成不压缩的 zip（store 模式）。模块包只有两个小文本文件，
