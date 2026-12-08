@@ -1683,7 +1683,8 @@ class _GroupChip extends StatelessWidget {
     child: PillButton(
       label: label,
       dense: true,
-      style: selected ? PillStyle.chip : PillStyle.secondary,
+      // 选中态是白底反色，未选是半透明玻璃胶囊
+      style: selected ? PillStyle.primary : PillStyle.chip,
       onPressed: onPressed,
     ),
   );
@@ -1712,6 +1713,8 @@ class _EpisodeCell extends StatelessWidget {
     final skin = appSkinOf(context);
     final dark = theme.brightness == Brightness.dark;
     final radius = BorderRadius.circular(metrics.cellRadius);
+    final inverseFill = dark ? Colors.white : const Color(0xFF141416);
+    final inverseText = dark ? const Color(0xFF0B0B0F) : Colors.white;
     final style = TextStyle(
       fontSize: named && metrics.columns == 0 ? 14 : metrics.cellText,
       fontWeight: current
@@ -1720,7 +1723,7 @@ class _EpisodeCell extends StatelessWidget {
           ? FontWeight.w400
           : FontWeight.w500,
       color: current
-          ? skin.background
+          ? inverseText
           : watched
           ? skin.tertiaryText
           : skin.primaryText,
@@ -1735,7 +1738,7 @@ class _EpisodeCell extends StatelessWidget {
         ].join(tr('，')),
         excludeSemantics: true,
         child: Material(
-          color: current ? skin.primaryText : Colors.transparent,
+          color: current ? inverseFill : Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: radius,
             side: current ? BorderSide.none : BorderSide(color: skin.border),
