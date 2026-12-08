@@ -45,6 +45,7 @@ class SourceModule {
     this.capabilities = const [],
     this.adult = false,
     this.installed = false,
+    this.bundled = false,
     this.previous = '',
     this.token = '',
     this.error = '',
@@ -66,6 +67,7 @@ class SourceModule {
         .toList(),
     adult: json['adult'] == true,
     installed: json['installed'] == true,
+    bundled: json['bundled'] == true,
     previous: json['previous'] as String? ?? '',
     token: json['token'] as String? ?? '',
     error: json['error'] as String? ?? '',
@@ -80,6 +82,9 @@ class SourceModule {
   final List<String> capabilities;
   final bool adult;
   final bool installed;
+
+  /// 这个标识在安装包里自带（内置站源）。
+  final bool bundled;
   final String previous;
   final String token;
   final String error;

@@ -181,7 +181,13 @@ class _ModulesPageState extends State<ModulesPage>
       builder: (_) => _ModuleDialog(module: module, install: true),
     );
     if (accepted != true) return;
-    _show(await _applyInstall(module) ?? tr('{0} 已安装', [module.name]));
+    final warning = await _applyInstall(module);
+    if (!mounted) return;
+    _show(warning ?? tr('{0} 已安装', [module.name]));
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _InstalledDialog(module: module, warning: warning),
+    );
   }
 
   Future<String?> _applyInstall(SourceModule module) =>
@@ -281,7 +287,11 @@ class _ModulesPageState extends State<ModulesPage>
       context: context,
       builder: (context) => AlertDialog(
         title: Text(tr('卸载 {0}？', [module.name])),
-        content: Text(tr('该站源的追剧、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。')),
+        content: Text(
+          module.bundled
+              ? tr('这是内置站源：卸载后会恢复成随包内置的版本，想暂时隐藏请用站源开关。追剧、观看记录和已下载视频都会保留。')
+              : tr('该站源的追剧、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。'),
+        ),
         actions: [
           FocusRing(
             radius: 20,
@@ -1180,6 +1190,14 @@ class _ModuleDetails extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: television ? 4 : 0,
         children: [
+          if (install && module.bundled)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                tr('这是内置站源的新版本：安装会替换内置版本，卸载后会恢复随包内置的那一份。'),
+                style: TextStyle(color: theme.colorScheme.primary),
+              ),
+            ),
           ...notes,
           if (module.description.isNotEmpty)
             television
@@ -1329,6 +1347,45 @@ class _FullTextDialogState extends State<_FullTextDialog> {
       ),
     ),
   );
+}
+
+class _InstalledDialog extends StatelessWidget {
+  const _InstalledDialog({required this.module, this.warning});
+  final SourceModule module;
+  final String? warning;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text(tr('{0} 已安装', [module.name])),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
+        children: [
+          Text(tr('版本 {0} · 标识 {1}', [module.version, module.id])),
+          if (module.bundled)
+            Text(
+              tr('已替换内置站源，卸载后会恢复随包内置的版本。'),
+              style: TextStyle(color: colors.primary),
+            ),
+          if (warning case final warning?)
+            Text(warning, style: TextStyle(color: colors.error)),
+        ],
+      ),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('知道了')),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _ModuleDialog extends StatelessWidget {

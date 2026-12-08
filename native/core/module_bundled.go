@@ -160,3 +160,28 @@ func bundledIndexEntries() []moduleIndexEntry {
 	sort.Slice(entries, func(a, b int) bool { return entries[a].ID < entries[b].ID })
 	return entries
 }
+
+// restoreBundledModuleLocked 把随包内置的模块重新写回磁盘并注册。
+// 用于内置模块被同名第三方模块替换后又被卸载的场景，保证默认站源可以回到原版。
+func (d *Downloader) restoreBundledModuleLocked(id string) error {
+	modules, failures := readBundledModules()
+	for _, err := range failures {
+		d.recordModuleFailure(id, err)
+	}
+	module, ok := modules[id]
+	if !ok {
+		return errors.New("安装包里没有内置模块 " + id)
+	}
+	if err := d.markBundledRemoved(id, false); err != nil {
+		return err
+	}
+	if err := d.writeModuleLocked(id, module.raw, module.code); err != nil {
+		return err
+	}
+	restored, err := readModule(filepath.Join(d.moduleRoot(), id))
+	if err != nil {
+		return err
+	}
+	d.replaceModuleLocked(restored)
+	return nil
+}

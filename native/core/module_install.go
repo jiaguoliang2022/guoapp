@@ -48,6 +48,7 @@ type nativeModuleInfo struct {
 	Capabilities []string                  `json:"capabilities"`
 	Adult        bool                      `json:"adult"`
 	Installed    bool                      `json:"installed"`
+	Bundled      bool                      `json:"bundled,omitempty"`
 	Previous     string                    `json:"previous,omitempty"`
 	Token        string                    `json:"token,omitempty"`
 	Error        string                    `json:"error,omitempty"`
@@ -108,6 +109,7 @@ func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 			continue
 		}
 		info := moduleInfo(module.manifest)
+		info.Bundled = isBundledModule(module.manifest.ID)
 		if info.DynamicHosts != nil {
 			info.DynamicHosts.Active = engine.activeModuleDynamicHosts(module)
 		}
@@ -159,6 +161,7 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 	_, _ = rand.Read(token)
 	info := moduleInfo(module.manifest)
 	info.Token = hex.EncodeToString(token)
+	info.Bundled = isBundledModule(module.manifest.ID)
 	if err := os.WriteFile(filepath.Join(folder, info.Token+".zip"), raw, 0o600); err != nil {
 		return nativeModuleInfo{}, err
 	}
@@ -217,10 +220,16 @@ func (engine *nativeEngine) uninstallModule(name string) (map[string]any, error)
 		return nil, err
 	}
 	d.removeModuleDynamicHosts(name)
-	if err := d.markBundledRemoved(name, true); err != nil {
-		return nil, err
+	if isBundledModule(name) {
+		// 卸载的是一份被第三方同名模块替换过的内置站源时，恢复随包内置的版本，
+		// 而不是把该标识永久标记为已移除，否则默认「红果」重启后再也回不来。
+		if err := d.restoreBundledModuleLocked(name); err != nil {
+			return nil, err
+		}
+	} else {
+		_ = d.markBundledRemoved(name, true)
+		d.reloadModuleLocked(name)
 	}
-	d.reloadModuleLocked(name)
 	return map[string]any{"sources": engine.sourceList()}, nil
 }
 

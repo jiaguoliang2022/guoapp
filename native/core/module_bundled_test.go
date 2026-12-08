@@ -66,8 +66,10 @@ func TestBundledModulesInstallRespectRemovalAndVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.loadModules()
-	if installedVersion() != "" || nativeSourceAvailable("jsexample") {
-		t.Fatal("removed bundled module came back on launch")
+	// 卸载内置站源不再永久标记移除，而是回退到随包内置的版本：
+	// 内置「红果」被同名第三方模块替换后卸载，不会让默认站源彻底消失。
+	if installedVersion() != "1.2.0" || !nativeSourceAvailable("jsexample") {
+		t.Fatalf("bundled module was not restored after uninstall: %q", installedVersion())
 	}
 
 	store, err := engine.moduleStore(context.Background())
