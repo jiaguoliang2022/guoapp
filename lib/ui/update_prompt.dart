@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app_language.dart';
 import '../app_update.dart';
+import '../app_updater.dart';
 import '../core_bridge.dart';
 import '../local_store.dart';
 import 'app_scope.dart';
@@ -18,7 +19,7 @@ const _manualCooldown = Duration(seconds: 30);
 DateTime? _lastManualCheck;
 AppUpdate? _lastManualUpdate;
 
-enum _UpdateChoice { mute, skip, dismiss, download, mirrorDownload }
+enum _UpdateChoice { mute, skip, dismiss, download, mirrorDownload, install }
 
 void startBackgroundStartupTasks(BuildContext context, LocalStore store) {
   if (_backgroundStarted) return;
@@ -75,6 +76,8 @@ Future<void> _checkAppUpdateAtStartup(
       if (context.mounted) await _openRelease(context, update.url);
     case _UpdateChoice.mirrorDownload:
       if (context.mounted) await _openMirrorDownload(context, update);
+    case _UpdateChoice.install:
+      if (context.mounted) await _runInAppUpdate(context, update);
     case _UpdateChoice.dismiss || null:
       return;
   }
@@ -108,13 +111,17 @@ Future<void> checkUpdateManually(BuildContext context) async {
     return;
   }
   if (update == null) {
-    messenger.showSnackBar(SnackBar(content: Text(tr('已是最新版本'))));
+    messenger.showSnackBar(
+      SnackBar(content: Text(tr('已是最新版本（当前 {0}）', [current]))),
+    );
     return;
   }
   if (!context.mounted) return;
   final choice = await _askUpdate(context, current, update, manual: true);
   if (!context.mounted) return;
-  if (choice == _UpdateChoice.mirrorDownload) {
+  if (choice == _UpdateChoice.install) {
+    await _runInAppUpdate(context, update);
+  } else if (choice == _UpdateChoice.mirrorDownload) {
     await _openMirrorDownload(context, update);
   } else if (choice == _UpdateChoice.download) {
     await _openRelease(context, update.url);
@@ -128,6 +135,7 @@ Future<_UpdateChoice?> _askUpdate(
   required bool manual,
 }) {
   final hasDirect = update.downloadUrl.isNotEmpty;
+  final inApp = AppUpdater.supported && hasDirect;
   return showDialog<_UpdateChoice>(
     context: context,
     builder: (dialogContext) => AlertDialog(
@@ -157,14 +165,108 @@ Future<_UpdateChoice?> _askUpdate(
             autofocus: true,
             onPressed: () => Navigator.pop(
               dialogContext,
-              hasDirect ? _UpdateChoice.mirrorDownload : _UpdateChoice.download,
+              inApp
+                  ? _UpdateChoice.install
+                  : hasDirect
+                  ? _UpdateChoice.mirrorDownload
+                  : _UpdateChoice.download,
             ),
-            child: Text(hasDirect ? tr('加速下载') : tr('更新')),
+            child: Text(inApp ? tr('立即更新') : hasDirect ? tr('加速下载') : tr('更新')),
           ),
         ),
       ],
     ),
   );
+}
+
+Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
+  final progress = UpdateProgress();
+  final navigator = Navigator.of(context, rootNavigator: true);
+  unawaited(
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _UpdateDownloadDialog(progress: progress),
+    ),
+  );
+  try {
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final file = await downloadUpdatePackage(update.downloadUrl, progress.update);
+    if (navigator.canPop()) navigator.pop();
+    if (await AppUpdater.canInstall() == false) {
+      await AppUpdater.openInstallPermission();
+      if (!context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(tr('需要允许安装应用')),
+          content: Text(tr('安装包已下载完成。系统需要你允许糖果「安装未知应用」，已为你打开设置；授权后回到软件再点一次检查更新即可继续。')),
+          actions: [
+            FocusRing(
+              radius: 20,
+              child: FilledButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(dialog),
+                child: Text(tr('知道了')),
+              ),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final outcome = await AppUpdater.install(file.path);
+    if (!context.mounted) return;
+    if (outcome == 'permission') {
+      await showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(tr('需要允许安装应用')),
+          content: Text(tr('已打开系统设置，请允许糖果安装应用，然后重新点击「立即更新」。')),
+          actions: [
+            FocusRing(
+              radius: 20,
+              child: FilledButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(dialog),
+                child: Text(tr('知道了')),
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      await showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(tr('安装包已准备好')),
+          content: Text(tr('已打开系统安装界面，确认安装即可。覆盖安装完成后会尝试自动打开新版本；若系统拦截了后台启动，从桌面点开糖果就是新版本。')),
+          actions: [
+            FocusRing(
+              radius: 20,
+              child: FilledButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(dialog),
+                child: Text(tr('去安装')),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+  } catch (failure) {
+    if (navigator.canPop()) navigator.pop();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          failure is AppFailure
+              ? tr('更新失败：{0}', [failure])
+              : tr('更新失败，请稍后再试'),
+        ),
+      ),
+    );
+  }
 }
 
 Future<void> _openMirrorDownload(BuildContext context, AppUpdate update) async {
@@ -199,4 +301,41 @@ Future<void> _openRelease(BuildContext context, String url) async {
       context,
     ).showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
   }
+}
+
+
+class _UpdateDownloadDialog extends StatelessWidget {
+  const _UpdateDownloadDialog({required this.progress});
+  final UpdateProgress progress;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('正在下载新版本')),
+    content: ListenableBuilder(
+      listenable: progress,
+      builder: (context, _) {
+        final percent = progress.value <= 0
+            ? null
+            : '${(progress.value * 100).clamp(0, 100).toStringAsFixed(0)}%';
+        final mega = (progress.received / 1024 / 1024).toStringAsFixed(1);
+        final total = progress.total > 0
+            ? ' / ${(progress.total / 1024 / 1024).toStringAsFixed(1)} MB'
+            : ' MB';
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LinearProgressIndicator(value: progress.value <= 0 ? null : progress.value),
+            const SizedBox(height: 12),
+            Text(percent == null ? tr('已下载 {0}{1}', [mega, total]) : tr('已下载 {0}{1} · {2}', [mega, total, percent])),
+            const SizedBox(height: 6),
+            Text(
+              tr('下载完成后会直接打开系统安装界面，不需要再去浏览器。'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }

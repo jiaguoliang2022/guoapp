@@ -80,6 +80,7 @@ class MainActivity : FlutterActivity() {
     private var headroomReadAt = 0L
     private var thermalHeadroom: Double? = null
     private var deviceChannel: MethodChannel? = null
+    private var updater: UpdaterBridge? = null
     private var televisionMode = false
     private var orientationListener: OrientationEventListener? = null
     private var orientationMode = "auto"
@@ -181,6 +182,8 @@ class MainActivity : FlutterActivity() {
         if (compatibleRendering()) args.add("--enable-impeller=false")
         return args
     }
+
+    fun restartFromUpdater() = restartApplication()
 
     private fun restartApplication() {
         startActivity(Intent.makeRestartActivityTask(ComponentName(this, MainActivity::class.java)))
@@ -377,6 +380,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         textInput = TextInputBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         mediaControls = MediaControls(this, flutterEngine.dartExecutor.binaryMessenger)
+        updater = UpdaterBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         exoPlayer?.dispose()
         exoPlayer = ExoPlayerBridge(this, flutterEngine.dartExecutor.binaryMessenger, flutterEngine.renderer)
         flutterEngine.platformViewsController.registry.registerViewFactory(
