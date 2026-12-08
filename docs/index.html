@@ -76,27 +76,27 @@ h2 { font-size: 13px; letter-spacing: .6px; text-transform: uppercase; color: va
   <h1>小果影视</h1>
   <p class="tagline">短剧客户端 · 全平台安装包下载</p>
   <div class="version-row">
-    <strong>小果影视 2.1.3+126</strong>
+    <strong>小果影视 2.1.4+127</strong>
     <span>41.7 MB</span>
     <span>2026-12-08</span>
   </div>
-  <ul class="notes"><li>点播放后的「灰幕 → 黑屏」改成同一种暗底：准备幕布与播放页加载层统一为 #05070A 底色加剧照虚化，不再出现中间一瞬间的浅色闪现。</li><li>准备幕布去掉全屏实时模糊（sigma 36 → 18 且只作用于剧照），低端机少一次每帧重绘，点播放的过渡更顺。</li><li>幕布补上「正在准备播放…」文案与白色细进度，明确这一段是在解析播放地址，而不是卡死。</li></ul>
-  <div class="mirrors"><a class="mirror" href="https://gh-proxy.org/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-arm64-v8a.apk"><span class="mirror-title">gh-proxy 加速</span><span class="mirror-note">推荐，速度较快</span></a><a class="mirror" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-arm64-v8a.apk"><span class="mirror-title">GitHub 直连</span><span class="mirror-note">官方 Release 原始地址</span></a><a class="mirror" href="https://ghfast.top/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-arm64-v8a.apk"><span class="mirror-title">ghfast 加速</span><span class="mirror-note">备用加速线路</span></a><a class="mirror" href="https://gh-proxy.com/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-arm64-v8a.apk"><span class="mirror-title">ghproxy 备用</span><span class="mirror-note">较慢，最后兜底</span></a></div>
+  <ul class="notes"><li>预载深度按单集时长自适应：短剧（单集 ≤15 分钟）一次排 5 集，中等长度（15–30 分钟）排 2 集，长剧（≥30 分钟）只排下一集，切集时优先命中已解析好的地址。</li><li>预载从「只存一条」改成「最多 6 个带过期时间的槽位」，逐集串行解析，切走一集就释放一集，短剧连看不用每集都重新等待解析。</li><li>跨季连播预连接：本季剩最后 2 集时提前拉取下一季分集表并预载下一季第 1 集，本季播完直接接上，不再出现「换季要先等一次网络」的中断。</li><li>本季最后一集的最后 90 秒，若下一季首集已准备好，会先把播放器预热到 standby，播完瞬间切过去，做到第 1 季第 1 集一路看到第 15 季最后一集基本无黑屏。</li><li>切集 / 队列自动跳集时不再清空后续预载槽位（改为仅暂停补货），连看过程中预载不会被打断重来。</li></ul>
+  <div class="mirrors"><a class="mirror" href="https://gh-proxy.org/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-arm64-v8a.apk"><span class="mirror-title">gh-proxy 加速</span><span class="mirror-note">推荐，速度较快</span></a><a class="mirror" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-arm64-v8a.apk"><span class="mirror-title">GitHub 直连</span><span class="mirror-note">官方 Release 原始地址</span></a><a class="mirror" href="https://ghfast.top/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-arm64-v8a.apk"><span class="mirror-title">ghfast 加速</span><span class="mirror-note">备用加速线路</span></a><a class="mirror" href="https://gh-proxy.com/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-arm64-v8a.apk"><span class="mirror-title">ghproxy 备用</span><span class="mirror-note">较慢，最后兜底</span></a></div>
   <details class="digest">
     <summary>SHA-256 校验</summary>
     <code>14E12D97B465ED08D64BEA5E73A778DEEEFC6AAD40552844DE88B74DA0BA2A2B</code>
   </details>
   <div class="group">
     <h2>安卓手机 / 平板</h2>
-    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-arm64-v8a.apk">安卓手机 · arm64（新机型）<em>41.7 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-armeabi-v7a.apk">安卓手机 · armeabi（旧机型）<em>49.5 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-x86_64.apk">模拟器 · x86_64<em>43.9 MB</em></a></div>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-arm64-v8a.apk">安卓手机 · arm64（新机型）<em>41.7 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-armeabi-v7a.apk">安卓手机 · armeabi（旧机型）<em>49.5 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-x86_64.apk">模拟器 · x86_64<em>43.9 MB</em></a></div>
   </div>
   <div class="group">
     <h2>安卓电视 / 盒子</h2>
-    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-tv-2.1.3%2B126-arm64-v8a.apk">电视 · arm64（电视首选）<em>41.3 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-tv-2.1.3%2B126-armeabi-v7a.apk">电视 · armeabi（老电视）<em>49.1 MB</em></a></div>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-tv-2.1.4%2B127-arm64-v8a.apk">电视 · arm64（电视首选）<em>41.3 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-tv-2.1.4%2B127-armeabi-v7a.apk">电视 · armeabi（老电视）<em>49.1 MB</em></a></div>
   </div>
   <div class="group">
     <h2>电脑与 iOS</h2>
-    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-windows-x64-setup.exe">Windows 安装包<em>62.1 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-windows-x64.zip">Windows 便携版<em>88.2 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-macos-universal.dmg">macOS 通用 DMG<em>84.8 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-linux-x86_64.AppImage">Linux AppImage<em>47.2 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.3-126/guoapp-2.1.3%2B126-ios-unsigned.ipa">iOS 未签名 IPA<em>52.4 MB</em></a></div>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-windows-x64-setup.exe">Windows 安装包<em>62.1 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-windows-x64.zip">Windows 便携版<em>88.2 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-macos-universal.dmg">macOS 通用 DMG<em>84.8 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-linux-x86_64.AppImage">Linux AppImage<em>47.2 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-ios-unsigned.ipa">iOS 未签名 IPA<em>52.4 MB</em></a></div>
   </div>
 </section>
 
@@ -105,6 +105,17 @@ h2 { font-size: 13px; letter-spacing: .6px; text-transform: uppercase; color: va
   <h2>历史版本</h2>
   <p class="hint">旧版本仅供回退，新设备建议安装上方最新版。</p>
   
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.1.4</div>
+    <div class="row-note">预载深度按单集时长自适应：短剧（单集 ≤15 分钟）一次排 5 集，中等长度（15–30 分钟）排 2 集，长剧（≥30 分钟）只排下一集，切集时优先命中已解析好的地址。 · 预载从「只存一条」改成「最多 6 个带过期时间的槽位」，逐集串行解析，切走一集就释放一集，短剧连看不用每集都重新等待解析。</div>
+    <div class="row-meta">41.7 MB · 2026-12-08</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.4-127/guoapp-2.1.4%2B127-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.1.4-127">Release</a>
+  </div>
+</article>
 <article class="row">
   <div class="row-main">
     <div class="row-title">2.1.3</div>
