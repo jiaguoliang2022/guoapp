@@ -54,16 +54,20 @@ class SourceCatalog {
   }
 
   Future<void> loadCategories({bool force = false}) async {
+    // 三个请求同时发出：本地快照、榜单、分类列表。分类最慢时也不再被前两个串行拖住。
+    final cachedFuture = repository.cached(source.id);
+    final boardsFuture = repository.rankingBoards();
+    final categoriesFuture = repository.categories(source.id, force: force);
     try {
-      remember((await repository.cached(source.id)).items);
+      remember((await cachedFuture).items);
     } catch (_) {}
     try {
       _boards = [
-        for (final board in await repository.rankingBoards())
+        for (final board in await boardsFuture)
           if (board.source == source.id) board,
       ];
     } catch (_) {}
-    _remote = await repository.categories(source.id, force: force);
+    _remote = await categoriesFuture;
   }
 
   Future<RankingPage> ranking(

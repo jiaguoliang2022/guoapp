@@ -136,6 +136,8 @@ class ModuleIndexEntry {
     this.repo = '',
     this.adult = false,
     this.bundled = false,
+    this.manifestHash = '',
+    this.codeHash = '',
   });
   factory ModuleIndexEntry.fromJson(Map<String, dynamic> json) =>
       ModuleIndexEntry(
@@ -146,6 +148,9 @@ class ModuleIndexEntry {
         repo: json['repo'] as String? ?? '',
         adult: json['adult'] == true,
         bundled: json['bundled'] == true,
+        manifestHash:
+            (json['sha256'] as Map?)?['manifest.json'] as String? ?? '',
+        codeHash: (json['sha256'] as Map?)?['main.js'] as String? ?? '',
       );
   final String id;
   final String name;
@@ -154,6 +159,8 @@ class ModuleIndexEntry {
   final String repo;
   final bool adult;
   final bool bundled;
+  final String manifestHash;
+  final String codeHash;
 }
 
 

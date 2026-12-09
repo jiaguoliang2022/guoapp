@@ -96,9 +96,7 @@ class ExploreFeed extends ChangeNotifier {
   Future<void> refresh() async {
     final catalog = _catalog;
     if (catalog == null) return;
-    if (catalog.categories.length == 1) {
-      unawaited(_loadCategories(catalog, force: true));
-    }
+    unawaited(_loadCategories(catalog, force: true));
     await _feed?.reload(force: true);
   }
 
@@ -192,7 +190,7 @@ class ExploreFeed extends ChangeNotifier {
     final tabs = this.tabs;
     final index = tabs.indexWhere((tab) => tab.id == _tab.id);
     if (index < 0) return;
-    for (final neighbor in [index - 1, index + 1]) {
+    for (final neighbor in [index - 2, index - 1, index + 1, index + 2]) {
       if (neighbor < 0 || neighbor >= tabs.length) continue;
       final tab = tabs[neighbor];
       if (_feeds.containsKey(tab.id)) continue;

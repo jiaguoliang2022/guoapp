@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -518,13 +520,51 @@ class _ModulesPageState extends State<ModulesPage>
         for (final module in modules)
           if (!latest.containsKey(module.id)) module,
       ];
-      final changed = [
+      // 本地内容哈希：和在线索引里的 sha256 对齐，才能看出“同版本但内容不同”。
+      final digests = <String, ({String manifest, String code})>{};
+      for (final module in modules) {
+        final entry = latest[module.id];
+        if (entry == null || entry.manifestHash.isEmpty) continue;
+        try {
+          final code = await _repository.moduleCode(module.id);
+          digests[module.id] = (
+            manifest: sha256.convert(utf8.encode(code.manifest)).toString(),
+            code: sha256.convert(utf8.encode(code.code)).toString(),
+          );
+        } catch (_) {}
+      }
+      bool contentDiffers(ModuleIndexEntry entry, SourceModule module) {
+        final digest = digests[module.id];
+        if (digest == null) return false;
+        return (entry.manifestHash.isNotEmpty &&
+                digest.manifest != entry.manifestHash) ||
+            (entry.codeHash.isNotEmpty && digest.code != entry.codeHash);
+      }
+
+      final conflicts = <({SourceModule local, ModuleIndexEntry online})>[
         for (final module in modules)
           if (latest[module.id] case final entry?)
-            if (entry.version != module.version)
+            if (entry.version == module.version && contentDiffers(entry, module))
               (local: module, online: entry),
       ];
-      final same = modules.length - removed.length - changed.length;
+      final onlineAhead = <({SourceModule local, ModuleIndexEntry online})>[
+        for (final module in modules)
+          if (latest[module.id] case final entry?)
+            if (isNewerModuleVersion(entry.version, module.version))
+              (local: module, online: entry),
+      ];
+      final localAhead = <({SourceModule local, ModuleIndexEntry online})>[
+        for (final module in modules)
+          if (latest[module.id] case final entry?)
+            if (isNewerModuleVersion(module.version, entry.version))
+              (local: module, online: entry),
+      ];
+      final same = modules.length -
+          removed.length -
+          conflicts.length -
+          onlineAhead.length -
+          localAhead.length;
+      if (!mounted) return;
       await showDialog<void>(
         context: context,
         builder: (dialog) => AlertDialog(
@@ -552,6 +592,10 @@ class _ModulesPageState extends State<ModulesPage>
                       ),
                     ),
                   ],
+                  Text(
+                    tr('预览只读：冲突和在线已移除不会自动处理，确认后才写盘。'),
+                    style: Theme.of(dialog).textTheme.bodySmall,
+                  ),
                   _CompareGroup(
                     title: tr('在线新增（本地没有）'),
                     empty: tr('没有新增模块'),
@@ -561,19 +605,35 @@ class _ModulesPageState extends State<ModulesPage>
                     ],
                   ),
                   _CompareGroup(
-                    title: tr('在线已移除（本地还有）'),
+                    title: tr('冲突（同版本但内容不同）'),
+                    empty: tr('没有冲突'),
+                    lines: [
+                      for (final pair in conflicts)
+                        '${pair.local.name} · ${pair.local.version} · 本地 ${digests[pair.local.id]?.code.substring(0, 8) ?? "未知"} / 在线 ${pair.online.codeHash.substring(0, 8)}',
+                    ],
+                  ),
+                  _CompareGroup(
+                    title: tr('在线更新（在线版本更高）'),
+                    empty: tr('没有可更新的模块'),
+                    lines: [
+                      for (final pair in onlineAhead)
+                        '${pair.local.name} · 本地 ${pair.local.version} → 在线 ${pair.online.version}',
+                    ],
+                  ),
+                  _CompareGroup(
+                    title: tr('本地更新（本地版本更高）'),
+                    empty: tr('没有本地更新的模块'),
+                    lines: [
+                      for (final pair in localAhead)
+                        '${pair.local.name} · 本地 ${pair.local.version} 高于在线 ${pair.online.version}',
+                    ],
+                  ),
+                  _CompareGroup(
+                    title: tr('在线已移除（本地保留）'),
                     empty: tr('在线仓库里的模块都在'),
                     lines: [
                       for (final module in removed)
                         '${module.name} · ${module.version} · ${module.id}',
-                    ],
-                  ),
-                  _CompareGroup(
-                    title: tr('版本不同'),
-                    empty: tr('版本都一致'),
-                    lines: [
-                      for (final pair in changed)
-                        '${pair.local.name} · 本地 ${pair.local.version} → 在线 ${pair.online.version}',
                     ],
                   ),
                 ],
@@ -581,6 +641,17 @@ class _ModulesPageState extends State<ModulesPage>
             ),
           ),
           actions: [
+            if (added.isNotEmpty)
+              FocusRing(
+                radius: 20,
+                child: TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog);
+                    _installMissing(added);
+                  },
+                  child: Text(tr('安装新增模块')),
+                ),
+              ),
             FocusRing(
               radius: 20,
               child: TextButton(
@@ -607,6 +678,27 @@ class _ModulesPageState extends State<ModulesPage>
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _installMissing(List<ModuleIndexEntry> entries) async {
+    if (entries.isEmpty) {
+      _show(tr('没有需要安装的模块'));
+      return;
+    }
+    final epoch = _store.profileEpoch;
+    await _run(
+      () async => _show(
+        (await installIndexedModules(
+          _repository,
+          _store,
+          entries,
+          canContinue: () =>
+              _store.profile.admin &&
+              !_store.locked &&
+              _store.profileEpoch == epoch,
+        )).message,
+      ),
+    );
   }
 
   Future<void> _downloadMissing(List<ModuleIndexEntry> entries) async {

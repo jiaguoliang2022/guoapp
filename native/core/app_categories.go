@@ -44,7 +44,12 @@ func (engine *nativeEngine) nativeCategories(ctx context.Context, source string,
 	cached := append([]Category{}, engine.categoryOptions[source]...)
 	current := engine.categoryVersions[source] == version
 	engine.mu.Unlock()
-	if len(cached) > 1 && current && !force {
+	// 分类列表先返回本地快照，哪怕模块版本已经变了：进首页不该等一次远程请求。
+	// force（用户下拉刷新）才重新拉取；版本变化后的清单留到下次刷新再纠正。
+	if len(cached) > 1 && !force {
+		return cached, nil
+	}
+	if current && len(cached) > 1 {
 		return cached, nil
 	}
 	categories, err := p.Categories(ctx, force)
