@@ -54,6 +54,7 @@ class V3HomeState extends State<V3Home> {
   int _heroIndex = 0;
   int _heroCount = 0;
   int _recommendOffset = 0;
+  int _recommendFillAt = -1;
   DateTime _heroHoldUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
   static const _heroInterval = Duration(milliseconds: 5500);
@@ -159,9 +160,13 @@ class V3HomeState extends State<V3Home> {
     }
   }
 
-  /// 首页分类入口：全部 + 榜单 + 题材（推荐已在首页呈现，不重复）。
-  List<CatalogCategory> get _categoryTabs =>
-      _explore.tabs.where((tab) => tab.id != recommendTab.id).toList();
+  /// 首页分类入口：榜单 + 题材（推荐已在首页呈现；「全部」与行尾
+  /// 全部分类弹窗按钮重名混淆，行内去掉，只留行尾网格+全部）。
+  List<CatalogCategory> get _categoryTabs => _explore.tabs
+      .where(
+        (tab) => tab.id != recommendTab.id && tab.id != CatalogCategory.all.id,
+      )
+      .toList();
 
   /// 分类板块：热门（无榜单时）→ 漫剧 → 真人剧 → AI 剧等大分类，
   /// 只显示站源实际存在的；大分类不足时用靠前的题材分类补齐到 3 个。
@@ -254,7 +259,12 @@ class V3HomeState extends State<V3Home> {
     final form = AppScope.formFactorOf(context);
     final inset = V3.pageInset(form);
     final cardWidth = switch (form) {
-      FormFactor.phone => 124.0,
+      // 手机按屏宽算：一屏约 3 张露边可滑（inset 两侧 + 2 个间距）。
+      FormFactor.phone =>
+        ((MediaQuery.sizeOf(context).width - inset * 2 - 14 * 2) / 3.2).clamp(
+          100.0,
+          124.0,
+        ),
       FormFactor.pad => 148.0,
       FormFactor.television => 208.0,
       FormFactor.window => 168.0,
@@ -297,9 +307,30 @@ class V3HomeState extends State<V3Home> {
         _heroCount = hero.length;
         if (_heroIndex >= hero.length) _heroIndex = 0;
         final heroIds = hero.map((drama) => drama.id).toSet();
-        final recommendAll = (feed?.items ?? const <Drama>[])
+        var recommendAll = (feed?.items ?? const <Drama>[])
             .where((drama) => !heroIds.contains(drama.id))
             .toList();
+        // 首屏 feed 常只有 6 条、Hero 占 5 条，推荐只剩 1 张：
+        // 不够一排就补拉下一页（cumulative feed 会返回全量）。
+        if (feed != null &&
+            recommendAll.length < 12 &&
+            feed.canLoadMore &&
+            _recommendFillAt != feed.items.length) {
+          _recommendFillAt = feed.items.length;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && feed.canLoadMore) unawaited(feed.loadMore());
+          });
+        }
+        // 拉不到更多时用 Hero 条目补齐，避免推荐排大片空白。
+        if (recommendAll.length < 6 &&
+            feed != null &&
+            !feed.loading &&
+            !feed.canLoadMore) {
+          recommendAll = [
+            ...recommendAll,
+            ...hero.where((drama) => !recommendAll.contains(drama)),
+          ];
+        }
         final recommend = _rotated(
           recommendAll,
           _recommendOffset,
@@ -470,7 +501,11 @@ class V3HomeState extends State<V3Home> {
                   ),
                 SliverToBoxAdapter(
                   child: SizedBox(
-                    height: form == FormFactor.television ? 40 : 118,
+                    // 悬浮底栏高 68 + 上下 padding 20，再加安全区与间距，
+                    // 最后一排卡片副标题不被底栏遮住。
+                    height: form == FormFactor.phone
+                        ? 88 + 28 + MediaQuery.viewPaddingOf(context).bottom
+                        : 40,
                   ),
                 ),
               ],
@@ -1079,10 +1114,11 @@ class _HeroPage extends StatelessWidget {
                 children: [
                   Text(
                     drama.title,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 27,
+                      fontSize: 24,
+                      height: 1.15,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.4,
                       color: Colors.white,
@@ -1147,7 +1183,7 @@ class _HeroPage extends StatelessWidget {
     if (drama.category.isNotEmpty) drama.category,
     ...drama.tags.where((tag) => tag != drama.category).take(2),
     if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
-  ].take(3).toList();
+  ].take(2).toList();
 }
 
 class _RailHeader extends StatelessWidget {
