@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
-import '../../app_build.dart';
 import 'v3_tokens.dart';
 
-/// V3 启动页：深色底 + 微弱紫光，居中字标与 slogan，底部渐变细加载条。
-/// 加载条 = 底层慢爬升的填充（到 85% 停住，不假装走满）+ 一条循环扫动的光带。
+/// V3 启动页（糖果球方向）：深色底 + 微弱紫光，居中糖果球与字标，
+/// 底部渐变细加载条跟真实加载走：填充慢爬升 + 光带循环 + 头部发光圆点。
+/// 参考稿里的蝴蝶、花瓣只作气质参考，这里不做满屏装饰。
 class V3Splash extends StatefulWidget {
   const V3Splash({super.key, this.error, this.onRetry});
   final String? error;
@@ -15,26 +15,39 @@ class V3Splash extends StatefulWidget {
   State<V3Splash> createState() => _V3SplashState();
 }
 
-class _V3SplashState extends State<V3Splash>
-    with TickerProviderStateMixin {
+class _V3SplashState extends State<V3Splash> with TickerProviderStateMixin {
   late final _fill = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1200),
   )..forward();
+
+  /// 光带扫动。
   late final _band = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1900),
   )..repeat();
+
+  /// 糖果球的呼吸感，很轻，只为了不让人觉得是张静态图。
+  late final _breathe = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 3600),
+  )..repeat(reverse: true);
 
   late final _fillCurve = CurvedAnimation(
     parent: _fill,
     curve: Curves.easeOutCubic,
   );
 
+  late final _breatheCurve = CurvedAnimation(
+    parent: _breathe,
+    curve: Curves.easeInOut,
+  );
+
   @override
   void dispose() {
     _fill.dispose();
     _band.dispose();
+    _breathe.dispose();
     super.dispose();
   }
 
@@ -42,13 +55,16 @@ class _V3SplashState extends State<V3Splash>
   Widget build(BuildContext context) {
     final error = widget.error;
     final loading = error == null;
+    final wide = MediaQuery.sizeOf(context).shortestSide >= 600;
+    final orb = wide ? 212.0 : 168.0;
     return DecoratedBox(
       decoration: const BoxDecoration(
         color: V3.bgPrimary,
         gradient: RadialGradient(
-          center: Alignment(0, -0.25),
-          radius: 1.1,
-          colors: [Color(0x332E1060), V3.bgPrimary],
+          center: Alignment(0, -0.3),
+          radius: 1.15,
+          colors: [Color(0x402E1060), Color(0x140B0A18), V3.bgPrimary],
+          stops: [0, 0.55, 1],
         ),
       ),
       child: Stack(
@@ -58,57 +74,52 @@ class _V3SplashState extends State<V3Splash>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                _BreathingOrb(size: orb, t: _breatheCurve),
+                const SizedBox(height: 26),
                 ShaderMask(
-                  shaderCallback: (rect) => V3.accentGradient.createShader(rect),
+                  shaderCallback: (rect) =>
+                      V3.accentGradient.createShader(rect),
                   child: Text(
-                    tr(appName),
+                    tr('糖果'),
                     style: const TextStyle(
-                      fontSize: 52,
+                      fontSize: 40,
                       fontWeight: FontWeight.w800,
-                      letterSpacing: 6,
-                      height: 1.1,
+                      letterSpacing: 8,
+                      height: 1.15,
                       color: Colors.white,
                       fontFamilyFallback: ['Noto Serif SC'],
                     ),
                   ),
                 ),
-                const SizedBox(height: 6),
-                const Text(
-                  'CANDY SHORT',
-                  style: TextStyle(
-                    fontSize: 11,
-                    letterSpacing: 6,
-                    fontWeight: FontWeight.w500,
-                    color: V3.textTertiary,
-                  ),
-                ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 10),
                 Text(
-                  tr('好故事，更甜蜜'),
+                  tr('看你想看的剧'),
                   style: TextStyle(
                     fontSize: 13,
-                    letterSpacing: 1,
-                    color: V3.textSecondary.withValues(alpha: 0.75),
+                    letterSpacing: 5,
+                    fontWeight: FontWeight.w400,
+                    color: V3.textSecondary.withValues(alpha: 0.72),
                   ),
                 ),
                 if (!loading) ...[
-                  const SizedBox(height: 20),
-                  Text(
-                    error,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      height: 1.5,
-                      color: V3.textSecondary,
+                  const SizedBox(height: 24),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 48),
+                    child: Text(
+                      error,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.5,
+                        color: V3.textSecondary,
+                      ),
                     ),
                   ),
-                  if (widget.onRetry != null) ...[
-                    const SizedBox(height: 16),
+                  if (widget.onRetry != null)
                     TextButton(
                       onPressed: widget.onRetry,
                       child: Text(tr('重新打开')),
                     ),
-                  ],
                 ],
               ],
             ),
@@ -117,17 +128,11 @@ class _V3SplashState extends State<V3Splash>
             Positioned(
               left: 0,
               right: 0,
-              bottom: 72,
+              bottom: 76,
               child: Center(
                 child: SizedBox(
                   width: 176,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) => _LoadBar(
-                      width: constraints.maxWidth,
-                      fill: _fillCurve,
-                      band: _band,
-                    ),
-                  ),
+                  child: _LoadBar(fill: _fillCurve, band: _band),
                 ),
               ),
             ),
@@ -137,13 +142,34 @@ class _V3SplashState extends State<V3Splash>
   }
 }
 
+class _BreathingOrb extends StatelessWidget {
+  const _BreathingOrb({required this.size, required this.t});
+  final double size;
+  final Animation<double> t;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: t,
+    builder: (context, child) {
+      final scale = 0.985 + 0.03 * t.value;
+      final dy = -3 + 6 * t.value;
+      return Transform.translate(
+        offset: Offset(0, dy),
+        child: Transform.scale(scale: scale, child: child),
+      );
+    },
+    child: Image.asset(
+      'assets/splash/candy_orb.png',
+      width: size,
+      height: size,
+      filterQuality: FilterQuality.high,
+      gaplessPlayback: true,
+    ),
+  );
+}
+
 class _LoadBar extends StatelessWidget {
-  const _LoadBar({
-    required this.width,
-    required this.fill,
-    required this.band,
-  });
-  final double width;
+  const _LoadBar({required this.fill, required this.band});
   final Animation<double> fill;
   final Animation<double> band;
 
@@ -152,63 +178,83 @@ class _LoadBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
     height: _height,
-    child: AnimatedBuilder(
-      animation: Listenable.merge([fill, band]),
-      builder: (context, _) {
-        final filled = width * 0.85 * fill.value;
-        // 光带头部在轨道外起跑、尾部离开轨道后循环，靠两端留白来做淡出。
-        final bandWidth = width * 0.36;
-        final left = -bandWidth + (width + bandWidth) * band.value;
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            // 轨道
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(_height),
-                ),
-              ),
-            ),
-            // 慢爬升填充：到 85% 停住，真实就绪前不冲线。
-            Positioned(
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: filled,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: V3.accentGradient,
-                  borderRadius: BorderRadius.circular(_height),
-                ),
-              ),
-            ),
-            // 循环光带：一段更亮的渐变来回扫过。
-            Positioned(
-              left: left,
-              top: 0,
-              bottom: 0,
-              width: bandWidth,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(_height),
-                child: const DecoratedBox(
+    child: LayoutBuilder(
+      builder: (context, constraints) => AnimatedBuilder(
+        animation: Listenable.merge([fill, band]),
+        builder: (context, _) {
+          final width = constraints.maxWidth;
+          final filled = width * 0.85 * fill.value;
+          final bandWidth = width * 0.34;
+          final left = -bandWidth + (width + bandWidth) * band.value;
+          final head = (filled - 5).clamp(0.0, width - 2);
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: DecoratedBox(
                   decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        Color(0x008B5CF6),
-                        Color(0xCC8B5CF6),
-                        Color(0xDD3B82F6),
-                        Color(0x008B5CF6),
-                      ],
+                    color: Colors.white.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(_height),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: filled,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: V3.accentGradient,
+                    borderRadius: BorderRadius.circular(_height),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: left,
+                top: 0,
+                bottom: 0,
+                width: bandWidth,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(_height),
+                  child: const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          Color(0x008B5CF6),
+                          Color(0xCC8B5CF6),
+                          Color(0xDD3B82F6),
+                          Color(0x008B5CF6),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
-        );
-      },
+              // 头部发光圆点：跟填充一起前进，不做假进度。
+              Positioned(
+                left: head,
+                top: -2,
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white,
+                    boxShadow: [
+                      BoxShadow(
+                        color: V3.accentStart.withValues(alpha: 0.85),
+                        blurRadius: 10,
+                        spreadRadius: 2,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     ),
   );
 }
