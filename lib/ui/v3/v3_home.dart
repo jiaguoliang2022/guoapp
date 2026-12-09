@@ -21,23 +21,16 @@ import 'v3_tokens.dart';
 
 /// V3 首页（合并方案：第二套骨架 + 第一套质感）。
 ///
-/// 品牌头 + 搜索框 → 分类入口 → 内嵌圆角 Hero 卡轮播 → 继续观看竖版海报卡 →
+/// 品牌头 + 搜索框 → 分类入口 → 内嵌圆角 Hero 卡轮播 →
 /// 为你推荐 → 热门剧 → 漫剧 / 真人剧等分类板块 → 追剧速递。
+/// 继续观看不在首页展示，与底部历史页重复，用户从历史页续播。
 /// 封面是竖版低清图，Hero 用卡片而非全屏沉浸，避免裁切糊脸。
 class V3Home extends StatefulWidget {
-  const V3Home({
-    super.key,
-    required this.store,
-    this.onOpenMine,
-    this.onOpenHistory,
-  });
+  const V3Home({super.key, required this.store, this.onOpenMine});
   final LocalStore store;
 
   /// 点头像进「我的」；为空时不显示头像钮。
   final VoidCallback? onOpenMine;
-
-  /// 继续观看「查看全部」进历史页；为空时不显示入口。
-  final VoidCallback? onOpenHistory;
 
   @override
   State<V3Home> createState() => V3HomeState();
@@ -303,7 +296,6 @@ class V3HomeState extends State<V3Home> {
           recommendAll,
           _recommendOffset,
         ).take(12).toList();
-        final history = widget.store.history.take(10).toList();
         final favorites = widget.store.favorites.take(12).toList();
         final rankItems = (_rankFeed?.items ?? const <Drama>[])
             .take(12)
@@ -381,19 +373,6 @@ class V3HomeState extends State<V3Home> {
                     ),
                   ),
                 ),
-                if (history.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
-                      child: _ContinueRail(
-                        entries: history,
-                        width: cardWidth,
-                        inset: inset,
-                        onOpenAll: widget.onOpenHistory,
-                        onResume: (entry) => _open(entry.drama, autoplay: true),
-                      ),
-                    ),
-                  ),
                 if (recommend.isNotEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
@@ -1127,174 +1106,6 @@ class _HeroPage extends StatelessWidget {
     ...drama.tags.where((tag) => tag != drama.category).take(2),
     if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
   ].take(3).toList();
-}
-
-/// 继续观看：与下方海报带一致的竖版海报卡横滑，
-/// 卡下剧名 + 已观看至第N集，封面保留集数角标与底部进度条。
-class _ContinueRail extends StatelessWidget {
-  const _ContinueRail({
-    required this.entries,
-    required this.width,
-    required this.inset,
-    required this.onResume,
-    this.onOpenAll,
-  });
-  final List<WatchEntry> entries;
-  final double width;
-  final double inset;
-  final void Function(WatchEntry entry) onResume;
-  final VoidCallback? onOpenAll;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _RailHeader(
-        title: tr('继续观看'),
-        actionLabel: tr('查看全部'),
-        onAction: onOpenAll,
-        inset: inset,
-      ),
-      const SizedBox(height: 14),
-      SizedBox(
-        height: width * 1.5 + 52,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.only(right: inset),
-          itemCount: entries.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 14),
-          itemBuilder: (context, i) => _ContinueCard(
-            entry: entries[i],
-            width: width,
-            onTap: () => onResume(entries[i]),
-          ),
-        ),
-      ),
-    ],
-  );
-}
-
-class _ContinueCard extends StatelessWidget {
-  const _ContinueCard({
-    required this.entry,
-    required this.width,
-    required this.onTap,
-  });
-  final WatchEntry entry;
-  final double width;
-  final VoidCallback onTap;
-
-  double get _progress {
-    final byTime = entry.duration > 0 ? entry.position / entry.duration : 0.0;
-    final byEpisode = entry.drama.episodes > 0
-        ? entry.episode / entry.drama.episodes
-        : 0.0;
-    return math.max(byTime, byEpisode).clamp(0.0, 1.0).toDouble();
-  }
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: width,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _Pressable(
-          onTap: onTap,
-          child: SizedBox(
-            width: width,
-            height: width * 1.5,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                DramaCover(
-                  drama: entry.drama,
-                  radius: V3.radiusPoster,
-                  details: false,
-                  exploreBlur: true,
-                ),
-                Positioned(
-                  right: 8,
-                  top: 8,
-                  child: V3Glass(
-                    radius: 999,
-                    color: Colors.black.withValues(alpha: 0.42),
-                    blur: 8,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      child: Text(
-                        tr('第 {0} 集', [entry.episode]),
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 36,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.transparent,
-                          Colors.black.withValues(alpha: 0.55),
-                        ],
-                      ),
-                      borderRadius: const BorderRadius.vertical(
-                        bottom: Radius.circular(V3.radiusPoster),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 8,
-                  right: 8,
-                  bottom: 8,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: LinearProgressIndicator(
-                      value: _progress,
-                      minHeight: 3.5,
-                      backgroundColor: Colors.white.withValues(alpha: 0.25),
-                      valueColor: const AlwaysStoppedAnimation(V3.accentSolid),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          entry.drama.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            height: 1.25,
-            color: V3.textPrimary,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          tr('已观看至第 {0} 集', [entry.episode]),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 12, color: V3.textTertiary),
-        ),
-      ],
-    ),
-  );
 }
 
 class _RailHeader extends StatelessWidget {
