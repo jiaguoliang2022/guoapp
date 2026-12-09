@@ -976,9 +976,11 @@ class LocalStore extends ChangeNotifier {
     bool flush = true,
   }) async {
     final rows = entries.toList();
-    await _write(_userFile(_current, 'history'), [
-      for (final entry in rows) entry.toJson(),
-    ], flush: flush);
+    await _write(
+      _userFile(_current, 'history'),
+      [for (final entry in rows) entry.toJson()],
+      flush: flush,
+    );
     _history
       ..clear()
       ..addEntries(rows.map((entry) => MapEntry(entry.drama.id, entry)));

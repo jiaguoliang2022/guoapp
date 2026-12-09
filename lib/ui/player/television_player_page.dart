@@ -864,9 +864,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         if (!focusable) return bar;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapUp: (details) => _commitPointerSeek(
-            _seekFraction(details.localPosition.dx, width),
-          ),
+          onTapUp: (details) =>
+              _commitPointerSeek(_seekFraction(details.localPosition.dx, width)),
           onHorizontalDragStart: (details) =>
               _previewSeekAt(details.localPosition.dx, width),
           onHorizontalDragUpdate: (details) =>

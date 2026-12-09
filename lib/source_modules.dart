@@ -163,6 +163,7 @@ class ModuleIndexEntry {
   final String codeHash;
 }
 
+
 class ModuleCode {
   const ModuleCode({
     required this.id,

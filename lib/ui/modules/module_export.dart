@@ -89,7 +89,12 @@ Uint8List buildStoreZip(Map<String, Uint8List> files) {
     final name = entry.key;
     final data = entry.value;
     final crc = _crc32(data, 0, data.length);
-    final local = _header(name, data.length, crc, local: true);
+    final local = _header(
+      name,
+      data.length,
+      crc,
+      local: true,
+    );
     output
       ..add(local)
       ..add(data);
@@ -101,7 +106,11 @@ Uint8List buildStoreZip(Map<String, Uint8List> files) {
     ..buffer.asByteData().setUint32(0, 0x06054b50, Endian.little)
     ..buffer.asByteData().setUint16(8, files.length, Endian.little)
     ..buffer.asByteData().setUint16(10, files.length, Endian.little)
-    ..buffer.asByteData().setUint32(12, directory.length, Endian.little)
+    ..buffer.asByteData().setUint32(
+      12,
+      directory.length,
+      Endian.little,
+    )
     ..buffer.asByteData().setUint32(16, offset, Endian.little);
   output
     ..add(directory)
@@ -167,8 +176,10 @@ int _crc32(Uint8List data, int start, int length) {
 }
 
 /// 供调试用：把模块内容行数算出来，导出时顺带报告规模。
-String moduleSizeHint(ModuleCode code) =>
-    tr('清单 {0} 字符，脚本 {1} 字符', [code.manifest.length, code.code.length]);
+String moduleSizeHint(ModuleCode code) => tr(
+  '清单 {0} 字符，脚本 {1} 字符',
+  [code.manifest.length, code.code.length],
+);
 
 /// 只是一个编译期开关，方便在测试里跳过真实写盘。
 @visibleForTesting

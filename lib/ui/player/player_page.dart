@@ -330,7 +330,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                                 Expanded(child: surface),
                                 if (panel) ...[
                                   const SizedBox(width: 16),
-                                  SizedBox(width: _panelWidth, child: _panel()),
+                                  SizedBox(
+                                    width: _panelWidth,
+                                    child: _panel(),
+                                  ),
                                 ],
                               ],
                             ),

@@ -125,10 +125,7 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 spacing: 24,
-                children: [
-                  qr,
-                  Expanded(child: guide),
-                ],
+                children: [qr, Expanded(child: guide)],
               ),
             )
           : SingleChildScrollView(
@@ -149,9 +146,7 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
             radius: 20,
             child: TextButton(
               onPressed: _nextAddress,
-              child: Text(
-                tr('切换地址 ({0}/{1})', [_addressIndex + 1, urls.length]),
-              ),
+              child: Text(tr('切换地址 ({0}/{1})', [_addressIndex + 1, urls.length])),
             ),
           ),
         FocusRing(

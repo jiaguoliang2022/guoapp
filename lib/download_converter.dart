@@ -155,7 +155,8 @@ class DownloadConverter extends ChangeNotifier {
   }
 
   void _enqueueDanmakuCache(DownloadJob job, int durationMs) {
-    if (_disposed || _danmakuQueue.any((entry) => entry.job.id == job.id)) {
+    if (_disposed ||
+        _danmakuQueue.any((entry) => entry.job.id == job.id)) {
       return;
     }
     _danmakuQueue.add((job: job, durationMs: durationMs));

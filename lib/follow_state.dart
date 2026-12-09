@@ -32,8 +32,10 @@ class FollowState {
 
   bool get hasUpdates => newEpisodes > 0 || unreadSeasons.isNotEmpty;
 
-  String? get updateBadge =>
-      formatUpdateBadge(newEpisodes: newEpisodes, unreadSeasons: unreadSeasons);
+  String? get updateBadge => formatUpdateBadge(
+    newEpisodes: newEpisodes,
+    unreadSeasons: unreadSeasons,
+  );
 
   FollowState copyWith({
     int? knownEpisodes,
@@ -371,7 +373,10 @@ List<SeriesSeasonEntry> catalogFromDramaSeasons(List<DramaSeason> seasons) {
   return normalized.length >= 2 ? normalized : const [];
 }
 
-bool sameSeriesCatalog(List<SeriesSeasonEntry> a, List<SeriesSeasonEntry> b) {
+bool sameSeriesCatalog(
+  List<SeriesSeasonEntry> a,
+  List<SeriesSeasonEntry> b,
+) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
     if (a[i] != b[i]) return false;
