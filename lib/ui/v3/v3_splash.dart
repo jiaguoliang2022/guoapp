@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import 'v3_tokens.dart';
@@ -142,30 +145,80 @@ class _V3SplashState extends State<V3Splash> with TickerProviderStateMixin {
   }
 }
 
-class _BreathingOrb extends StatelessWidget {
+/// 球体本身带一圈暗底，直接贴上去会在紫光底上留下一块暗斑，
+/// 所以用 screen 叠加绘制：暗处几乎不参与，只留下球与丝带的光。
+class _BreathingOrb extends StatefulWidget {
   const _BreathingOrb({required this.size, required this.t});
   final double size;
   final Animation<double> t;
 
   @override
+  State<_BreathingOrb> createState() => _BreathingOrbState();
+}
+
+class _BreathingOrbState extends State<_BreathingOrb> {
+  ui.Image? _img;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final data = await rootBundle.load('assets/splash/candy_orb.png');
+    final image = await decodeImageFromList(data.buffer.asUint8List());
+    if (!mounted) return;
+    setState(() => _img = image);
+  }
+
+  @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: t,
-    builder: (context, child) {
-      final scale = 0.985 + 0.03 * t.value;
-      final dy = -3 + 6 * t.value;
+    animation: widget.t,
+    builder: (context, _) {
+      final scale = 0.985 + 0.03 * widget.t.value;
+      final dy = -3 + 6 * widget.t.value;
       return Transform.translate(
         offset: Offset(0, dy),
-        child: Transform.scale(scale: scale, child: child),
+        child: Transform.scale(
+          scale: scale,
+          child: SizedBox(
+            width: widget.size,
+            height: widget.size,
+            child: _img == null
+                ? const SizedBox.shrink()
+                : CustomPaint(painter: _OrbPainter(_img!)),
+          ),
+        ),
       );
     },
-    child: Image.asset(
-      'assets/splash/candy_orb.png',
-      width: size,
-      height: size,
-      filterQuality: FilterQuality.high,
-      gaplessPlayback: true,
-    ),
   );
+}
+
+class _OrbPainter extends CustomPainter {
+  _OrbPainter(this.image);
+  final ui.Image image;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final src = Rect.fromLTWH(
+      0,
+      0,
+      image.width.toDouble(),
+      image.height.toDouble(),
+    );
+    canvas.drawImageRect(
+      image,
+      src,
+      Offset.zero & size,
+      Paint()
+        ..blendMode = BlendMode.screen
+        ..filterQuality = FilterQuality.high,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_OrbPainter old) => old.image != image;
 }
 
 class _LoadBar extends StatelessWidget {
