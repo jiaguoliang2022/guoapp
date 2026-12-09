@@ -244,9 +244,8 @@ Future<bool> _ensureInstallPermission(BuildContext context) async {
     if (await AppUpdater.canInstall()) return true;
   }
   if (context.mounted) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(tr('权限还没打开，请到系统设置里允许糖果安装应用'))));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(tr('权限还没打开，请到系统设置里允许糖果安装应用'))));
   }
   return false;
 }
@@ -269,6 +268,8 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
       update.downloadUrl,
       progress.update,
       name: 'candy-${update.version.replaceAll('+', '_')}.apk',
+      expectedSize: update.size,
+      expectedSha256: update.sha256,
       onRoute: (index, total, route) =>
           progress.setStage(tr('线路 {0}/{1} · {2}', [index, total, route])),
     );
@@ -281,9 +282,8 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
       await _ensureInstallPermission(context);
       return;
     }
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(tr('已打开系统安装界面，确认安装后糖果会自动重启'))));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(tr('已打开系统安装界面，确认安装后糖果会自动重启'))));
   } catch (failure) {
     if (navigator.canPop()) navigator.pop();
     if (!context.mounted) return;
@@ -325,9 +325,8 @@ Future<void> _openRelease(BuildContext context, String url) async {
   if (opened) return;
   await Clipboard.setData(ClipboardData(text: url));
   if (context.mounted) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
   }
 }
 

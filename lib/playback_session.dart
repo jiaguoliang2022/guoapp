@@ -350,9 +350,6 @@ class PlaybackSession extends ChangeNotifier {
   String _preloadDecision = '';
   DramaDetail? _nextSeasonDetail;
   bool _nextSeasonLoading = false;
-  int _watchedIndex = -1;
-  Duration _watched = Duration.zero;
-  DateTime? _watchedSince;
   DateTime _queueRetryAt = DateTime(2000);
   int _seekSequence = 0;
   bool _loading = true;
@@ -707,8 +704,25 @@ class PlaybackSession extends ChangeNotifier {
     );
   }
 
+  /// 整集缓存/预载共用的稳定 cache key：剧 id + 集号 + 清晰度。
+  /// 播放地址是带会话 token 的代理 URL，不能作缓存 key。
+  String _cacheKey(Drama drama, Episode episode) =>
+      'ep:${drama.id}:${episode.id.isNotEmpty ? episode.id : episode.number}:$_quality';
+
+  Map<String, Object?> _mediaExtras(String tag, Drama drama, Episode episode) =>
+      {
+        'tag': tag,
+        'cacheKey': _cacheKey(drama, episode),
+        'preCache': store.playbackPreferences.preload,
+      };
+
   void _syncPreload() {
     if (_closed) return;
+    if (!store.playbackPreferences.preload) {
+      _tracePreload('disabled');
+      _preloader.pause();
+      return;
+    }
     if (!_foreground ||
         !ready ||
         _openedIndex != _index ||
@@ -721,32 +735,14 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     final state = player.state;
-    // 参考 fongmi 的预加载闸门：只有真正稳定看过一段（累计 15 秒有效播放）才值得
-    // 去解析并预取下一集，避免点开就退、频繁切集时白耗流量与播放凭证。
-    final startWatch = DateTime.now();
-    if (_watchedIndex != _index) {
-      _watchedIndex = _index;
-      _watched = Duration.zero;
-      _watchedSince = null;
-    }
-    if (state.playing &&
-        !state.buffering &&
-        _playIntent &&
-        _openedIndex == _index) {
-      _watchedSince ??= startWatch;
-    } else if (_watchedSince != null) {
-      _watched += startWatch.difference(_watchedSince!);
-      _watchedSince = null;
-    }
-    final watched = _watchedSince == null
-        ? _watched
-        : _watched + startWatch.difference(_watchedSince!);
-    if (watched < const Duration(seconds: 15)) {
+    final duration = state.duration.inMilliseconds;
+    final position = state.position.inMilliseconds;
+    // 预加载闸门：进度达到 5% 才值得去解析并预取下一集，避免点开就退白耗
+    // 流量与播放凭证；拖进度条到中后段自然满足，不再等累计播放时长。
+    if (duration > 0 && position * 20 < duration) {
       _tracePreload('warmup');
       return;
     }
-    final duration = state.duration.inMilliseconds;
-    final position = state.position.inMilliseconds;
     final ahead = state.buffer.inMilliseconds - position;
     final localReady = !state.buffering && !state.completed;
     if (_standby != null) {
@@ -790,10 +786,7 @@ class PlaybackSession extends ChangeNotifier {
         _preloader.pause();
         return;
       }
-      if (duration <= 0 ||
-          position < 2000 ||
-          (position < duration ~/ 2 && duration - position > 45000) ||
-          (!local && ahead < 5000)) {
+      if (duration <= 0 || position < 2000 || (!local && ahead < 5000)) {
         return;
       }
     }
@@ -1354,7 +1347,11 @@ class PlaybackSession extends ChangeNotifier {
             start: position > 0
                 ? Duration(milliseconds: (position * 1000).round())
                 : null,
-            extras: {'tag': 'ep:$index:${++_queueSequence}'},
+            extras: _mediaExtras(
+              'ep:$index:${++_queueSequence}',
+              detail.drama,
+              detail.episodes[index],
+            ),
           ),
           play: startPlaying,
         );
@@ -1458,7 +1455,9 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _prime() {
-    if (_closed || !_preloader.ready) return;
+    if (_closed || !_preloader.ready || !store.playbackPreferences.preload) {
+      return;
+    }
     final next = _index + 1;
     if (next >= detail.episodes.length) {
       _primeNextSeason();
@@ -1491,6 +1490,8 @@ class PlaybackSession extends ChangeNotifier {
                     _mediaUrl(player, plan),
                     headers: plan.headers,
                     tag: tag,
+                    cacheKey: _cacheKey(detail.drama, detail.episodes[next]),
+                    preCache: store.playbackPreferences.preload,
                   ))
             .then((_) {
               if (queue is IOSMpvQueuePlayer && _queuedTag == tag) {
@@ -1533,7 +1534,9 @@ class PlaybackSession extends ChangeNotifier {
     }
     _standbyPlan = plan;
     _standbySeasonId = detail.drama.id;
-    unawaited(_open(standby, plan));
+    unawaited(
+      _open(standby, plan, drama: detail.drama, episode: detail.episodes[next]),
+    );
   }
 
   /// 本季最后一集时，把下一季第 1 集直接开在 standby 播放器里，
@@ -1573,7 +1576,9 @@ class PlaybackSession extends ChangeNotifier {
     }
     _standbyPlan = plan;
     _standbySeasonId = season.drama.id;
-    unawaited(_open(standby, plan));
+    unawaited(
+      _open(standby, plan, drama: cached.drama, episode: cached.episodes.first),
+    );
   }
 
   void _handleQueueTransition(({String tag, bool auto}) event) {
@@ -1648,13 +1653,27 @@ class PlaybackSession extends ChangeNotifier {
     if (plan != null) unawaited(_release(plan.session));
   }
 
-  Future<void> _open(Player standby, PlaybackPlan plan) async {
+  Future<void> _open(
+    Player standby,
+    PlaybackPlan plan, {
+    Drama? drama,
+    Episode? episode,
+  }) async {
     try {
       await _configure(standby, plan);
       await _limitCache(standby, true);
       await _selectAudio(standby, false);
       await standby.open(
-        Media(plan.url, httpHeaders: plan.headers),
+        Media(
+          plan.url,
+          httpHeaders: plan.headers,
+          extras: drama != null && episode != null
+              ? {
+                  'cacheKey': _cacheKey(drama, episode),
+                  'preCache': store.playbackPreferences.preload,
+                }
+              : null,
+        ),
         play: false,
       );
     } catch (_) {
@@ -1952,7 +1971,11 @@ class PlaybackSession extends ChangeNotifier {
           start: position > 0
               ? Duration(milliseconds: (position * 1000).round())
               : null,
-          extras: {'tag': 'ep:$_index:${++_queueSequence}'},
+          extras: _mediaExtras(
+            'ep:$_index:${++_queueSequence}',
+            detail.drama,
+            detail.episodes[_index],
+          ),
         ),
         play: _foreground && _playIntent,
       );

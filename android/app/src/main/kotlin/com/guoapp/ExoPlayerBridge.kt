@@ -139,7 +139,9 @@ class ExoPlayerBridge(
                 val startMs = (call.argument<Number>("startMs")?.toLong() ?: 0L).coerceAtLeast(0L)
                 val play = call.argument<Boolean>("play") != false
                 val tag = call.argument<String>("tag")
-                instance.open(url, headers, startMs, play, tag)
+                val cacheKey = call.argument<String>("cacheKey")
+                val preCache = call.argument<Boolean>("preCache") != false
+                instance.open(url, headers, startMs, play, tag, cacheKey, preCache)
                 result.success(null)
             }
             "setNext" -> withInstance(call, result) { instance ->
@@ -149,7 +151,9 @@ class ExoPlayerBridge(
                 } else {
                     val headers = readHeaders(call.argument<Map<*, *>>("headers"))
                     val tag = call.argument<String>("tag")
-                    instance.setNext(url, headers, tag)
+                    val cacheKey = call.argument<String>("cacheKey")
+                    val preCache = call.argument<Boolean>("preCache") != false
+                    instance.setNext(url, headers, tag, cacheKey, preCache)
                 }
                 result.success(null)
             }
@@ -349,6 +353,10 @@ private class ExoPlayerInstance(
     private var lastVideoRotation = 0
     private var currentTag: String? = null
     private var currentUrl: String? = null
+    private var currentCacheKey: String? = null
+    private var nextUrl: String? = null
+    private var nextCacheKey: String? = null
+    private var preCacheEnabled = true
     private var preCacheHelper: PreCacheHelper? = null
     private var preCacheStarted = false
     private var hasPlayableVideoTrack = false
@@ -422,7 +430,15 @@ private class ExoPlayerInstance(
         player.addListener(this)
     }
 
-    fun open(url: String, headers: Map<String, String>, startMs: Long, play: Boolean, tag: String?) {
+    fun open(
+        url: String,
+        headers: Map<String, String>,
+        startMs: Long,
+        play: Boolean,
+        tag: String?,
+        cacheKey: String? = null,
+        preCache: Boolean = true,
+    ) {
         if (disposed) return
         applyHeaders(headers)
         resetVideoTrackState()
@@ -435,10 +451,12 @@ private class ExoPlayerInstance(
         lastVideoRotation = 0
         currentTag = tag
         currentUrl = url
-        preCacheStarted = false
-        preCacheHelper?.release(/* removeCachedContent= */ false)
-        preCacheHelper = null
-        val item = buildMediaItem(url, tag)
+        currentCacheKey = cacheKey
+        nextUrl = null
+        nextCacheKey = null
+        preCacheEnabled = preCache
+        releasePreCache()
+        val item = buildMediaItem(url, tag, cacheKey)
         player.setMediaItem(item, startMs)
         player.playWhenReady = play
         player.prepare()
@@ -457,18 +475,29 @@ private class ExoPlayerInstance(
         updateProgressPolling()
     }
 
-    fun setNext(url: String, headers: Map<String, String>, tag: String?) {
+    fun setNext(
+        url: String,
+        headers: Map<String, String>,
+        tag: String?,
+        cacheKey: String? = null,
+        preCache: Boolean = true,
+    ) {
         if (disposed || player.mediaItemCount == 0) return
         applyHeaders(headers)
+        nextUrl = url
+        nextCacheKey = cacheKey
+        preCacheEnabled = preCache
         val currentIndex = player.currentMediaItemIndex
         val nextIndex = currentIndex + 1
         while (player.mediaItemCount > nextIndex) {
             player.removeMediaItem(player.mediaItemCount - 1)
         }
-        player.addMediaItem(buildMediaItem(url, tag))
+        player.addMediaItem(buildMediaItem(url, tag, cacheKey))
     }
 
     fun clearNext() {
+        nextUrl = null
+        nextCacheKey = null
         if (disposed || player.mediaItemCount <= 1) return
         val currentIndex = player.currentMediaItemIndex
         val nextIndex = currentIndex + 1
@@ -517,9 +546,14 @@ private class ExoPlayerInstance(
         if (disposed) return
         handler.removeCallbacks(progressPoller)
         resetVideoTrackState()
+        releasePreCache()
         player.stop()
         player.clearMediaItems()
         currentTag = null
+        currentUrl = null
+        currentCacheKey = null
+        nextUrl = null
+        nextCacheKey = null
         lastPositionMs = -1L
         lastBufferedMs = -1L
         lastDurationMs = -1L
@@ -540,6 +574,7 @@ private class ExoPlayerInstance(
     fun seek(positionMs: Long) {
         if (disposed) return
         player.seekTo(positionMs)
+        maybeCacheWholeEpisode()
         emitProgress(force = true)
         updateProgressPolling()
     }
@@ -631,13 +666,24 @@ private class ExoPlayerInstance(
         }
     }
 
-    private fun buildMediaItem(url: String, tag: String?): MediaItem {
+    private fun buildMediaItem(url: String, tag: String?, cacheKey: String? = null): MediaItem {
         val uri = if (url.startsWith("/")) Uri.fromFile(File(url)) else Uri.parse(url)
         val builder = MediaItem.Builder().setUri(uri)
         if (!tag.isNullOrEmpty()) {
             builder.setMediaId(tag)
         }
+        // 稳定 cache key（剧 id+集号+清晰度）：播放地址是带会话 token 的
+        // 本地代理 URL，每次解析都不同，用 URL 作 key 整集缓存永远命中不了。
+        if (!cacheKey.isNullOrEmpty()) {
+            builder.setCustomCacheKey(cacheKey)
+        }
         return builder.build()
+    }
+
+    private fun releasePreCache() {
+        preCacheHelper?.release(/* removeCachedContent= */ false)
+        preCacheHelper = null
+        preCacheStarted = false
     }
 
     private fun shouldPollProgress(): Boolean {
@@ -719,6 +765,7 @@ private class ExoPlayerInstance(
         val bufferedMs = player.bufferedPosition.coerceAtLeast(positionMs)
         val rawDuration = player.duration
         val durationMs = if (rawDuration != C.TIME_UNSET && rawDuration >= 0L) rawDuration else 0L
+        maybeCacheWholeEpisode()
         if (!force &&
             positionMs == lastPositionMs &&
             bufferedMs == lastBufferedMs &&
@@ -810,16 +857,19 @@ private class ExoPlayerInstance(
     }
 
     /**
-     * 单集 15 分钟以内时，开播就把它整集下载进播放缓存：
-     * 不建下载任务、不进下载列表、不占用户可见的下载目录，纯后台补全。
-     * 下载与播放共用同一个缓存 key，所以播完这集再回看/续播时直接命中本地。
+     * 单集 15 分钟以内、且进度达到 5%（与 Dart 预载闸门一致）时，
+     * 把它整集下载进播放缓存：不建下载任务、不进下载列表、不占用户
+     * 可见的下载目录，纯后台补全。点开就退不触发，避免白耗流量；
+     * 拖进度条到中后段自然满足。preload 偏好关闭时不启动。
+     * 下载与播放共用稳定 cache key，回看/续播直接命中本地。
      */
     private fun maybeCacheWholeEpisode() {
-        if (disposed || preCacheStarted) return
+        if (disposed || preCacheStarted || !preCacheEnabled) return
         val url = currentUrl ?: return
         if (url.startsWith("/")) return
         val duration = player.duration
         if (duration <= 0 || duration > WHOLE_EPISODE_MAX_MS) return
+        if (player.currentPosition.coerceAtLeast(0L) * 20 < duration) return
         preCacheStarted = true
         runCatching {
             val helper =
@@ -829,7 +879,7 @@ private class ExoPlayerInstance(
                     httpFactory,
                     Looper.getMainLooper(),
                 )
-                    .create(buildMediaItem(url, currentTag))
+                    .create(buildMediaItem(url, currentTag, currentCacheKey))
             preCacheHelper = helper
             helper.preCache(0, duration)
         }.onFailure { preCacheStarted = false }
@@ -920,7 +970,12 @@ private class ExoPlayerInstance(
             (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
         ) {
+            releasePreCache()
             currentTag = nextTag
+            currentUrl = nextUrl ?: mediaItem.localConfiguration?.uri?.toString()
+            currentCacheKey = nextCacheKey ?: mediaItem.localConfiguration?.customCacheKey
+            nextUrl = null
+            nextCacheKey = null
             resetVideoTrackState()
             surfaceHost?.resetCrop()
             val currentIndex = player.currentMediaItemIndex
@@ -990,8 +1045,7 @@ private class ExoPlayerInstance(
     fun dispose() {
         if (disposed) return
         disposed = true
-        preCacheHelper?.release(/* removeCachedContent= */ false)
-        preCacheHelper = null
+        releasePreCache()
         handler.removeCallbacks(progressPoller)
         cancelFirstFrameWatchdog()
         player.removeListener(this)

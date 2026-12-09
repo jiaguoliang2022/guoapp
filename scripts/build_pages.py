@@ -324,11 +324,24 @@ def main() -> None:
     version_row = re.search(r"\d+\.\d+\.\d+\+\d+", latest.get("body") or "")
     version_full = version_row.group(0) if version_row else version
 
+    def asset_digest(asset: dict) -> str:
+        digest = asset.get("digest") or ""
+        return digest.removeprefix("sha256:").lower() if digest.startswith("sha256:") else ""
+
+    # 客户端按资产名取 size/sha256 做完整性校验；旧客户端忽略新字段。
+    # digest 来自 GitHub Release 资产 API，缺失时留空，客户端跳过哈希校验。
     payload = {
         "available": True,
         "version": version_full,
         "url": latest["html_url"],
         "downloadUrl": phone["browser_download_url"],
+        "size": phone.get("size", 0),
+        "sha256": asset_digest(phone),
+        "assets": {
+            asset["name"]: {"size": asset.get("size", 0), "sha256": asset_digest(asset)}
+            for asset in assets
+            if asset.get("name")
+        },
     }
     manifest = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     (OUT / "v1" / "latest").write_text(manifest, encoding="utf-8")

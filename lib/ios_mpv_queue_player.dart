@@ -102,6 +102,8 @@ class IOSMpvQueuePlayer extends NativePlayer implements SeamlessQueuePlayer {
     String url, {
     Map<String, String> headers = const {},
     required String tag,
+    String? cacheKey,
+    bool preCache = true,
   }) => _enqueue(url, headers: headers, tag: tag);
 
   static String _quote(String value) => '%${utf8.encode(value).length}%$value';

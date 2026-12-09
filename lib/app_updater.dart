@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show ChangeNotifier, Uint8List, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -110,17 +111,34 @@ Future<File> downloadUpdatePackage(
   void Function(double progress, int received, int total) onProgress, {
   String name = 'candy-update.apk',
   void Function(int index, int total, String route)? onRoute,
+  int expectedSize = 0,
+  String expectedSha256 = '',
 }) async {
   if (url.isEmpty) throw AppFailure(tr('这个版本没有提供安装包下载地址'));
   final directory = await _updateDirectory();
   final file = File('${directory.path}/$name');
   final part = File('${file.path}.part');
+  await _cleanOldPackages(directory, keep: name);
+  // 进度回调节流：高速下载时每秒上百个 chunk，全推给 UI 会卡弹窗。
+  var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
+  void report(double progress, int received, int total) {
+    final now = DateTime.now();
+    if (progress < 1 &&
+        now.difference(lastReport) < const Duration(milliseconds: 100)) {
+      return;
+    }
+    lastReport = now;
+    onProgress(progress, received, total);
+  }
+
   if (await file.exists()) {
     final size = await file.length();
-    if (size > 1024 * 1024) {
-      onProgress(1, size, size);
+    if (size > 1024 * 1024 &&
+        await _verifyPackage(file, expectedSize, expectedSha256)) {
+      report(1, size, size);
       return file;
     }
+    // 校验不过的同名包不能复用：镜像污染/同版本资产重传都可能装到坏包。
     await file.delete();
   }
   final routes = updateDownloadRoutes(url);
@@ -128,7 +146,14 @@ Future<File> downloadUpdatePackage(
   for (final (index, route) in routes.indexed) {
     onRoute?.call(index + 1, routes.length, updateRouteLabel(route));
     try {
-      return await _downloadInto(route, part, file, onProgress);
+      return await _downloadInto(
+        route,
+        part,
+        file,
+        report,
+        expectedSize: expectedSize,
+        expectedSha256: expectedSha256,
+      );
     } on AppFailure catch (failure) {
       failures.add('${updateRouteLabel(route)}：${failure.message}');
     } catch (failure) {
@@ -144,13 +169,55 @@ Future<File> downloadUpdatePackage(
   );
 }
 
+/// 清理 updates/ 里历代安装包（每个约 42MB），只留当前目标包及其断点文件。
+Future<void> _cleanOldPackages(
+  Directory directory, {
+  required String keep,
+}) async {
+  try {
+    await for (final entry in directory.list()) {
+      if (entry is! File) continue;
+      final base = entry.uri.pathSegments.last;
+      if (base == keep || base == '$keep.part') continue;
+      if (base.endsWith('.apk') || base.endsWith('.apk.part')) {
+        await entry.delete().catchError((_) => entry);
+      }
+    }
+  } catch (_) {
+    // 清理失败不阻断更新。
+  }
+}
+
+/// 校验安装包大小与 SHA-256；清单没给校验信息时只查非空（向后兼容）。
+Future<bool> _verifyPackage(
+  File file,
+  int expectedSize,
+  String expectedSha256,
+) async {
+  final size = await file.length();
+  if (size == 0) return false;
+  if (expectedSize > 0 && size != expectedSize) return false;
+  final expected = expectedSha256.trim().toLowerCase();
+  if (expected.isEmpty) return true;
+  final digest = await sha256.bind(file.openRead()).first;
+  return digest.toString() == expected;
+}
+
 Future<File> _downloadInto(
   String url,
   File part,
   File target,
-  void Function(double progress, int received, int total) onProgress,
-) async {
-  final existing = await part.exists() ? await part.length() : 0;
+  void Function(double progress, int received, int total) onProgress, {
+  int expectedSize = 0,
+  String expectedSha256 = '',
+}) async {
+  var existing = await part.exists() ? await part.length() : 0;
+  if (expectedSize > 0 && existing >= expectedSize) {
+    // 断点文件已经不小于完整包：要么已下完要么是坏数据，清掉全量重下，
+    // 避免拿着超长 .part 永远续不上。
+    await part.delete();
+    existing = 0;
+  }
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
   try {
     final request = await client.getUrl(Uri.parse(url));
@@ -159,13 +226,33 @@ Future<File> _downloadInto(
       request.headers.set(HttpHeaders.rangeHeader, 'bytes=$existing-');
     }
     final response = await request.close().timeout(const Duration(seconds: 20));
-    final resuming =
+    var resuming =
         existing > 0 && response.statusCode == HttpStatus.partialContent;
     if (response.statusCode != HttpStatus.ok && !resuming) {
       throw AppFailure(tr('HTTP {0}', [response.statusCode]));
     }
+    if (resuming) {
+      // 续传必须核对 Content-Range：镜像忽略 Range 偏移或资产已更新时
+      // 直接 append 会拼出坏包。偏移/总长对不上就清断点，换线全量重下。
+      final range = response.headers.value(HttpHeaders.contentRangeHeader);
+      final match = range == null
+          ? null
+          : RegExp(r'bytes\s+(\d+)-(\d+)/(\d+|\*)').firstMatch(range);
+      final start = match == null ? -1 : int.parse(match.group(1)!);
+      final rangeTotal = match == null || match.group(3) == '*'
+          ? -1
+          : int.parse(match.group(3)!);
+      if (start != existing ||
+          (expectedSize > 0 && rangeTotal > 0 && rangeTotal != expectedSize)) {
+        await response.drain<void>().catchError((_) {});
+        await part.delete().catchError((_) => part);
+        throw AppFailure(tr('断点续传校验失败，已清除断点重新下载'));
+      }
+    }
     final declared = response.contentLength > 0 ? response.contentLength : -1;
-    final total = declared > 0
+    final total = expectedSize > 0
+        ? expectedSize
+        : declared > 0
         ? (resuming ? existing + declared : declared)
         : -1;
     var received = resuming ? existing : 0;
@@ -193,6 +280,12 @@ Future<File> _downloadInto(
     if (total > 0 && received != total) {
       throw AppFailure(tr('安装包下载不完整：{0}/{1} 字节', [received, total]));
     }
+    if (!await _verifyPackage(part, expectedSize, expectedSha256)) {
+      // 校验失败说明这条线路给的包不可信：删断点，换下一条全量重下。
+      await part.delete().catchError((_) => part);
+      throw AppFailure(tr('安装包校验失败'));
+    }
+    onProgress(1, received, total > 0 ? total : received);
     if (await target.exists()) await target.delete();
     return await part.rename(target.path);
   } finally {

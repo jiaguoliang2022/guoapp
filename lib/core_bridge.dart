@@ -784,6 +784,8 @@ class NativeRepository extends AppRepository {
             version: result['version'] as String,
             url: result['url'] as String,
             downloadUrl: result['downloadUrl'] as String? ?? '',
+            size: (result['size'] as num? ?? 0).toInt(),
+            sha256: result['sha256'] as String? ?? '',
           )
         : null;
   }

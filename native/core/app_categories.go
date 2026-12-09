@@ -49,7 +49,7 @@ func (engine *nativeEngine) nativeCategories(ctx context.Context, source string,
 	if len(cached) > 1 && !force {
 		return cached, nil
 	}
-	if current && len(cached) > 1 {
+	if !force && current && len(cached) > 1 {
 		return cached, nil
 	}
 	categories, err := p.Categories(ctx, force)

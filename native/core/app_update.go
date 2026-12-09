@@ -36,11 +36,19 @@ const releaseMirrorProbeTimeout = 6 * time.Second
 var nativeAppVersionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+\+(\d+)$`)
 var nativeInstallIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
+type nativeUpdateAsset struct {
+	Size   int64  `json:"size,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
+}
+
 type nativeUpdate struct {
-	Available   bool   `json:"available"`
-	Version     string `json:"version,omitempty"`
-	URL         string `json:"url,omitempty"`
-	DownloadURL string `json:"downloadUrl,omitempty"`
+	Available   bool                         `json:"available"`
+	Version     string                       `json:"version,omitempty"`
+	URL         string                       `json:"url,omitempty"`
+	DownloadURL string                       `json:"downloadUrl,omitempty"`
+	Size        int64                        `json:"size,omitempty"`
+	SHA256      string                       `json:"sha256,omitempty"`
+	Assets      map[string]nativeUpdateAsset `json:"assets,omitempty"`
 }
 
 func nativeUpdateServers() []string {
@@ -173,11 +181,27 @@ func (engine *nativeEngine) checkUpdate(ctx context.Context, version string) (na
 		runtime.GOARCH,
 		isPortableWindows(),
 	)
+	// 完整性校验信息按本机资产名从清单 assets 表里取；旧清单没有
+	// assets 时退回顶层 size/sha256（手机 arm64 包），再没有就留空，
+	// 客户端跳过校验，保持向后兼容。
+	size, sha256 := int64(0), ""
+	if len(latest.Assets) == 0 {
+		size, sha256 = latest.Size, latest.SHA256
+	}
+	if asset := nativeReleaseAssetName(
+		latest.Version, runtime.GOOS, runtime.GOARCH, isPortableWindows(),
+	); asset != "" {
+		if entry, ok := latest.Assets[asset]; ok {
+			size, sha256 = entry.Size, entry.SHA256
+		}
+	}
 	return nativeUpdate{
 		Available:   true,
 		Version:     latest.Version,
 		URL:         latest.URL,
 		DownloadURL: downloadURL,
+		Size:        size,
+		SHA256:      sha256,
 	}, nil
 }
 
@@ -326,5 +350,6 @@ func (engine *nativeEngine) fetchLatest(ctx context.Context, server string) (nat
 		return nativeUpdate{}, fmt.Errorf("检查更新失败：HTTP %d", response.StatusCode)
 	}
 	var latest nativeUpdate
-	return latest, json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&latest)
+	// 清单带 assets 校验表后约 2~4KB，旧的 4096 上限会截断；放大到 64KB。
+	return latest, json.NewDecoder(io.LimitReader(response.Body, 65536)).Decode(&latest)
 }

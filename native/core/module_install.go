@@ -218,21 +218,49 @@ func (engine *nativeEngine) uninstallModule(name string) (map[string]any, error)
 	d := engine.downloader
 	loadedModules.Lock()
 	defer loadedModules.Unlock()
+	// 区分当前装的是内置原版还是第三方同名替换版：原版允许真正卸载
+	// （写 .bundled-removed 标记，重启不再装回）；替换版卸载后恢复内置原版。
+	bundledOriginal := false
+	if isBundledModule(name) {
+		bundledOriginal = d.isBundledOriginalLocked(name)
+	}
 	if err := os.RemoveAll(filepath.Join(d.moduleRoot(), name)); err != nil {
 		return nil, err
 	}
 	d.removeModuleDynamicHosts(name)
-	if isBundledModule(name) {
-		// 卸载的是一份被第三方同名模块替换过的内置站源时，恢复随包内置的版本，
-		// 而不是把该标识永久标记为已移除，否则默认「红果」重启后再也回不来。
+	switch {
+	case isBundledModule(name) && !bundledOriginal:
 		if err := d.restoreBundledModuleLocked(name); err != nil {
 			return nil, err
 		}
-	} else {
-		_ = d.markBundledRemoved(name, true)
+	case isBundledModule(name):
+		if err := d.markBundledRemoved(name, true); err != nil {
+			return nil, err
+		}
+		d.reloadModuleLocked(name)
+	default:
 		d.reloadModuleLocked(name)
 	}
 	return map[string]any{"sources": engine.sourceList()}, nil
+}
+
+// isBundledOriginalLocked 判断磁盘上装的是否为随包内置原版（清单与脚本
+// 字节与内置一致）。文件缺失/损坏视为原版，允许真正卸载清掉。
+func (d *Downloader) isBundledOriginalLocked(id string) bool {
+	modules, _ := readBundledModules()
+	module, ok := modules[id]
+	if !ok {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(d.moduleRoot(), id, moduleManifest))
+	if err != nil {
+		return true
+	}
+	code, err := os.ReadFile(filepath.Join(d.moduleRoot(), id, moduleEntry))
+	if err != nil {
+		return true
+	}
+	return bytes.Equal(raw, module.raw) && bytes.Equal(code, module.code)
 }
 
 func (d *Downloader) writeModuleLocked(id string, manifest, code []byte) error {
