@@ -76,27 +76,27 @@ h2 { font-size: 13px; letter-spacing: .6px; text-transform: uppercase; color: va
   <h1>糖果</h1>
   <p class="tagline">短剧客户端 · 全平台安装包下载</p>
   <div class="version-row">
-    <strong>小果影视 2.1.19+142</strong>
+    <strong>小果影视 2.1.24+147</strong>
     <span>42.3 MB</span>
     <span>2026-12-09</span>
   </div>
-  <ul class="notes"><li>应用内更新改成下载前先要权限：点「立即更新」先检查「安装未知应用」，没开就弹窗讲清用途（允许糖果把自己下载的安装包装进手机，不碰其他应用），并给「去开启」入口，从设置回来自动继续。</li><li>下载支持断点续传：安装包先写 `.part`，中断后用 Range 从已下载位置继续；已经下完的整包（同名版本）直接复用，不再因为中途去授权而从头再下一次。</li><li>线路判定加了速度门槛：单条线路 12 秒内平均速度低于 40KB/s 就判不通，自动切下一条，`.part` 保留接着传，不用重来。</li><li>线路顺序按实测调整：`ghproxy.imciel.com` → `gh-proxy.org` → `gh-proxy.com` → GitHub 直连；进度弹窗会显示当前走的是「线路 2/4 · gh-proxy.org」。</li><li>装完打开方式补齐：安装完成后仍尝试直接拉起新版；系统拦截后台启动时，改发一条「糖果已更新，点这里打开」的通知，点通知即进新版，不再是静默无反应。</li><li>失败提示改成逐条线路报错，并说明已下载多少 KB、下次会从断点继续。</li></ul>
-  <div class="mirrors"><a class="mirror" href="https://gh-proxy.org/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-arm64-v8a.apk"><span class="mirror-title">gh-proxy 加速</span><span class="mirror-note">推荐，速度较快</span></a><a class="mirror" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-arm64-v8a.apk"><span class="mirror-title">GitHub 直连</span><span class="mirror-note">官方 Release 原始地址</span></a><a class="mirror" href="https://ghfast.top/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-arm64-v8a.apk"><span class="mirror-title">ghfast 加速</span><span class="mirror-note">备用加速线路</span></a><a class="mirror" href="https://gh-proxy.com/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-arm64-v8a.apk"><span class="mirror-title">ghproxy 备用</span><span class="mirror-note">较慢，最后兜底</span></a></div>
+  <ul class="notes"><li>合并上游 Xanerix/guoapp 12-08 更新（145 为底座）：弹幕设置入口、追剧页刷新与新季提醒修复、WebDAV 跨主机重定向修复、全链路性能优化；自有皮肤色板、应用内更新、模块热加载全部保留。</li><li>全端 UI 按两套效果图合并方案落地：第二套骨架（品牌头+搜索框、内嵌 Hero 卡、继续观看横排、推荐带立即观看）+ 第一套质感（真毛玻璃、紫蓝渐变、克制糖果品牌）。</li><li>手机/平板：首页重排、启动页糖果光晕、详情页玻璃信息层+渐变播放钮+悬浮玻璃底栏+选集渐变选中、发现页胶囊分类、播放页玻璃控制面板+渐变进度。</li><li>电视：V3 首页启用（遥控焦点放大+紫色描边光晕，确认键触发），顶栏导航保留。</li><li>PC/窗口/平板宽版：V3 侧栏深底+选中渐变胶囊，首页 Hero 限高。</li><li>全部 V3 改动由界面风格开关门控，经典界面不受影响。</li></ul>
+  <div class="mirrors"><a class="mirror" href="https://gh-proxy.org/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-arm64-v8a.apk"><span class="mirror-title">gh-proxy 加速</span><span class="mirror-note">推荐，速度较快</span></a><a class="mirror" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-arm64-v8a.apk"><span class="mirror-title">GitHub 直连</span><span class="mirror-note">官方 Release 原始地址</span></a><a class="mirror" href="https://ghfast.top/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-arm64-v8a.apk"><span class="mirror-title">ghfast 加速</span><span class="mirror-note">备用加速线路</span></a><a class="mirror" href="https://gh-proxy.com/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-arm64-v8a.apk"><span class="mirror-title">ghproxy 备用</span><span class="mirror-note">较慢，最后兜底</span></a></div>
   <details class="digest">
     <summary>SHA-256 校验</summary>
     <code>14E12D97B465ED08D64BEA5E73A778DEEEFC6AAD40552844DE88B74DA0BA2A2B</code>
   </details>
   <div class="group">
     <h2>安卓手机 / 平板</h2>
-    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-arm64-v8a.apk">安卓手机 · arm64（新机型）<em>42.3 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-armeabi-v7a.apk">安卓手机 · armeabi（旧机型）<em>50.1 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-x86_64.apk">模拟器 · x86_64<em>44.5 MB</em></a></div>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-arm64-v8a.apk">安卓手机 · arm64（新机型）<em>42.3 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-armeabi-v7a.apk">安卓手机 · armeabi（旧机型）<em>50.2 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-x86_64.apk">模拟器 · x86_64<em>44.6 MB</em></a></div>
   </div>
   <div class="group">
     <h2>安卓电视 / 盒子</h2>
-    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-tv-2.1.19%2B142-arm64-v8a.apk">电视 · arm64（电视首选）<em>41.9 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-tv-2.1.19%2B142-armeabi-v7a.apk">电视 · armeabi（老电视）<em>49.7 MB</em></a></div>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-tv-2.1.24%2B147-arm64-v8a.apk">电视 · arm64（电视首选）<em>41.9 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-tv-2.1.24%2B147-armeabi-v7a.apk">电视 · armeabi（老电视）<em>49.7 MB</em></a></div>
   </div>
   <div class="group">
     <h2>电脑与 iOS</h2>
-    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-windows-x64-setup.exe">Windows 安装包<em>62.4 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-windows-x64.zip">Windows 便携版<em>88.4 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-macos-universal.dmg">macOS 通用 DMG<em>87.7 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-linux-x86_64.AppImage">Linux AppImage<em>47.3 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.19-142/guoapp-2.1.19%2B142-ios-unsigned.ipa">iOS 未签名 IPA<em>54.9 MB</em></a></div>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-windows-x64-setup.exe">Windows 安装包<em>62.5 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-windows-x64.zip">Windows 便携版<em>88.5 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-macos-universal.dmg">macOS 通用 DMG<em>87.9 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-linux-x86_64.AppImage">Linux AppImage<em>47.4 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-ios-unsigned.ipa">iOS 未签名 IPA<em>55.0 MB</em></a></div>
   </div>
 </section>
 
@@ -105,6 +105,72 @@ h2 { font-size: 13px; letter-spacing: .6px; text-transform: uppercase; color: va
   <h2>历史版本</h2>
   <p class="hint">旧版本仅供回退，新设备建议安装上方最新版。</p>
   
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.1.24</div>
+    <div class="row-note">合并上游 Xanerix/guoapp 12-08 更新（145 为底座）：弹幕设置入口、追剧页刷新与新季提醒修复、WebDAV 跨主机重定向修复、全链路性能优化；自有皮肤色板、应用内更新、模块热加载全部保留。 · 全端 UI 按两套效果图合并方案落地：第二套骨架（品牌头+搜索框、内嵌 Hero 卡、继续观看横排、推荐带立即观看）+ 第一套质感（真毛玻璃、紫蓝渐变、克制糖果品牌）。</div>
+    <div class="row-meta">42.3 MB · 2026-12-09</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.24-147/guoapp-2.1.24%2B147-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.1.24-147">Release</a>
+  </div>
+</article>
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.1.23</div>
+    <div class="row-note">安卓手机启动页按 V3 稿重做：深色 `#0E1014` 底 + 微弱紫光，居中「糖果」渐变字标、CANDY SHORT、slogan「好故事，更甜蜜」。 · 底部加载条改成动画：底层渐变填充在 1.2 秒内缓动爬到 85% 后停住（不假装走满、不卡 99%），上面一条渐变光带循环扫过轨道。</div>
+    <div class="row-meta">42.3 MB · 2026-12-09</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.23-146/guoapp-2.1.23%2B146-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.1.23-146">Release</a>
+  </div>
+</article>
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.1.23</div>
+    <div class="row-note"></div>
+    <div class="row-meta">42.3 MB · 2026-12-09</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-pre-release/guoapp-2.1.23%2B146-pre.20261209.896f4df-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-pre-release">Release</a>
+  </div>
+</article>
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.1.22</div>
+    <div class="row-note">全新 V3 界面落地第一版：按《糖果App全端UI设计规范_V3》新增 Token 层（`lib/ui/v3/v3_tokens.dart`），颜色 `#0E1014 / #1C1F26 / 紫蓝渐变`、圆角、间距、字号全部走 Token，组件内不写魔法数。 · V3 是一套写死的深色 UI：进 V3 后强制深色，主题模式、纯黑、色板都不再影响界面；需要旧观感可在 外观 › 界面风格 切回「经典」。</div>
+    <div class="row-meta">42.3 MB · 2026-12-09</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.22-145/guoapp-2.1.22%2B145-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.1.22-145">Release</a>
+  </div>
+</article>
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.1.21</div>
+    <div class="row-note">主按钮和选中态统一改成强调色的容器档：`PillStyle.primary` 不再用反色近黑，改取 `primaryContainer` / `onPrimaryContainer`，青绿就是淡青绿底深青字，海蓝、蓝紫、暖橙同理，和上游同一套观感。 · 底栏选中「发现」同步改：底色 `primaryContainer`、图标文字 `onPrimaryContainer`，不再是黑胶囊白字。</div>
+    <div class="row-meta">42.3 MB · 2026-12-09</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.21-144/guoapp-2.1.21%2B144-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.1.21-144">Release</a>
+  </div>
+</article>
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.1.20</div>
+    <div class="row-note">修好「预设色板控制不了颜色」：原先深色皮肤把背景 `#0A0A0B`、卡片 `#1C1C1E`、次级卡片 `#26262A`、文字和分隔线全部写死，色板只改得到按钮和胶囊的强调色，选什么色背景都是同一种黑。现在这些中性色统一由 `ColorScheme.fromSeed` 派生，选蓝紫就是蓝紫味的深浅底，选暖橙就是暖橙味，色板真正控制整套配色。 · 外观恢复默认：浅色不再强制米黄底（`#EDE7E0` 那套），改成色板派生的浅底；深色不再强制黑曜底。圆角、间距、玻璃模糊等结构参数保持不变，只把写死的颜色交还给主题。</div>
+    <div class="row-meta">42.3 MB · 2026-12-09</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.20-143/guoapp-2.1.20%2B143-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.1.20-143">Release</a>
+  </div>
+</article>
 <article class="row">
   <div class="row-main">
     <div class="row-title">2.1.19</div>
@@ -125,17 +191,6 @@ h2 { font-size: 13px; letter-spacing: .6px; text-transform: uppercase; color: va
   <div class="row-actions">
     <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-arm64-v8a.apk">下载 APK</a>
     <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.1.18-141">Release</a>
-  </div>
-</article>
-<article class="row">
-  <div class="row-main">
-    <div class="row-title">2.1.18</div>
-    <div class="row-note"></div>
-    <div class="row-meta">42.3 MB · 2026-12-09</div>
-  </div>
-  <div class="row-actions">
-    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-pre-release/guoapp-2.1.18%2B141-pre.20261209.3839a5d-arm64-v8a.apk">下载 APK</a>
-    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-pre-release">Release</a>
   </div>
 </article>
 <article class="row">
