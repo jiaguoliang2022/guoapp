@@ -115,6 +115,33 @@ def mirror_urls(url: str) -> list[tuple[str, str, str]]:
     return [(title, note, (prefix + url) if prefix else url) for title, note, prefix in MIRRORS]
 
 
+# 备选线路小链接的短标签（与 MIRRORS 同序，首选线路作主链接不重复出现）
+MIRROR_SHORT = ["加速", "直连", "ghfast", "备用"]
+
+
+def accelerated(url: str) -> str:
+    """首选加速线路地址，所有资产主下载链接统一走它。"""
+    return MIRRORS[0][2] + url
+
+
+def alt_links(url: str) -> str:
+    """主链接之外的备选线路小链接：直连明确标注，其余加速线路兜底。"""
+    return "".join(
+        f'<a href="{html.escape(mirror_url)}">{MIRROR_SHORT[i]}</a>'
+        for i, (_, _, mirror_url) in enumerate(mirror_urls(url))
+        if i > 0
+    )
+
+
+def asset_chip(asset: dict, label: str) -> str:
+    url = asset["browser_download_url"]
+    return (
+        f'<span class="chip"><a class="chip-main" href="{html.escape(accelerated(url))}">'
+        f'{html.escape(label)}<em>{size_label(asset["size"])}</em></a>'
+        f'<span class="chip-alt">{alt_links(url)}</span></span>'
+    )
+
+
 def _latest_data(release: dict) -> dict:
     assets = release.get("assets", [])
     phone = pick(assets, "-arm64-v8a.apk", "mobile") or pick(
@@ -167,20 +194,17 @@ def render_download(release: dict) -> str:
         for title, note, url in mirror_urls(phone["browser_download_url"])
     ) if phone else ""
     tv_cards = "".join(
-        f'<a class="chip" href="{html.escape(asset["browser_download_url"])}">'
-        f'{html.escape(label)}<em>{size_label(asset["size"])}</em></a>'
+        asset_chip(asset, label)
         for abi, label in TV_LABELS.items()
         if (asset := pick(assets, f"-{abi}.apk", "tv"))
     )
     mobile_cards = "".join(
-        f'<a class="chip" href="{html.escape(asset["browser_download_url"])}">'
-        f'{html.escape(label)}<em>{size_label(asset["size"])}</em></a>'
+        asset_chip(asset, label)
         for abi, label in ARCH_LABELS.items()
         if (asset := pick(assets, f"-{abi}.apk", "mobile"))
     )
     desktop_cards = "".join(
-        f'<a class="chip" href="{html.escape(asset["browser_download_url"])}">'
-        f'{html.escape(label)}<em>{size_label(asset["size"])}</em></a>'
+        asset_chip(asset, label)
         for needle, label in DESKTOP_LABELS
         if (asset := pick(assets, needle))
     )
@@ -190,13 +214,14 @@ def render_download(release: dict) -> str:
   <p class="kicker">下载糖果</p>
   <h2>选你的设备，直接装。</h2>
   <p class="sub">当前版本 {html.escape(data["version"])}（{html.escape(data["date"])} 发布）。
-  安卓手机与电视是分开的安装包，别装错；覆盖安装可保留追剧与观看记录。</p>
+  安卓手机与电视是分开的安装包，别装错；覆盖安装可保留追剧与观看记录。
+  所有平台链接默认走 GitHub 加速线路，点不动时用旁边小字的直连或备用线路。</p>
   {f'<div class="notes-box"><h3>本次更新</h3><ul class="notes">{note_html}</ul></div>' if note_html else ''}
   <h3 class="group-title">安卓手机 / 平板 · 加速线路</h3>
   <div class="mirrors">{buttons}</div>
   <div class="group"><h3 class="group-title">安卓手机 / 平板 · 按架构</h3><div class="chips">{mobile_cards}</div></div>
-  <div class="group"><h3 class="group-title">安卓电视 / 盒子</h3><div class="chips">{tv_cards}</div></div>
-  <div class="group"><h3 class="group-title">电脑与 iOS</h3><div class="chips">{desktop_cards}</div></div>
+  <div class="group"><h3 class="group-title">安卓电视 / 盒子 · 加速下载</h3><div class="chips">{tv_cards}</div></div>
+  <div class="group"><h3 class="group-title">电脑与 iOS · 加速下载</h3><div class="chips">{desktop_cards}</div></div>
   <details class="digest"><summary>SHA-256 校验（安卓手机包）</summary><code>{html.escape(data["digest"])}</code></details>
 </section>
 """
@@ -218,7 +243,8 @@ def render_history(items: list[dict]) -> str:
             f'<td class="v">{html.escape(display(release.get("tag_name", ""), release.get("name", "")))}</td>'
             f"<td>{html.escape(summary)}</td>"
             f'<td class="d">{html.escape((release.get("published_at") or "")[:10])}<br>{size_label(phone["size"])}</td>'
-            f'<td class="a"><a href="{html.escape(phone["browser_download_url"])}">下载</a>'
+            f'<td class="a"><a href="{html.escape(accelerated(phone["browser_download_url"]))}">加速下载</a>'
+            f'<span class="alt">{alt_links(phone["browser_download_url"])}</span>'
             f'<a href="{html.escape(release["html_url"])}">Release</a></td>'
             "</tr>"
         )
@@ -327,7 +353,11 @@ h2 { margin: 0; font-size: clamp(26px, 4.5vw, 36px); letter-spacing: -.5px; line
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 8px; padding: 10px 15px; border-radius: 999px;
   background: var(--card); border: 1px solid var(--line); text-decoration: none; font-size: 13px; }
-.chip em { font-style: normal; color: var(--muted2); font-size: 11px; }
+.chip em { font-style: normal; color: var(--muted2); font-size: 11px; margin-left: 8px; }
+.chip-main { color: var(--text); text-decoration: none; font-weight: 600; }
+.chip-alt { display: inline-flex; gap: 8px; border-left: 1px solid var(--line); padding-left: 10px; }
+.chip-alt a { color: var(--muted2); text-decoration: none; font-size: 11px; }
+.chip-alt a:hover { color: #a78bfa; }
 .digest { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 12px; }
 .digest summary { cursor: pointer; color: var(--muted2); font-size: 12px; }
 .digest code { display: block; margin-top: 8px; word-break: break-all; color: var(--muted); font-size: 12px; }
@@ -340,6 +370,7 @@ td.v { color: var(--text); font-weight: 700; white-space: nowrap; }
 td.d { white-space: nowrap; font-size: 12px; }
 td.a { white-space: nowrap; }
 td.a a { color: #a78bfa; text-decoration: none; margin-right: 12px; font-weight: 600; }
+td.a .alt a { color: var(--muted2); font-weight: 400; font-size: 11.5px; margin-right: 8px; }
 .foot { margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--line);
   color: var(--muted2); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 8px 22px; }
 .foot a { color: var(--muted); text-decoration: none; }
