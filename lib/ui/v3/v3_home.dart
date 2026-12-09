@@ -548,9 +548,9 @@ class _CategoryRow extends StatelessWidget {
   );
 }
 
-/// 品牌头 + 搜索框（第二套骨架）。右上角是当前站源名胶囊，
-/// 点击切换站源（与经典版标题点按同一行为）；不放头像，
-/// 与底部「我的」重复。
+/// 品牌头 + 搜索框（第二套骨架）。当前站源名胶囊紧挨「糖果」
+/// logo 右侧，点击切换站源（与经典版标题点按同一行为）；
+/// 口号在 logo 下方。不放头像，与底部「我的」重复。
 class _Header extends StatelessWidget {
   const _Header({
     required this.inset,
@@ -573,12 +573,12 @@ class _Header extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   ShaderMask(
                     shaderCallback: (rect) =>
@@ -595,61 +595,62 @@ class _Header extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    tr('让生活多一点甜'),
-                    style: TextStyle(
-                      fontSize: 11,
-                      letterSpacing: 2.5,
-                      color: Colors.white.withValues(alpha: 0.62),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 12),
-              const Spacer(),
-              Builder(
-                builder: (anchor) => _Pressable(
-                  focusRadius: 999,
-                  onTap: () => onSwitchSource(anchor),
-                  child: V3Glass(
-                    radius: 999,
-                    color: Colors.white.withValues(alpha: 0.08),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 190),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(13, 9, 8, 9),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.public_rounded,
-                              size: 17,
-                              color: V3.accentSolid,
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                sourceName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
-                                ),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Builder(
+                      builder: (anchor) => _Pressable(
+                        focusRadius: 999,
+                        onTap: () => onSwitchSource(anchor),
+                        child: V3Glass(
+                          radius: 999,
+                          color: Colors.white.withValues(alpha: 0.08),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 160),
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(13, 9, 8, 9),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.public_rounded,
+                                    size: 17,
+                                    color: V3.accentSolid,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      sourceName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.expand_more_rounded,
+                                    size: 18,
+                                    color: Colors.white.withValues(alpha: 0.6),
+                                  ),
+                                ],
                               ),
                             ),
-                            Icon(
-                              Icons.expand_more_rounded,
-                              size: 18,
-                              color: Colors.white.withValues(alpha: 0.6),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                tr('让生活多一点甜'),
+                style: TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 2.5,
+                  color: Colors.white.withValues(alpha: 0.62),
                 ),
               ),
             ],
