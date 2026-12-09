@@ -21,7 +21,7 @@ import 'v3_tokens.dart';
 
 /// V3 首页（合并方案：第二套骨架 + 第一套质感）。
 ///
-/// 品牌头 + 搜索框 → 分类入口 → 内嵌圆角 Hero 卡轮播 → 继续观看横排卡 →
+/// 品牌头 + 搜索框 → 分类入口 → 内嵌圆角 Hero 卡轮播 → 继续观看竖版海报卡 →
 /// 为你推荐 → 热门剧 → 漫剧 / 真人剧等分类板块 → 追剧速递。
 /// 封面是竖版低清图，Hero 用卡片而非全屏沉浸，避免裁切糊脸。
 class V3Home extends StatefulWidget {
@@ -387,6 +387,7 @@ class V3HomeState extends State<V3Home> {
                       padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
                       child: _ContinueRail(
                         entries: history,
+                        width: cardWidth,
                         inset: inset,
                         onOpenAll: widget.onOpenHistory,
                         onResume: (entry) => _open(entry.drama, autoplay: true),
@@ -1128,15 +1129,18 @@ class _HeroPage extends StatelessWidget {
   ].take(3).toList();
 }
 
-/// 继续观看横排卡（第二套）：16:9 卡 + 集数角标 + 进度条。
+/// 继续观看：与下方海报带一致的竖版海报卡横滑，
+/// 卡下剧名 + 已观看至第N集，封面保留集数角标与底部进度条。
 class _ContinueRail extends StatelessWidget {
   const _ContinueRail({
     required this.entries,
+    required this.width,
     required this.inset,
     required this.onResume,
     this.onOpenAll,
   });
   final List<WatchEntry> entries;
+  final double width;
   final double inset;
   final void Function(WatchEntry entry) onResume;
   final VoidCallback? onOpenAll;
@@ -1153,14 +1157,15 @@ class _ContinueRail extends StatelessWidget {
       ),
       const SizedBox(height: 14),
       SizedBox(
-        height: 132,
+        height: width * 1.5 + 52,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           padding: EdgeInsets.only(right: inset),
           itemCount: entries.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 12),
+          separatorBuilder: (_, _) => const SizedBox(width: 14),
           itemBuilder: (context, i) => _ContinueCard(
             entry: entries[i],
+            width: width,
             onTap: () => onResume(entries[i]),
           ),
         ),
@@ -1170,8 +1175,13 @@ class _ContinueRail extends StatelessWidget {
 }
 
 class _ContinueCard extends StatelessWidget {
-  const _ContinueCard({required this.entry, required this.onTap});
+  const _ContinueCard({
+    required this.entry,
+    required this.width,
+    required this.onTap,
+  });
   final WatchEntry entry;
+  final double width;
   final VoidCallback onTap;
 
   double get _progress {
@@ -1183,91 +1193,106 @@ class _ContinueCard extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => _Pressable(
-    onTap: onTap,
-    child: SizedBox(
-      width: 196,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(V3.radiusCard + 6),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            CoverImage(
-              drama: entry.drama,
-              repository: AppScope.of(context).repository,
-              placeholder: const ColoredBox(color: V3.bgSecondary),
-            ),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0x00000000), Color(0xCC000000)],
-                  stops: [0.38, 1],
+  Widget build(BuildContext context) => SizedBox(
+    width: width,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _Pressable(
+          onTap: onTap,
+          child: SizedBox(
+            width: width,
+            height: width * 1.5,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                DramaCover(
+                  drama: entry.drama,
+                  radius: V3.radiusPoster,
+                  details: false,
+                  exploreBlur: true,
                 ),
-              ),
-            ),
-            Positioned(
-              right: 8,
-              top: 8,
-              child: V3Glass(
-                radius: 999,
-                color: Colors.black.withValues(alpha: 0.42),
-                blur: 8,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  child: Text(
-                    tr('第 {0} 集', [entry.episode]),
-                    style: const TextStyle(fontSize: 11, color: Colors.white),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 12,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    entry.drama.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: V3Glass(
+                    radius: 999,
+                    color: Colors.black.withValues(alpha: 0.42),
+                    blur: 8,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      child: Text(
+                        tr('第 {0} 集', [entry.episode]),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.white,
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    tr('已观看至第 {0} 集', [entry.episode]),
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.white.withValues(alpha: 0.72),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 36,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: 0.55),
+                        ],
+                      ),
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(V3.radiusPoster),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  ClipRRect(
+                ),
+                Positioned(
+                  left: 8,
+                  right: 8,
+                  bottom: 8,
+                  child: ClipRRect(
                     borderRadius: BorderRadius.circular(999),
                     child: LinearProgressIndicator(
                       value: _progress,
                       minHeight: 3.5,
-                      backgroundColor: Colors.white.withValues(alpha: 0.18),
+                      backgroundColor: Colors.white.withValues(alpha: 0.25),
                       valueColor: const AlwaysStoppedAnimation(V3.accentSolid),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
-      ),
+        const SizedBox(height: 8),
+        Text(
+          entry.drama.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            height: 1.25,
+            color: V3.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          tr('已观看至第 {0} 集', [entry.episode]),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 12, color: V3.textTertiary),
+        ),
+      ],
     ),
   );
 }
