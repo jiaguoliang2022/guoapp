@@ -163,7 +163,14 @@ class ExploreHero extends StatelessWidget {
   Widget _phoneHero(BuildContext context, double k) {
     final surface = Theme.of(context).colorScheme.surface;
     final muted = Colors.white.withValues(alpha: 0.62);
-    final height = 456 * k;
+    final mq = MediaQuery.of(context);
+    // 高度收敛到屏高约 55%（封顶 480），不再占满第一屏；
+    // 解码宽度按物理屏宽走高清，零模糊全幅展示不能用背景的 96px 低清图。
+    final height = (mq.size.height * 0.55).clamp(340.0, 480.0);
+    final decodeWidth = (mq.size.width * mq.devicePixelRatio).round().clamp(
+      720,
+      1440,
+    );
     final fade = Motion.of(context, Duration(milliseconds: 700));
     return Semantics(
       container: true,
@@ -187,6 +194,9 @@ class ExploreHero extends StatelessWidget {
                   drama: drama,
                   sigma: 0,
                   opacity: 1,
+                  decodeWidth: decodeWidth,
+                  // 竖版封面裁进横幅时焦点上移，保住人脸。
+                  alignment: const Alignment(0, -0.45),
                   overlay: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
