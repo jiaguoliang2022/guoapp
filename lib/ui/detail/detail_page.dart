@@ -27,6 +27,7 @@ import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/pull_refresh.dart';
 import '../widgets/status_view.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/translated_text.dart';
 import 'season_strip.dart';
 import 'television_detail.dart';
@@ -195,6 +196,9 @@ class _DetailPageState extends State<DetailPage> {
   final _groupScroll = ScrollController();
   final _televisionDetail = GlobalKey<TelevisionDetailState>();
   bool _entered = false;
+  bool _preopenScheduled = false;
+  Object? _exceedsKey;
+  bool _exceedsCached = false;
   PlaybackHandle? _watched;
   late final bool _direct =
       !AppScope.of(context).television &&
@@ -221,6 +225,8 @@ class _DetailPageState extends State<DetailPage> {
     super.dispose();
   }
 
+  bool get _v3 => widget.store.v3Ui;
+
   bool get _canDownload =>
       AppScope.of(context).repository.supportsDownloads &&
       widget.store.canDownload;
@@ -231,9 +237,8 @@ class _DetailPageState extends State<DetailPage> {
     final details = _details!;
     await details.load();
     if (!mounted || details.error == null || details.episodes.isEmpty) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(details.error!)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(details.error!)));
   }
 
   double _startAt(int index, {required bool resume}) {
@@ -347,6 +352,22 @@ class _DetailPageState extends State<DetailPage> {
               episodeCount: details.episodes.length,
             ) ??
             false)) {
+      return;
+    }
+    final routeAnimation = ModalRoute.of(context)?.animation;
+    if (!_autoplayPending &&
+        routeAnimation != null &&
+        !routeAnimation.isCompleted) {
+      if (_preopenScheduled) return;
+      _preopenScheduled = true;
+      void onStatus(AnimationStatus status) {
+        if (status != AnimationStatus.completed) return;
+        routeAnimation.removeStatusListener(onStatus);
+        _preopenScheduled = false;
+        if (mounted) _preopen();
+      }
+
+      routeAnimation.addStatusListener(onStatus);
       return;
     }
     final index = details.resumeIndex;
@@ -572,6 +593,15 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  /// V3 玻璃信息层：详情头部信息收进毛玻璃面板（合并方案）。
+  Widget _glassWrap(Widget child) => _v3
+      ? V3Glass(
+          radius: V3.radiusSheet,
+          color: Colors.white.withValues(alpha: 0.05),
+          child: Padding(padding: const EdgeInsets.all(18), child: child),
+        )
+      : child;
+
   Widget _enter(int index, Widget child) => EnterOnce(
     id: 'section-$index',
     played: _played,
@@ -601,51 +631,53 @@ class _DetailPageState extends State<DetailPage> {
                 top + 250,
                 Padding(
                   padding: EdgeInsets.fromLTRB(
-                    20 + left,
+                    (_v3 ? 16 : 20) + left,
                     top + 4,
-                    20 + right,
+                    (_v3 ? 16 : 20) + right,
                     0,
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 16,
-                        children: [
-                          _cover(drama, m),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: _enter(
-                                0,
-                                _followingHeadline(details, m, 6),
+                  child: _glassWrap(
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 16,
+                          children: [
+                            _cover(drama, m),
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: _enter(
+                                  0,
+                                  _followingHeadline(details, m, 6),
+                                ),
                               ),
                             ),
+                          ],
+                        ),
+                        if (_stats(drama, m) case final stats?)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 14),
+                            child: _enter(1, stats),
                           ),
-                        ],
-                      ),
-                      if (_stats(drama, m) case final stats?)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 14),
-                          child: _enter(1, stats),
-                        ),
-                      if (_tags(drama, m) case final tags?)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: _enter(2, tags),
-                        ),
-                      if (drama.description.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: _enter(3, _description(drama, m)),
-                        ),
-                      if (details.warning.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: _warning(details.warning, m),
-                        ),
-                    ],
+                        if (_tags(drama, m) case final tags?)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: _enter(2, tags),
+                          ),
+                        if (drama.description.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: _enter(3, _description(drama, m)),
+                          ),
+                        if (details.warning.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: _warning(details.warning, m),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -697,30 +729,60 @@ class _DetailPageState extends State<DetailPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           DockedPlaybackBar(store: widget.store),
-          Material(
-            color: Theme.of(context).colorScheme.surfaceContainerLow,
-            child: SafeArea(
+          if (_v3)
+            SafeArea(
               top: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                child: Row(
-                  spacing: 12,
-                  children: [
-                    if (_canDownload)
-                      Semantics(
-                        button: true,
-                        label: tr('下载选集'),
-                        child: CircleAction(
-                          icon: Icons.download_rounded,
-                          onTap: _ready ? _download : null,
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+                child: V3Glass(
+                  radius: 28,
+                  color: V3.bgSecondary.withValues(alpha: 0.62),
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Row(
+                      spacing: 12,
+                      children: [
+                        if (_canDownload)
+                          Semantics(
+                            button: true,
+                            label: tr('下载选集'),
+                            child: CircleAction(
+                              icon: Icons.download_rounded,
+                              onTap: _ready ? _download : null,
+                            ),
+                          ),
+                        Expanded(child: _playButton(details, m)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            Material(
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      if (_canDownload)
+                        Semantics(
+                          button: true,
+                          label: tr('下载选集'),
+                          child: CircleAction(
+                            icon: Icons.download_rounded,
+                            onTap: _ready ? _download : null,
+                          ),
                         ),
-                      ),
-                    Expanded(child: _playButton(details, m)),
-                  ],
+                      Expanded(child: _playButton(details, m)),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -737,53 +799,55 @@ class _DetailPageState extends State<DetailPage> {
     final gap = desktop ? 40.0 : 32.0;
     final side = desktop ? 420.0 : 380.0;
     final drama = details.drama;
-    final info = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: desktop ? 20 : 18,
-          children: [
-            _cover(drama, m),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: _enter(0, _followingHeadline(details, m, 4)),
-              ),
-            ),
-          ],
-        ),
-        if (_stats(drama, m) case final stats?)
-          Padding(
-            padding: EdgeInsets.only(top: desktop ? 18 : 16),
-            child: _enter(1, stats),
-          ),
-        if (_tags(drama, m) case final tags?)
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: _enter(2, tags),
-          ),
-        Padding(
-          padding: EdgeInsets.only(top: desktop ? 22 : 20),
-          child: Row(
-            spacing: 12,
+    final info = _glassWrap(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: desktop ? 20 : 18,
             children: [
-              Expanded(child: _playButton(details, m)),
-              if (_canDownload) _downloadButton(m),
+              _cover(drama, m),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: _enter(0, _followingHeadline(details, m, 4)),
+                ),
+              ),
             ],
           ),
-        ),
-        if (drama.description.isNotEmpty)
+          if (_stats(drama, m) case final stats?)
+            Padding(
+              padding: EdgeInsets.only(top: desktop ? 18 : 16),
+              child: _enter(1, stats),
+            ),
+          if (_tags(drama, m) case final tags?)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: _enter(2, tags),
+            ),
           Padding(
             padding: EdgeInsets.only(top: desktop ? 22 : 20),
-            child: _enter(3, _description(drama, m)),
+            child: Row(
+              spacing: 12,
+              children: [
+                Expanded(child: _playButton(details, m)),
+                if (_canDownload) _downloadButton(m),
+              ],
+            ),
           ),
-        if (details.warning.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: _warning(details.warning, m),
-          ),
-      ],
+          if (drama.description.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: desktop ? 22 : 20),
+              child: _enter(3, _description(drama, m)),
+            ),
+          if (details.warning.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: _warning(details.warning, m),
+            ),
+        ],
+      ),
     );
     final episodeList = details.episodes.isEmpty
         ? SizedBox(
@@ -1057,49 +1121,97 @@ class _DetailPageState extends State<DetailPage> {
   Widget _followingHeadline(DramaDetails details, _Metrics m, double top) =>
       ConstrainedBox(
         constraints: BoxConstraints(minHeight: m.cover.height - top),
-        child: IntrinsicHeight(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _headline(details, m),
-              const Spacer(),
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FollowPill(
-                      store: widget.store,
-                      drama: details.drama,
-                      height: m.follow,
-                    ),
-                    if (widget.store.canManageOtherFollows)
-                      FocusRing(
-                        radius: m.follow / 2,
-                        child: IconButton.filledTonal(
-                          tooltip: tr('为其他用户追剧'),
-                          onPressed: () => _manageOtherFollows(details.drama),
-                          style: IconButton.styleFrom(
-                            minimumSize: Size.square(m.follow),
-                            fixedSize: Size.square(m.follow),
-                          ),
-                          icon: Icon(
-                            Icons.group_add_outlined,
-                            size: m.follow * 0.48,
-                          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            _headline(details, m),
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FollowPill(
+                    store: widget.store,
+                    drama: details.drama,
+                    height: m.follow,
+                  ),
+                  if (widget.store.canManageOtherFollows)
+                    FocusRing(
+                      radius: m.follow / 2,
+                      child: IconButton.filledTonal(
+                        tooltip: tr('为其他用户追剧'),
+                        onPressed: () => _manageOtherFollows(details.drama),
+                        style: IconButton.styleFrom(
+                          minimumSize: Size.square(m.follow),
+                          fixedSize: Size.square(m.follow),
+                        ),
+                        icon: Icon(
+                          Icons.group_add_outlined,
+                          size: m.follow * 0.48,
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
 
   Widget? _stats(Drama drama, _Metrics m) {
+    if (_v3 && drama.score.isNotEmpty) {
+      final rest = [
+        if (drama.onlineDate.isNotEmpty) tr('{0} 上线', [drama.onlineDate]),
+        if (drama.views.isNotEmpty && drama.views != '0')
+          tr('播放 {0}', [drama.views]),
+        if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+      ].join(' · ');
+      return Row(
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: V3.accentGradient,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.star_rounded, size: 14, color: Colors.white),
+                  const SizedBox(width: 4),
+                  Text(
+                    drama.score,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (rest.isNotEmpty) ...[
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                rest,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: m.note,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
     final stats = [
       if (drama.onlineDate.isNotEmpty) tr('{0} 上线', [drama.onlineDate]),
       if (drama.views.isNotEmpty && drama.views != '0')
@@ -1219,15 +1331,19 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   bool _exceeds(String text, TextStyle style, int maxLines, double width) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final key = (text, style, maxLines, width, scaler);
+    if (key == _exceedsKey) return _exceedsCached;
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
       maxLines: maxLines,
       textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
+      textScaler: scaler,
     )..layout(maxWidth: width);
     final exceeds = painter.didExceedMaxLines;
     painter.dispose();
-    return exceeds;
+    _exceedsKey = key;
+    return _exceedsCached = exceeds;
   }
 
   Widget _warning(String text, _Metrics m) {
@@ -1258,6 +1374,60 @@ class _DetailPageState extends State<DetailPage> {
     final label = details.watch != null && details.episodes.isNotEmpty
         ? tr('继续播放 · 第 {0} 集', [details.episodes[details.resumeIndex].number])
         : tr('立即播放');
+    if (_v3) {
+      return FocusRing(
+        radius: 999,
+        child: Semantics(
+          button: true,
+          label: label,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: V3.accentGradient,
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: [
+                BoxShadow(
+                  color: V3.accentSolid.withValues(alpha: 0.42),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: const ValueKey('detail-play'),
+                borderRadius: BorderRadius.circular(999),
+                onTap: _ready
+                    ? () => _play(details.resumeIndex, resume: true)
+                    : null,
+                child: SizedBox(
+                  height: 52,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.play_arrow_rounded,
+                        size: 22,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return FocusRing(
       radius: 999,
       child: PillButton(
@@ -1654,6 +1824,7 @@ class _DetailPageState extends State<DetailPage> {
         metrics: m,
         current: index == current,
         watched: current != null && index < current,
+        v3: _v3,
         onPressed: () => _play(index),
       );
     }
@@ -1717,12 +1888,14 @@ class _EpisodeCell extends StatelessWidget {
     required this.current,
     required this.watched,
     required this.onPressed,
+    this.v3 = false,
   });
   final Episode episode;
   final bool named;
   final _Metrics metrics;
   final bool current;
   final bool watched;
+  final bool v3;
   final VoidCallback onPressed;
 
   @override
@@ -1742,7 +1915,7 @@ class _EpisodeCell extends StatelessWidget {
           ? FontWeight.w400
           : FontWeight.w500,
       color: current
-          ? inverseText
+          ? (v3 ? Colors.white : inverseText)
           : watched
           ? skin.tertiaryText
           : skin.primaryText,
@@ -1757,7 +1930,7 @@ class _EpisodeCell extends StatelessWidget {
         ].join(tr('，')),
         excludeSemantics: true,
         child: Material(
-          color: current ? inverseFill : Colors.transparent,
+          color: current && !v3 ? inverseFill : Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: radius,
             side: current ? BorderSide.none : BorderSide(color: skin.border),
@@ -1768,6 +1941,10 @@ class _EpisodeCell extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
+                if (current && v3)
+                  const DecoratedBox(
+                    decoration: BoxDecoration(gradient: V3.accentGradient),
+                  ),
                 if (named)
                   Padding(
                     padding: EdgeInsets.fromLTRB(

@@ -21,6 +21,7 @@ import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'cast_page.dart';
 import 'danmaku_overlay.dart';
+import 'danmaku_settings.dart';
 import '../widgets/follow_button.dart';
 import 'episode_grid.dart';
 import 'mini_player.dart';
@@ -36,7 +37,7 @@ import 'swipe_controls.dart';
 import 'window_fullscreen.dart';
 import 'player_input.dart';
 
-enum _Panel { episodes, settings, speed, quality, fit }
+enum _Panel { episodes, settings, danmaku, speed, quality, fit }
 
 class LandscapePlayerPage extends StatefulWidget {
   const LandscapePlayerPage({
@@ -85,6 +86,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   int _streakTaps = 0;
   _Panel? _panel;
   int _sidePanelMount = 0;
+  int _sheets = 0;
   bool _sidePanelShown = false;
 
   PlaybackSession get _session => widget.handle.session;
@@ -198,7 +200,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   bool get _pinned =>
-      _session.paused || !_session.ready || _dragging || _panel != null;
+      _session.paused ||
+      !_session.ready ||
+      _dragging ||
+      _panel != null ||
+      _sheets > 0;
 
   void _scheduleHide() {
     _hideTimer?.cancel();
@@ -387,16 +393,29 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     }
   }
 
-  Future<void> _openSettings() {
+  Future<void> _sheet(WidgetBuilder builder) async {
     _hideTimer?.cancel();
-    return showPlayerSheet(
-      context,
-      (_) => PlaybackSettings(session: _session, onFailure: _saveFailed),
-      dark: false,
-    ).whenComplete(() {
-      if (mounted) _scheduleHide();
-    });
+    setState(() => _sheets++);
+    try {
+      await showPlayerSheet(context, builder, dark: false);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _sheets--;
+          _visible = true;
+        });
+        _scheduleHide();
+      }
+    }
   }
+
+  Future<void> _openSettings() => _sheet(
+    (_) => PlaybackSettings(session: _session, onFailure: _saveFailed),
+  );
+
+  Future<void> _openDanmakuSettings() => _sheet(
+    (_) => DanmakuSettingsSheet(session: _session, onFailure: _saveFailed),
+  );
 
   bool get _canDownload =>
       AppScope.of(context).repository.supportsDownloads &&
@@ -449,7 +468,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                         ),
                       ),
                       AspectRatio(aspectRatio: 16 / 9, child: video),
-                      Expanded(child: _details(context)),
+                      Expanded(
+                        child: RepaintBoundary(child: _details(context)),
+                      ),
                     ],
                   ),
                 ),
@@ -675,7 +696,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   bool _sidePanel(_Panel panel) =>
-      panel == _Panel.episodes || panel == _Panel.settings;
+      panel == _Panel.episodes ||
+      panel == _Panel.settings ||
+      panel == _Panel.danmaku;
 
   Widget _miniControls(BuildContext context, bool visible) {
     final session = _session;
@@ -747,7 +770,15 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                     const SizedBox(width: 4),
                     _clock(13, active: visible),
                     const Spacer(),
-                    if (session.danmakuSupported) _danmakuButton(context),
+                    if (session.danmakuSupported) ...[
+                      _danmakuButton(context),
+                      _icon(
+                        Icons.tune_rounded,
+                        tr('弹幕设置'),
+                        () => unawaited(_openDanmakuSettings()),
+                        size: 40,
+                      ),
+                    ],
                     _icon(
                       Icons.fullscreen_rounded,
                       tr('全屏'),
@@ -863,7 +894,15 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 showClock: preferences.showClock,
               ),
               const SizedBox(width: 4),
-              if (session.danmakuSupported) _danmakuButton(context),
+              if (session.danmakuSupported) ...[
+                _danmakuButton(context),
+                _icon(
+                  Icons.tune_rounded,
+                  tr('弹幕设置'),
+                  () => _openPanel(_Panel.danmaku),
+                  size: 40,
+                ),
+              ],
               if (widget.onMiniWindow case final onMiniWindow?)
                 _icon(
                   Icons.picture_in_picture_alt_rounded,
@@ -967,6 +1006,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       _session.ready ? _session.togglePlayback : null,
       size: size,
       iconSize: iconSize,
+      animated: true,
     );
   }
 
@@ -1000,6 +1040,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       () => _change(_session.toggleDanmaku),
       color: enabled ? Theme.of(context).colorScheme.primary : null,
       size: 40,
+      animated: true,
     );
   }
 
@@ -1010,9 +1051,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     double size = 44,
     double iconSize = 24,
     Color? color,
+    bool animated = false,
   }) => IconButton(
     onPressed: onPressed,
-    icon: ToggleIconSwitcher(child: Icon(icon, key: ValueKey(icon))),
+    icon: animated
+        ? ToggleIconSwitcher(child: Icon(icon, key: ValueKey(icon)))
+        : Icon(icon),
     iconSize: iconSize,
     tooltip: label,
     color: color ?? Colors.white,
@@ -1240,7 +1284,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           children: [
             SheetHeader(
               children: [
-                Text(episodes ? tr('选集') : tr('播放设置'), style: sheetTitle),
+                Text(switch (panel) {
+                  _Panel.episodes => tr('选集'),
+                  _Panel.danmaku => tr('弹幕设置'),
+                  _ => tr('播放设置'),
+                }, style: sheetTitle),
                 Expanded(
                   child: Text(
                     episodes
@@ -1276,6 +1324,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                           unawaited(session.play(index));
                         }
                       },
+                    )
+                  : panel == _Panel.danmaku
+                  ? DanmakuSettingsList(
+                      session: session,
+                      onFailure: _saveFailed,
                     )
                   : PlaybackSettingsList(
                       session: session,

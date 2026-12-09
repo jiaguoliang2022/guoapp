@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
@@ -20,6 +22,9 @@ abstract final class V3 {
   static const borderDefault = Color(0xFF2E313B);
   static const borderFocus = Color(0xFF8B5CF6);
   static const rating = Color(0xFFF5B544);
+
+  /// 毛玻璃背景模糊强度（sigma）。低端机卡顿可下调。
+  static const glassBlur = 18.0;
 
   static const accentGradient = LinearGradient(
     begin: Alignment.topLeft,
@@ -111,31 +116,72 @@ abstract final class V3 {
   );
 
   /// V3 模式固定的深色 ColorScheme，不参与浅色/色板/纯黑开关。
-  static ColorScheme scheme() => ColorScheme.fromSeed(
-    seedColor: accentSolid,
-    brightness: Brightness.dark,
-    dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
-  ).copyWith(
-    primary: accentSolid,
-    onPrimary: Colors.white,
-    primaryContainer: accentSolid,
-    onPrimaryContainer: Colors.white,
-    secondary: accentEnd,
-    onSecondary: Colors.white,
-    secondaryContainer: bgTertiary,
-    onSecondaryContainer: textSecondary,
-    surface: bgPrimary,
-    surfaceDim: bgPrimary,
-    surfaceBright: bgSecondary,
-    surfaceContainerLowest: const Color(0xFF0A0B0F),
-    surfaceContainerLow: bgSecondary,
-    surfaceContainer: bgSecondary,
-    surfaceContainerHigh: bgTertiary,
-    surfaceContainerHighest: bgTertiary,
-    onSurface: textPrimary,
-    onSurfaceVariant: textSecondary,
-    outline: textTertiary,
-    outlineVariant: borderDefault,
-    surfaceTint: Colors.transparent,
+  static ColorScheme scheme() =>
+      ColorScheme.fromSeed(
+        seedColor: accentSolid,
+        brightness: Brightness.dark,
+        dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
+      ).copyWith(
+        primary: accentSolid,
+        onPrimary: Colors.white,
+        primaryContainer: accentSolid,
+        onPrimaryContainer: Colors.white,
+        secondary: accentEnd,
+        onSecondary: Colors.white,
+        secondaryContainer: bgTertiary,
+        onSecondaryContainer: textSecondary,
+        surface: bgPrimary,
+        surfaceDim: bgPrimary,
+        surfaceBright: bgSecondary,
+        surfaceContainerLowest: const Color(0xFF0A0B0F),
+        surfaceContainerLow: bgSecondary,
+        surfaceContainer: bgSecondary,
+        surfaceContainerHigh: bgTertiary,
+        surfaceContainerHighest: bgTertiary,
+        onSurface: textPrimary,
+        onSurfaceVariant: textSecondary,
+        outline: textTertiary,
+        outlineVariant: borderDefault,
+        surfaceTint: Colors.transparent,
+      );
+}
+
+/// V3 毛玻璃容器：背景模糊 + 半透明表面 + 细描边。
+/// 规范 `surface/glass`：控制条、浮层、Tab、悬浮按钮统一走这里，
+/// 不再各处手写半透明色（145 版只有半透明、没有真模糊）。
+class V3Glass extends StatelessWidget {
+  const V3Glass({
+    super.key,
+    required this.child,
+    this.radius = 20,
+    this.color,
+    this.borderColor,
+    this.blur = V3.glassBlur,
+  });
+
+  final Widget child;
+  final double radius;
+
+  /// 表面色，默认 [V3.glass]（72% 不透明）。
+  final Color? color;
+  final Color? borderColor;
+  final double blur;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(radius),
+    child: BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: color ?? V3.glass,
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(
+            color: borderColor ?? Colors.white.withValues(alpha: 0.10),
+          ),
+        ),
+        child: child,
+      ),
+    ),
   );
 }

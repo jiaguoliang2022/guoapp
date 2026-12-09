@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
+import '../v3/v3_tokens.dart';
 import 'bar_button.dart';
 import 'choice_panel.dart';
 import 'focus_ring.dart';
@@ -15,10 +16,14 @@ class CategoryTabs<T> extends StatefulWidget {
     required this.onSelected,
     this.onShowAll,
     this.pager,
+    this.v3 = false,
   });
   final List<ChoiceOption<T>> options;
   final T selected;
   final PageController? pager;
+
+  /// V3 胶囊分类：选中紫蓝渐变，未选深色玻璃（合并方案发现页）。
+  final bool v3;
   final ValueChanged<T> onSelected;
   final void Function(BuildContext anchor)? onShowAll;
 
@@ -86,6 +91,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.v3) return _v3Build(context);
     final form = AppScope.formFactorOf(context);
     final colors = Theme.of(context).colorScheme;
     final (height, fontSize, padding, fade) = switch (form) {
@@ -97,7 +103,9 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
       (value, _) => !widget.options.any((option) => option.value == value),
     );
     final television = form == FormFactor.television;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _measure(padding));
+    if (widget.pager == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measure(padding));
+    }
     final indicator = _indicator;
     final showAll = switch (widget.onShowAll) {
       final onShowAll? when _overflows => Padding(
@@ -225,6 +233,105 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
       ),
     );
   }
+
+  Widget _v3Build(BuildContext context) {
+    _keys.removeWhere(
+      (value, _) => !widget.options.any((option) => option.value == value),
+    );
+    return SizedBox(
+      height: 52,
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              controller: _scroll,
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              child: Row(
+                children: [
+                  for (final option in widget.options)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: KeyedSubtree(
+                        key: _keys.putIfAbsent(option.value, GlobalKey.new),
+                        child: _V3Chip(
+                          label: option.label,
+                          selected: option.value == widget.selected,
+                          onTap: () => widget.onSelected(option.value),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (widget.onShowAll case final onShowAll?)
+            Builder(
+              builder: (anchor) => BarButton(
+                icon: Icons.grid_view_rounded,
+                tooltip: tr('全部分类'),
+                onPressed: () => onShowAll(anchor),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _V3Chip extends StatelessWidget {
+  const _V3Chip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => FocusRing(
+    radius: 999,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: selected ? V3.accentGradient : null,
+        color: selected ? null : Colors.white.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(999),
+        border: selected
+            ? null
+            : Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        boxShadow: selected
+            ? [
+                BoxShadow(
+                  color: V3.accentSolid.withValues(alpha: 0.40),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ]
+            : null,
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected
+                    ? Colors.white
+                    : Colors.white.withValues(alpha: 0.72),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _Tab extends StatelessWidget {
@@ -328,5 +435,10 @@ class _PagerIndicator extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_PagerIndicator oldDelegate) => true;
+  bool shouldRepaint(_PagerIndicator oldDelegate) =>
+      oldDelegate.pager != pager ||
+      oldDelegate.selected != selected ||
+      oldDelegate.inset != inset ||
+      oldDelegate.color != color ||
+      oldDelegate.tabs.length != tabs.length;
 }
