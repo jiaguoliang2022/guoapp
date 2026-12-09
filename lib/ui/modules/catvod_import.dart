@@ -126,7 +126,7 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
               FormTextField(
                 controller: _controller,
                 autofocus: true,
-                maxLines: 3,
+                multiline: true,
                 decoration: InputDecoration(
                   hintText: tr('https://…/config.json 或粘贴 JSON'),
                 ),
