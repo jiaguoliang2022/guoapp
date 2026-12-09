@@ -66,10 +66,12 @@ func TestBundledModulesInstallRespectRemovalAndVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.loadModules()
-	// 卸载内置站源不再永久标记移除，而是回退到随包内置的版本：
-	// 内置「红果」被同名第三方模块替换后卸载，不会让默认站源彻底消失。
-	if installedVersion() != "1.2.0" || !nativeSourceAvailable("jsexample") {
-		t.Fatalf("bundled module was not restored after uninstall: %q", installedVersion())
+	// 卸载内置原版是真卸载：写移除标记，重启（loadModules）不再装回。
+	if installedVersion() != "" || nativeSourceAvailable("jsexample") {
+		t.Fatalf("bundled original was restored after uninstall: %q", installedVersion())
+	}
+	if !d.removedBundledModules()["jsexample"] {
+		t.Fatal("uninstalling bundled original did not write the removal mark")
 	}
 
 	store, err := engine.moduleStore(context.Background())
@@ -86,6 +88,28 @@ func TestBundledModulesInstallRespectRemovalAndVersions(t *testing.T) {
 	}
 	if d.removedBundledModules()["jsexample"] {
 		t.Fatal("reinstall did not clear the removal mark")
+	}
+	if installedVersion() != "1.2.0" || !nativeSourceAvailable("jsexample") {
+		t.Fatalf("reinstalling bundled module installed %q", installedVersion())
+	}
+
+	// 同名第三方替换版（清单字节与内置不一致）卸载后恢复内置原版，
+	// 不写移除标记，默认站源不会彻底消失。
+	loadedModules.Lock()
+	err = d.writeModuleLocked("jsexample", withVersion("2.0.0"), code)
+	loadedModules.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.loadModules()
+	if _, err := engine.uninstallModule("jsexample"); err != nil {
+		t.Fatal(err)
+	}
+	if installedVersion() != "1.2.0" || !nativeSourceAvailable("jsexample") {
+		t.Fatalf("bundled module was not restored after uninstalling replacement: %q", installedVersion())
+	}
+	if d.removedBundledModules()["jsexample"] {
+		t.Fatal("uninstalling replacement wrote the removal mark")
 	}
 
 	loadedModules.Lock()
