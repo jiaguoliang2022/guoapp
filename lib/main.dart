@@ -178,6 +178,7 @@ class _AppBootstrapState extends State<AppBootstrap>
 
   Future<void> _initialize() async {
     setState(() => error = null);
+    final started = DateTime.now();
     try {
       final preferences = await SharedPreferences.getInstance();
       await _refreshDevice();
@@ -187,6 +188,10 @@ class _AppBootstrapState extends State<AppBootstrap>
         preferences,
         LocalFiles(Directory(path.join(support.path, 'store'))),
       );
+      // V3 启动页最短停留：资源就绪太快时把剩下的时间走完，避免闪一下就跳首页。
+      final rest =
+          const Duration(milliseconds: 1200) - DateTime.now().difference(started);
+      if (rest > Duration.zero) await Future.delayed(rest);
       if (!mounted) return;
       setState(() {
         store = local;
