@@ -17,6 +17,7 @@ import '../../source_account.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
+import 'catvod_import.dart';
 import 'lan_transfer_dialog.dart';
 import 'module_export.dart';
 import 'module_hotload.dart';
@@ -295,6 +296,13 @@ class _ModulesPageState extends State<ModulesPage>
     await _run(
       () async => _install(await _repository.prepareModule(url: address)),
     );
+  }
+
+  Future<void> _importCatvod() async {
+    final message = await showCatvodImportDialog(context, _repository, _store);
+    if (message == null || !mounted) return;
+    _show(message);
+    await _refresh();
   }
 
   Future<void> _installLan() async {
@@ -813,6 +821,16 @@ class _ModulesPageState extends State<ModulesPage>
             title: tr('输入下载地址'),
             enabled: enabled,
             onTap: enabled ? _installAddress : null,
+          ),
+        ],
+      ),
+      GroupCard(
+        children: [
+          SettingsTile(
+            title: tr('导入爬虫配置'),
+            subtitle: tr('粘贴 FongMi / TVBox 配置，安装其中的 JS 爬虫站点'),
+            enabled: enabled,
+            onTap: enabled ? _importCatvod : null,
           ),
         ],
       ),
@@ -1669,6 +1687,14 @@ class _ModuleDetails extends StatelessWidget {
               child: Text(
                 tr('这是内置站源的新版本：安装会替换内置版本，卸载后会恢复随包内置的那一份。'),
                 style: TextStyle(color: theme.colorScheme.primary),
+              ),
+            ),
+          if (module.isCatvod)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                tr('这是 FongMi JS 爬虫：它可访问任意公网网站（内网与本地地址已禁止），请只安装你信任的来源。'),
+                style: TextStyle(color: theme.colorScheme.error),
               ),
             ),
           ...notes,

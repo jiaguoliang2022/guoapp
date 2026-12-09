@@ -279,6 +279,10 @@ abstract class AppRepository {
     String indexed = '',
     bool bundled = false,
   }) async => throw AppFailure(tr('当前环境不支持安装模块'));
+  Future<List<CatvodSite>> catvodSites({String url = '', String text = ''}) async =>
+      throw AppFailure(tr('当前环境不支持导入爬虫配置'));
+  Future<SourceModule> prepareCatvod(CatvodSite site) async =>
+      throw AppFailure(tr('当前环境不支持导入爬虫配置'));
   Future<String> installModule(String token) async =>
       throw AppFailure(tr('当前环境不支持安装模块'));
   Future<void> uninstallModule(String id) async =>
@@ -1193,6 +1197,31 @@ class NativeRepository extends AppRepository {
         'source': indexed,
         'bundled': bundled,
       }),
+    );
+  }
+
+  @override
+  Future<List<CatvodSite>> catvodSites({
+    String url = '',
+    String text = '',
+  }) async {
+    _adminPermission();
+    final result = await _call({
+      'action': 'catvodSites',
+      'url': url,
+      'message': text,
+    });
+    return [
+      for (final row in result['sites'] as List? ?? const [])
+        CatvodSite.fromJson(Map<String, dynamic>.from(row as Map)),
+    ];
+  }
+
+  @override
+  Future<SourceModule> prepareCatvod(CatvodSite site) async {
+    _adminPermission();
+    return SourceModule.fromJson(
+      await _call({'action': 'prepareCatvod', 'account': site.raw}),
     );
   }
 

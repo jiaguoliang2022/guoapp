@@ -44,10 +44,13 @@ type jsProvider struct {
 }
 
 type jsInstance struct {
-	vm        *goja.Runtime
-	invoke    goja.Callable
-	ctx       context.Context
-	exclusive bool
+	vm          *goja.Runtime
+	invoke      goja.Callable
+	invokeAsync goja.Callable
+	catvod      *catvodRuntime
+	broken      bool
+	ctx         context.Context
+	exclusive   bool
 }
 
 type jsFetchRequest struct {
@@ -278,8 +281,17 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 	if err != nil {
 		return err
 	}
-	defer func() { p.idle <- instance }()
+	defer func() {
+		if instance.broken {
+			<-p.slots
+			return
+		}
+		p.idle <- instance
+	}()
 	instance.ctx = ctx
+	if p.module.isCatvod() {
+		return p.callAsync(ctx, instance, function, result, arguments...)
+	}
 	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		instance.vm.Interrupt(ctx.Err())
@@ -368,6 +380,27 @@ func (p *jsProvider) newInstance() (*jsInstance, error) {
 		return nil, moduleError(instance.ctx, err)
 	}
 	instance.invoke, _ = goja.AssertFunction(bound)
+	if p.module.isCatvod() {
+		asyncInvoker, err := vm.RunProgram(catvodAsyncInvoker)
+		if err != nil {
+			return nil, err
+		}
+		bindAsync, _ := goja.AssertFunction(asyncInvoker)
+		boundAsync, err := bindAsync(goja.Undefined(), module.Get("exports"))
+		if err != nil {
+			return nil, moduleError(instance.ctx, err)
+		}
+		instance.invokeAsync, _ = goja.AssertFunction(boundAsync)
+		ctx, cancel := context.WithTimeout(
+			withProxySource(context.Background(), p.module.manifest.ID),
+			moduleCallTimeout)
+		defer cancel()
+		instance.ctx = ctx
+		var ignored any
+		if err := p.callAsync(ctx, instance, "__init", &ignored); err != nil {
+			return nil, err
+		}
+	}
 	return instance, nil
 }
 
@@ -497,6 +530,9 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 		},
 	}
 	maps.Copy(members, p.hostUtilities(instance))
+	if p.module.isCatvod() {
+		maps.Copy(members, p.catvodHostMembers(instance))
+	}
 	if p.module.manifest.API >= 2 {
 		members["setDynamicHosts"] = func(value goja.Value) goja.Value {
 			var hosts []string
@@ -565,6 +601,9 @@ func parseModuleURL(raw string) (jsURL, error) {
 }
 
 func (p *jsProvider) allowedAddress(raw string) (bool, error) {
+	if p.module.isCatvod() {
+		return catvodAddress(raw)
+	}
 	address, err := url.Parse(raw)
 	if err != nil || address.Scheme != "https" && address.Scheme != "http" || address.Hostname() == "" {
 		return false, errors.New("请求地址无效")

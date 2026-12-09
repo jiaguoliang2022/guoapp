@@ -54,6 +54,7 @@ type nativeModuleInfo struct {
 	Previous     string                    `json:"previous,omitempty"`
 	Token        string                    `json:"token,omitempty"`
 	Error        string                    `json:"error,omitempty"`
+	Runtime      string                    `json:"runtime,omitempty"`
 }
 
 func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
@@ -77,6 +78,7 @@ func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
 		DynamicHosts: dynamic,
 		Capabilities: manifest.Capabilities,
 		Adult:        *manifest.Adult,
+		Runtime:      manifest.Runtime,
 	}
 }
 

@@ -502,6 +502,10 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.prepareModule(ctx, input.File, input.URL, input.Source, input.Bundled)
 	case "installModule":
 		return engine.installModule(input.Token)
+	case "catvodSites":
+		return engine.catvodSites(ctx, input.URL, input.Message)
+	case "prepareCatvod":
+		return engine.prepareCatvodSite(ctx, input.Account)
 	case "exportModule":
 		return engine.exportModule(input.Source)
 	case "exportModulePackage":
