@@ -185,9 +185,8 @@ class _ModulesPageState extends State<ModulesPage>
 
   void _show(String message) {
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -1085,9 +1084,8 @@ class _ModulesPageState extends State<ModulesPage>
   FocusNode? _detailTarget({required bool resume}) {
     final last = _detailScope.focusedChild;
     if (resume && last != null && last.canRequestFocus) return last;
-    final first = FocusTraversalGroup.of(
-      context,
-    ).findFirstFocus(_detailScope, ignoreCurrentFocus: true);
+    final first = FocusTraversalGroup.of(context)
+        .findFirstFocus(_detailScope, ignoreCurrentFocus: true);
     return first == _detailScope ? null : first;
   }
 
@@ -1128,10 +1126,8 @@ class _ModulesPageState extends State<ModulesPage>
               padding: const EdgeInsets.only(left: 8),
               child: Text(
                 tr('模块'),
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                ),
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(fontSize: 22, fontWeight: FontWeight.w800),
               ),
             ),
           ),
@@ -1178,10 +1174,8 @@ class _ModulesPageState extends State<ModulesPage>
                     _tabLabels[_tabs.index],
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.titleLarge
+                        ?.copyWith(fontSize: 22, fontWeight: FontWeight.w700),
                   ),
                 ),
               ),

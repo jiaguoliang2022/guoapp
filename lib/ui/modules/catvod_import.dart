@@ -119,7 +119,9 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
             spacing: 12,
             children: [
               Text(
-                tr('粘贴 FongMi / TVBox 配置地址或配置 JSON，只安装其中的 JS 爬虫站点。爬虫可访问任意公网网站，请只导入你信任的配置；内容源由你自行导入，应用不内置第三方站点。'),
+                tr(
+                  '粘贴 FongMi / TVBox 配置地址或配置 JSON，只安装其中的 JS 爬虫站点。爬虫可访问任意公网网站，请只导入你信任的配置；内容源由你自行导入，应用不内置第三方站点。',
+                ),
               ),
               FormTextField(
                 controller: _controller,
@@ -187,9 +189,7 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
             child: FilledButton(
               onPressed: _busy || _selected.isEmpty ? null : _install,
               child: Text(
-                _busy
-                    ? tr('安装中…')
-                    : tr('安装所选 {0} 个', [_selected.length]),
+                _busy ? tr('安装中…') : tr('安装所选 {0} 个', [_selected.length]),
               ),
             ),
           ),

@@ -52,17 +52,17 @@ type ModuleRanking struct {
 }
 
 type ModuleManifest struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	Version           string   `json:"version"`
-	Description       string   `json:"description"`
-	Runtime           string   `json:"runtime"`
-	API               int      `json:"api"`
+	ID                string              `json:"id"`
+	Name              string              `json:"name"`
+	Version           string              `json:"version"`
+	Description       string              `json:"description"`
+	Runtime           string              `json:"runtime"`
+	API               int                 `json:"api"`
 	Hosts             []string            `json:"hosts"`
 	DynamicHosts      *ModuleDynamicHosts `json:"dynamicHosts,omitempty"`
 	Capabilities      []string            `json:"capabilities"`
-	Adult             *bool    `json:"adult"`
-	AllowEmptyCatalog bool     `json:"allowEmptyCatalog"`
+	Adult             *bool               `json:"adult"`
+	AllowEmptyCatalog bool                `json:"allowEmptyCatalog"`
 
 	Group              string   `json:"group"`
 	GroupName          string   `json:"groupName"`

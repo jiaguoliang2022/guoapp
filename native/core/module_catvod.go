@@ -48,12 +48,14 @@ type ModuleCatvod struct {
 }
 
 var (
-	catvodImportPattern = regexp.MustCompile(`(?m)^[ \t]*import\s+(?:\{([^}]*)\}|\*\s+as\s+([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*))\s+from\s+["']catvod["'];?[ \t]*$`)
-	catvodSideImport    = regexp.MustCompile(`(?m)^[ \t]*import\s+["']catvod["'];?[ \t]*$`)
-	catvodAnyImport     = regexp.MustCompile(`(?m)^[ \t]*import\s+.*\sfrom\s+["'][^"']+["']`)
-	catvodExportDefault = regexp.MustCompile(`(?m)^([ \t]*)export\s+default\s+`)
-	catvodExportNamed   = regexp.MustCompile(`(?m)^([ \t]*)export\s+(?=(?:async\s+)?(?:class|function|const|let|var)\s)`)
-	catvodExportList    = regexp.MustCompile(`(?m)^[ \t]*export\s*\{([^}]*)\};?[ \t]*$`)
+	catvodImportPattern  = regexp.MustCompile(`(?m)^[ \t]*import\s+(?:\{([^}]*)\}|\*\s+as\s+([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*))\s+from\s+["']catvod["'];?[ \t]*$`)
+	catvodSideImport     = regexp.MustCompile(`(?m)^[ \t]*import\s+["']catvod["'];?[ \t]*$`)
+	catvodAnyImport      = regexp.MustCompile(`(?m)^[ \t]*import\s+.*\sfrom\s+["'][^"']+["']`)
+	catvodExportDefault  = regexp.MustCompile(`(?m)^([ \t]*)export\s+default\s+`)
+	catvodExportNamed    = regexp.MustCompile(`(?m)^([ \t]*)export\s+((?:async\s+)?(?:class|function|const|let|var)\s)`)
+	catvodExportList     = regexp.MustCompile(`(?m)^[ \t]*export\s*\{([^}]*)\};?[ \t]*$`)
+	catvodAsyncGenerator = regexp.MustCompile(`\basync\s*\*\s*`)
+	catvodYield          = regexp.MustCompile(`(^|[^.\w$])yield\s+`)
 )
 
 // transformCatvodSpider 把 ESM 形态的爬虫改写成可在 goja 里求值的代码：
@@ -101,7 +103,13 @@ func transformCatvodSpider(code string) (string, error) {
 		return strings.Join(statements, "\n")
 	})
 	code = catvodExportDefault.ReplaceAllString(code, "${1}__catvodExports.default = ")
-	code = catvodExportNamed.ReplaceAllString(code, "${1}")
+	code = catvodExportNamed.ReplaceAllString(code, "${1}${2}")
+	// goja 不支持 async generator：降级为普通 async 函数，yield 改 await。
+	// 流式读取本就不在 MVP 范围，降级只保证其余入口能加载运行。
+	if catvodAsyncGenerator.MatchString(code) {
+		code = catvodAsyncGenerator.ReplaceAllString(code, "async ")
+		code = catvodYield.ReplaceAllString(code, "${1}await ")
+	}
 	return code, nil
 }
 
@@ -110,9 +118,15 @@ func catvodProgram(manifest ModuleManifest, code []byte) (*goja.Program, error) 
 	if err != nil {
 		return nil, err
 	}
-	extend := "null"
+	// FongMi 的 init(extend) 永远收到字符串：配置里 ext 是对象时序列化为 JSON 文本。
+	extend := `""`
 	if manifest.Catvod != nil && len(manifest.Catvod.Ext) > 0 {
-		extend = string(manifest.Catvod.Ext)
+		raw := strings.TrimSpace(string(manifest.Catvod.Ext))
+		if strings.HasPrefix(raw, `"`) {
+			extend = raw
+		} else if quoted, err := json.Marshal(raw); err == nil {
+			extend = string(quoted)
+		}
 	}
 	wrapped := "(function(module, exports, host) {\n" + catvodShim +
 		"\nvar __catvodExports = {};\n(function() {\n" + transformed +
@@ -354,7 +368,7 @@ func (p *jsProvider) catvodHostMembers(instance *jsInstance) map[string]any {
 				body := response.Body
 				payload := map[string]any{
 					"status": result.Status, "headers": result.Headers,
-					"url": result.URL,
+					"url":     result.URL,
 					"blocked": result.Blocked, "oversized": result.Oversized,
 				}
 				if err != nil {

@@ -279,8 +279,10 @@ abstract class AppRepository {
     String indexed = '',
     bool bundled = false,
   }) async => throw AppFailure(tr('当前环境不支持安装模块'));
-  Future<List<CatvodSite>> catvodSites({String url = '', String text = ''}) async =>
-      throw AppFailure(tr('当前环境不支持导入爬虫配置'));
+  Future<List<CatvodSite>> catvodSites({
+    String url = '',
+    String text = '',
+  }) async => throw AppFailure(tr('当前环境不支持导入爬虫配置'));
   Future<SourceModule> prepareCatvod(CatvodSite site) async =>
       throw AppFailure(tr('当前环境不支持导入爬虫配置'));
   Future<String> installModule(String token) async =>
