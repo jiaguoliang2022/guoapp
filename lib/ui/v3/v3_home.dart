@@ -550,7 +550,7 @@ class _CategoryRow extends StatelessWidget {
 
 /// 品牌头 + 搜索框（第二套骨架）。当前站源名胶囊在左上角，
 /// 点击切换站源（与经典版标题点按同一行为）；
-/// 口号在胶囊下方。不放头像，与底部「我的」重复。
+/// 不放 logo/口号/头像，与底部「我的」重复。
 class _Header extends StatelessWidget {
   const _Header({
     required this.inset,
@@ -573,64 +573,49 @@ class _Header extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Builder(
-                builder: (anchor) => _Pressable(
-                  focusRadius: 999,
-                  onTap: () => onSwitchSource(anchor),
-                  child: V3Glass(
-                    radius: 999,
-                    color: Colors.white.withValues(alpha: 0.08),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 160),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(13, 9, 8, 9),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.public_rounded,
-                              size: 17,
-                              color: V3.accentSolid,
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                sourceName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                            Icon(
-                              Icons.expand_more_rounded,
-                              size: 18,
-                              color: Colors.white.withValues(alpha: 0.6),
-                            ),
-                          ],
+          Builder(
+            builder: (anchor) => _Pressable(
+              focusRadius: 999,
+              onTap: () => onSwitchSource(anchor),
+              child: V3Glass(
+                radius: 999,
+                color: Colors.white.withValues(alpha: 0.08),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 160),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(13, 9, 8, 9),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.public_rounded,
+                          size: 17,
+                          color: V3.accentSolid,
                         ),
-                      ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            sourceName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.expand_more_rounded,
+                          size: 18,
+                          color: Colors.white.withValues(alpha: 0.6),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
-              const SizedBox(height: 6),
-              Text(
-                tr('让生活多一点甜'),
-                style: TextStyle(
-                  fontSize: 11,
-                  letterSpacing: 2.5,
-                  color: Colors.white.withValues(alpha: 0.62),
-                ),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: 16),
           _Pressable(
