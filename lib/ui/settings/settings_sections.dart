@@ -779,6 +779,13 @@ class SettingsSection extends StatelessWidget {
                 saveSetting(context, () => store.setShareUsage(value)),
           ),
           SwitchTile(
+            title: tr('追剧更新提醒'),
+            subtitle: tr('追的剧更新新集或上线新季时发系统通知提醒，同一集只提醒一次'),
+            value: store.followNotifications,
+            onChanged: (value) =>
+                saveSetting(context, () => store.setFollowNotifications(value)),
+          ),
+          SwitchTile(
             title: tr('崩溃上报'),
             subtitle: tr('应用崩溃时下次启动静默上报版本、平台与脱敏堆栈，不含账号和观看记录'),
             value: store.crashReports,

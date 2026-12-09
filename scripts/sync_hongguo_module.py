@@ -4,7 +4,8 @@
 上游的红果模块在私有仓库 guoapp-modules/hongguo，仓库不可读，
 但每次发布/每日构建都会把模块嵌进原生库 libduanju_core.so。
 这个脚本从上游 APK 里把 manifest.json 与 main.js 原样切出来，
-做完整校验后覆盖 bundled-modules/hongguo。
+做完整校验后覆盖 bundled-modules/hongguo。覆盖前会重放本地补丁
+（scripts/hongguo_local_patches.py，如真1080），锚点不匹配则中止、不写盘。
 
 用法：
     python3 scripts/sync_hongguo_module.py --dry-run     # 只看有没有新版本
@@ -26,6 +27,9 @@ import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hongguo_local_patches import apply as apply_local_patches
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "bundled-modules" / "hongguo"
@@ -137,6 +141,7 @@ def main() -> None:
                 raise SystemExit("安装包里没有 libduanju_core.so")
             data = archive.read(member)
     manifest, code = carve(data)
+    code = apply_local_patches(code)
 
     remote = version_of(manifest)
     local_manifest = (TARGET / "manifest.json").read_text(encoding="utf-8")

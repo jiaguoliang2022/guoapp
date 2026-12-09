@@ -3,8 +3,10 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'app_language.dart';
 import 'core_bridge.dart';
 import 'follow_list.dart';
+import 'follow_notifications.dart';
 import 'follow_state.dart';
 import 'local_store.dart';
 import 'models.dart';
@@ -473,13 +475,63 @@ class FollowUpdater extends ChangeNotifier {
   Future<void> _runBackground() async {
     final checks = store.followChecks;
     final tasks = _plan(checks, force: false);
-    if (tasks.isEmpty) return;
-    await _execute(
-      tasks,
-      checks,
-      force: false,
-      isCancelled: () => _cancelBackground,
-    );
+    if (tasks.isNotEmpty) {
+      await _execute(
+        tasks,
+        checks,
+        force: false,
+        isCancelled: () => _cancelBackground,
+      );
+    }
+    await _notifyUpdates();
+  }
+
+  /// 检查后把当前未读更新交给通知层去重提醒；无新任务时也扫一遍，
+  /// 保证上次因通知权限等原因没发出的提醒还能补发。
+  Future<void> _notifyUpdates() async {
+    if (!_valid) return;
+    try {
+      await FollowNotifier(store.preferences)
+          .notifyUpdates(_currentNotices(), enabled: store.followNotifications);
+    } catch (_) {}
+  }
+
+  List<FollowUpdateNotice> _currentNotices() {
+    final favoriteIds = {for (final drama in store.favorites) drama.id};
+    final notices = <FollowUpdateNotice>[];
+    for (final drama in store.favorites) {
+      if (store.isIncognito(drama.source)) continue;
+      final state = store.following(drama.id);
+      if (state == null) continue;
+      if (state.newEpisodes > 0) {
+        notices.add(
+          FollowUpdateNotice(
+            key: '${drama.id}|episodes:${state.knownEpisodes}',
+            dramaId: drama.id,
+            title: drama.title,
+            body: tr('更新了 {0} 集，已更新至第 {1} 集', [
+              state.newEpisodes,
+              state.knownEpisodes,
+            ]),
+          ),
+        );
+      }
+      for (final notice in state.unreadSeasons) {
+        if (favoriteIds.contains(notice.id) ||
+            store.watched(notice.id) != null) {
+          continue;
+        }
+        notices.add(
+          FollowUpdateNotice(
+            key: '${drama.id}|season:${notice.id}',
+            dramaId: notice.id,
+            title: notice.title,
+            body: tr('第{0}{1}已上线', [notice.season, notice.unit]),
+          ),
+        );
+      }
+    }
+    return notices;
   }
 
   Future<FollowRefreshResult> refresh({String? source}) {
@@ -530,6 +582,7 @@ class FollowUpdater extends ChangeNotifier {
         force: true,
         isCancelled: () => _cancelManual,
       );
+      await _notifyUpdates();
       final updated = _valid ? _countNewUpdates(before, source) : 0;
       return FollowRefreshResult(
         checked: summary.checked,

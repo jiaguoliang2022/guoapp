@@ -8,10 +8,12 @@ import '../../app_language.dart';
 import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
+import '../../follow_notifications.dart';
 import '../../follow_updater.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
+import '../detail/detail_page.dart';
 import '../explore/explore_page.dart';
 import '../v3/v3_home.dart';
 import '../v3/v3_tokens.dart';
@@ -154,6 +156,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         await offerRestoredModules(context, widget.store);
       } catch (_) {}
       if (!mounted) return;
+      unawaited(_openPendingFollow());
       _startupTimer = Timer(const Duration(seconds: 2), () {
         if (!mounted) return;
         unawaited(runStartupChecks(context, widget.store));
@@ -193,6 +196,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       case AppLifecycleState.resumed:
         _downloads?.setForeground(true);
         _followUpdater?.trigger(delay: const Duration(seconds: 3));
+        unawaited(_openPendingFollow());
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
@@ -234,6 +238,24 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       })
         tab,
   ];
+
+  /// 点击追剧更新通知进来：能找到剧就直达详情，新季等不在追剧列表里的
+  /// 先落到追剧页看角标。
+  Future<void> _openPendingFollow() async {
+    final id = await FollowNotifier.takePendingDramaId();
+    if (id == null || !mounted) return;
+    final drama = widget.store.favorites
+        .where((item) => item.id == id)
+        .firstOrNull;
+    if (drama == null) {
+      _select(AppTab.follow);
+      return;
+    }
+    await openPage<void>(
+      context,
+      (_) => DetailPage(store: widget.store, drama: drama),
+    );
+  }
 
   void _select(AppTab tab) {
     _barsShown.value = true;

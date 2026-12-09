@@ -2455,14 +2455,55 @@ function mediaFromModel(model, budget) {
     }
     return fallbackMedia(model, error, budget);
   }
-  if (!hasMissingUnsupportedQuality(model, primary)) {
-    return primary;
+  let result = primary;
+  if (hasMissingUnsupportedQuality(model, primary)) {
+    try {
+      result = mergeMediaVariants(primary, fallbackMedia(model, new Error("红果部分清晰度为不支持的编码"), budget));
+    } catch (error) {
+      result = primary;
+    }
   }
-  try {
-    return mergeMediaVariants(primary, fallbackMedia(model, new Error("红果部分清晰度为不支持的编码"), budget));
-  } catch (error) {
-    return primary;
+  // 真1080（本地补丁，同步上游时由 scripts/hongguo_local_patches.py 重放）：
+  // 单集模型默认只按 device_level 下发 720P，最高档不足 1080 时用模型自带
+  // fallback_api 显式协商 definition=4 直取 1920×1080，失败保持原档位。
+  const top = Math.max(0, ...(Array.isArray(result.variants) ? result.variants : [result])
+    .map((variant) => variant.quality || 0));
+  if (top > 0 && top < 1080) {
+    try {
+      result = mergeMediaVariants(result, hdFallbackMedia(model, top, budget));
+    } catch (error) {
+      // 高清补充失败不影响已取到的档位。
+    }
   }
+  return result;
+}
+
+function hdFallbackMedia(model, currentTop, budget) {
+  const endpoint = mapString(nested(model, "fallback_api"), "fallback_api");
+  if (endpoint === "") {
+    throw new Error("红果模型未提供 fallback_api");
+  }
+  const deadline = budget ? budget.deadline : undefined;
+  let lastError = null;
+  // definition=4 + codec_type=1 => 1080P H.265；依次退 codec 3、definition 7。
+  for (const [codecType, definition] of [["1", "4"], ["3", "4"], ["1", "7"]]) {
+    try {
+      const data = fetchFallbackPlay(endpoint, codecType, deadline, definition);
+      const media = selectAppMedia({ video_list: fallbackVariants(data), video_duration: mapString(data, "video_duration") });
+      const variants = (Array.isArray(media.variants) ? media.variants : [media])
+        .filter((variant) => variant.quality > currentTop);
+      if (variants.length > 0) {
+        return Object.assign({}, variants[0], { variants });
+      }
+      lastError = new Error("红果备用线路未返回更高清晰度");
+    } catch (error) {
+      if (hasErrorFlag(error, "timeout") || hasErrorFlag(error, "backoff")) {
+        throw error;
+      }
+      lastError = error;
+    }
+  }
+  throw lastError || new Error("红果真1080补充失败");
 }
 
 function appVideoModel(data) {
@@ -2651,11 +2692,18 @@ function fallbackVariants(data) {
   return variants;
 }
 
-function fallbackAddress(endpoint, codecType) {
-  const pattern = /([?&])codec_type=[^&]*/;
-  return pattern.test(endpoint)
-    ? endpoint.replace(pattern, "$1codec_type=" + codecType)
-    : endpoint + (endpoint.includes("?") ? "&" : "?") + "codec_type=" + codecType;
+function fallbackAddress(endpoint, codecType, definition) {
+  const setParam = (url, name, value) => {
+    const pattern = new RegExp("([?&])" + name + "=[^&]*");
+    return pattern.test(url)
+      ? url.replace(pattern, "$1" + name + "=" + value)
+      : url + (url.includes("?") ? "&" : "?") + name + "=" + value;
+  };
+  let address = setParam(endpoint, "codec_type", codecType);
+  if (definition) {
+    address = setParam(address, "definition", definition);
+  }
+  return address;
 }
 
 function fallbackKey(endpoint) {
@@ -2666,7 +2714,7 @@ function fallbackKey(endpoint) {
     return clean;
   }
   const base = clean.slice(0, queryIndex);
-  const ignored = new Set(["codec_type", "t", "ts", "s", "sign", "signature", "expire", "expires", "nonce", "rand"]);
+  const ignored = new Set(["codec_type", "definition", "t", "ts", "s", "sign", "signature", "expire", "expires", "nonce", "rand"]);
   const kept = clean.slice(queryIndex + 1).split("&").filter((part) => {
     if (part === "") {
       return false;
@@ -2689,12 +2737,12 @@ function fallbackDetail(error) {
   return detail;
 }
 
-function fetchFallbackPlay(endpoint, codecType, deadline) {
+function fetchFallbackPlay(endpoint, codecType, deadline, definition) {
   const timeout = Math.min(appRequestTimeoutMs, remainingMs(deadline));
   if (timeout <= 0) {
     throw timeoutError();
   }
-  const address = fallbackAddress(endpoint, codecType);
+  const address = fallbackAddress(endpoint, codecType, definition);
   let response;
   try {
     response = host.fetch({
