@@ -76,27 +76,27 @@ h2 { font-size: 13px; letter-spacing: .6px; text-transform: uppercase; color: va
   <h1>糖果</h1>
   <p class="tagline">短剧客户端 · 全平台安装包下载</p>
   <div class="version-row">
-    <strong>小果影视 2.1.17+140</strong>
+    <strong>小果影视 2.1.18+141</strong>
     <span>42.3 MB</span>
     <span>2026-12-09</span>
   </div>
-  <ul class="notes"><li>首页分类列表先读本地快照，不再每次进页都等一次远程请求；模块版本变化时也先显示旧分类，下拉刷新或再次进入时再纠正。</li><li>分类加载的三个请求改为并发：本地快照、榜单、在线分类同时发出，不再串行等待。</li><li>分类预取范围从相邻 1 个扩到前后各 2 个，左右切换分类更容易直接命中已加载内容。</li><li>模块对比新增内容哈希校验：同版本但 main.js/manifest 不同的模块会列为「冲突」，不再当作版本一致。</li><li>模块对比区分「在线更新」「本地更新」「在线已移除」「冲突」四类；预览只读，冲突和在线已移除不会自动处理。</li><li>对比弹窗新增「安装新增模块」，可以直接把在线新增的站源装上，而不只是下载 zip。</li></ul>
-  <div class="mirrors"><a class="mirror" href="https://gh-proxy.org/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-arm64-v8a.apk"><span class="mirror-title">gh-proxy 加速</span><span class="mirror-note">推荐，速度较快</span></a><a class="mirror" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-arm64-v8a.apk"><span class="mirror-title">GitHub 直连</span><span class="mirror-note">官方 Release 原始地址</span></a><a class="mirror" href="https://ghfast.top/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-arm64-v8a.apk"><span class="mirror-title">ghfast 加速</span><span class="mirror-note">备用加速线路</span></a><a class="mirror" href="https://gh-proxy.com/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-arm64-v8a.apk"><span class="mirror-title">ghproxy 备用</span><span class="mirror-note">较慢，最后兜底</span></a></div>
+  <ul class="notes"><li>模块对比改成逐项勾选：默认只勾「在线新增」（本地没有）的模块，已安装的一律不勾，一点就是差异化安装，可只装选中的那几个。</li><li>对比弹窗新增「本地已有（勾选可导出为 zip）」：内置红果和已安装模块都能单独勾出来导出成模块包，和在线模块走同一个下载动作。</li><li>弹窗按钮改为「安装选中（N）」「下载选中（N）」，数量实时更新；新增「只勾未安装」「全部取消」两个快捷操作。</li><li>冲突、在线更新、在线已移除继续按只读展示；勾选冲突项会标注哈希差异并提示「勾选会覆盖本地改动」，安装前还有一次批量确认。</li><li>模块中心新增「热加载模块」页签（排在手动之后）：自动扫描 `Download/Candy/modules` 下的 zip，列出文件名、大小、修改时间与是否已安装，支持单个安装或全选安装，安装前先校验清单和脚本。</li><li>安卓读不到外部放入的文件时，页签内提供「开启文件访问」入口，只用于扫描这个模块目录；低版本系统与桌面端直接按文件路径读取。</li></ul>
+  <div class="mirrors"><a class="mirror" href="https://gh-proxy.org/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-arm64-v8a.apk"><span class="mirror-title">gh-proxy 加速</span><span class="mirror-note">推荐，速度较快</span></a><a class="mirror" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-arm64-v8a.apk"><span class="mirror-title">GitHub 直连</span><span class="mirror-note">官方 Release 原始地址</span></a><a class="mirror" href="https://ghfast.top/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-arm64-v8a.apk"><span class="mirror-title">ghfast 加速</span><span class="mirror-note">备用加速线路</span></a><a class="mirror" href="https://gh-proxy.com/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-arm64-v8a.apk"><span class="mirror-title">ghproxy 备用</span><span class="mirror-note">较慢，最后兜底</span></a></div>
   <details class="digest">
     <summary>SHA-256 校验</summary>
     <code>14E12D97B465ED08D64BEA5E73A778DEEEFC6AAD40552844DE88B74DA0BA2A2B</code>
   </details>
   <div class="group">
     <h2>安卓手机 / 平板</h2>
-    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-arm64-v8a.apk">安卓手机 · arm64（新机型）<em>42.3 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-armeabi-v7a.apk">安卓手机 · armeabi（旧机型）<em>50.1 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-x86_64.apk">模拟器 · x86_64<em>44.5 MB</em></a></div>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-arm64-v8a.apk">安卓手机 · arm64（新机型）<em>42.3 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-armeabi-v7a.apk">安卓手机 · armeabi（旧机型）<em>50.1 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-x86_64.apk">模拟器 · x86_64<em>44.5 MB</em></a></div>
   </div>
   <div class="group">
     <h2>安卓电视 / 盒子</h2>
-    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-tv-2.1.17%2B140-arm64-v8a.apk">电视 · arm64（电视首选）<em>41.8 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-tv-2.1.17%2B140-armeabi-v7a.apk">电视 · armeabi（老电视）<em>49.6 MB</em></a></div>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-tv-2.1.18%2B141-arm64-v8a.apk">电视 · arm64（电视首选）<em>41.8 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-tv-2.1.18%2B141-armeabi-v7a.apk">电视 · armeabi（老电视）<em>49.7 MB</em></a></div>
   </div>
   <div class="group">
     <h2>电脑与 iOS</h2>
-    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-windows-x64-setup.exe">Windows 安装包<em>62.4 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-windows-x64.zip">Windows 便携版<em>88.4 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-macos-universal.dmg">macOS 通用 DMG<em>87.7 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-linux-x86_64.AppImage">Linux AppImage<em>47.2 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.17-140/guoapp-2.1.17%2B140-ios-unsigned.ipa">iOS 未签名 IPA<em>54.9 MB</em></a></div>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-windows-x64-setup.exe">Windows 安装包<em>62.4 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-windows-x64.zip">Windows 便携版<em>88.4 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-macos-universal.dmg">macOS 通用 DMG<em>87.7 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-linux-x86_64.AppImage">Linux AppImage<em>47.3 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-ios-unsigned.ipa">iOS 未签名 IPA<em>54.9 MB</em></a></div>
   </div>
 </section>
 
@@ -105,6 +105,17 @@ h2 { font-size: 13px; letter-spacing: .6px; text-transform: uppercase; color: va
   <h2>历史版本</h2>
   <p class="hint">旧版本仅供回退，新设备建议安装上方最新版。</p>
   
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.1.18</div>
+    <div class="row-note">模块对比改成逐项勾选：默认只勾「在线新增」（本地没有）的模块，已安装的一律不勾，一点就是差异化安装，可只装选中的那几个。 · 对比弹窗新增「本地已有（勾选可导出为 zip）」：内置红果和已安装模块都能单独勾出来导出成模块包，和在线模块走同一个下载动作。</div>
+    <div class="row-meta">42.3 MB · 2026-12-09</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.18-141/guoapp-2.1.18%2B141-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.1.18-141">Release</a>
+  </div>
+</article>
 <article class="row">
   <div class="row-main">
     <div class="row-title">2.1.17</div>
