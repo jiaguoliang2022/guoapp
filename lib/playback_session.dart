@@ -162,7 +162,11 @@ class PlaybackSession extends ChangeNotifier {
           if (!_isUnexpectedPositionDrop(position)) {
             _resumePosition = position.inMilliseconds / 1000;
           }
-          if (position >= const Duration(seconds: 2)) {
+          final session = _plan?.session;
+          if (session != null &&
+              session.isNotEmpty &&
+              session != _videoOutputSession &&
+              position >= const Duration(seconds: 2)) {
             unawaited(_logVideoOutput(player.state.videoParams));
           }
         }
@@ -1302,8 +1306,7 @@ class PlaybackSession extends ChangeNotifier {
     try {
       await _serialize(() async {
         if (!_current(ticket)) return;
-        await saveProgress();
-        if (!_current(ticket)) return;
+        unawaited(saveProgress());
         _openedIndex = -1;
         await player.stop();
         final previous = _plan;
@@ -1311,7 +1314,7 @@ class PlaybackSession extends ChangeNotifier {
         if (recovery == PlaybackRecoveryAction.alternative) {
           retained = previous;
         } else if (previous != null) {
-          await _release(previous.session);
+          unawaited(_release(previous.session));
         }
       });
       if (!_current(ticket)) return;

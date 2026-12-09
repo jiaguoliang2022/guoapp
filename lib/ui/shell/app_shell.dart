@@ -14,6 +14,7 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../explore/explore_page.dart';
 import '../v3/v3_home.dart';
+import '../v3/v3_tokens.dart';
 import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
 import '../history/history_page.dart';
@@ -122,9 +123,11 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _scrollClock = Stopwatch()..start();
   var _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
   late var _tab = widget.store.canBrowse ? AppTab.explore : AppTab.follow;
+  late final _visitedTabs = <AppTab>{_tab};
   var _headerFocused = false;
   FocusNode? _lastFocus;
   Timer? _exitWindow;
+  Timer? _startupTimer;
   DownloadOverview? _downloads;
   DownloadConverter? _converter;
   MergeQueue? _merges;
@@ -147,11 +150,14 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     FocusManager.instance.addListener(_followFocus);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      startBackgroundStartupTasks(context, widget.store);
       try {
         await offerRestoredModules(context, widget.store);
       } catch (_) {}
-      if (mounted) await runStartupChecks(context, widget.store);
+      if (!mounted) return;
+      _startupTimer = Timer(const Duration(seconds: 2), () {
+        if (!mounted) return;
+        unawaited(runStartupChecks(context, widget.store));
+      });
     });
   }
 
@@ -186,6 +192,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     switch (state) {
       case AppLifecycleState.resumed:
         _downloads?.setForeground(true);
+        _followUpdater?.trigger(delay: const Duration(seconds: 3));
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
@@ -209,6 +216,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _header.dispose();
     _barsShown.dispose();
     _exitWindow?.cancel();
+    _startupTimer?.cancel();
     _converter?.dispose();
     _merges?.dispose();
     _downloads?.dispose();
@@ -229,7 +237,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _select(AppTab tab) {
     _barsShown.value = true;
+    _visitedTabs.add(tab);
     setState(() => _tab = tab);
+    if (tab == AppTab.follow) _followUpdater?.trigger();
   }
 
   bool _scrolled(ScrollNotification notification) {
@@ -239,17 +249,17 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
     }
     if (metrics.pixels <= metrics.minScrollExtent) {
-      _barsShown.value = true;
+      if (!_barsShown.value) _barsShown.value = true;
     } else if (notification is ScrollUpdateNotification &&
         !metrics.outOfRange) {
-      _scrollVelocity.addPosition(
-        _scrollClock.elapsed,
-        Offset(0, metrics.pixels),
-      );
       final delta = notification.scrollDelta ?? 0;
       if (delta > 0) {
-        _barsShown.value = false;
-      } else if (delta < 0) {
+        if (_barsShown.value) _barsShown.value = false;
+      } else if (delta < 0 && !_barsShown.value) {
+        _scrollVelocity.addPosition(
+          _scrollClock.elapsed,
+          Offset(0, metrics.pixels),
+        );
         final velocity =
             _scrollVelocity.getVelocityEstimate()?.pixelsPerSecond.dy ?? 0;
         if (-velocity >= _revealVelocity) _barsShown.value = true;
@@ -258,7 +268,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return false;
   }
 
-  bool get _v3Ui => widget.store.v3Ui && !AppScope.of(context).television;
+  bool get _v3Ui => widget.store.v3Ui;
 
   void _tap(AppTab tab) {
     if (tab != _tab) return _select(tab);
@@ -343,11 +353,18 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Widget _root(AppTab tab) => switch (tab) {
-    AppTab.explore => _v3Ui
-        ? V3Home(key: _v3Home, store: widget.store)
-        : ExplorePage(key: _explore, store: widget.store),
+    AppTab.explore =>
+      _v3Ui
+          ? V3Home(
+              key: _v3Home,
+              store: widget.store,
+              onOpenMine: () => _select(AppTab.mine),
+              onOpenHistory: () => _select(AppTab.history),
+            )
+          : ExplorePage(key: _explore, store: widget.store),
     AppTab.follow => FollowPage(
       store: widget.store,
+      updater: _followUpdater,
       entryFocus: _followEntry,
       onExitUp: _tabFocus[AppTab.follow.index].requestFocus,
     ),
@@ -368,6 +385,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final tabs = _tabs;
     final home = tabs.first;
     if (!tabs.contains(_tab)) _tab = home;
+    _visitedTabs.add(_tab);
     final stack = NotificationListener<NavigationNotification>(
       onNotification: (_) {
         setState(() {});
@@ -377,24 +395,29 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         index: _tab.index,
         children: [
           for (final tab in AppTab.values)
-            if (tab == AppTab.explore && !widget.store.canBrowse)
+            if ((tab == AppTab.explore && !widget.store.canBrowse) ||
+                !_visitedTabs.contains(tab))
               const SizedBox.shrink()
             else
-              _TabFade(
-                selected: tab == _tab,
-                child: Navigator(
-                  key: _navigators[tab.index],
-                  routeTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
-                  routeDirectionalTraversalEdgeBehavior:
-                      TraversalEdgeBehavior.parentScope,
-                  onGenerateInitialRoutes: (_, _) => [
-                    MaterialPageRoute<void>(
-                      builder: (_) => PrimaryScrollController(
-                        controller: _tabScrolls[tab.index],
-                        child: _root(tab),
+              TickerMode(
+                enabled: tab == _tab,
+                child: _TabFade(
+                  selected: tab == _tab,
+                  child: Navigator(
+                    key: _navigators[tab.index],
+                    routeTraversalEdgeBehavior:
+                        TraversalEdgeBehavior.parentScope,
+                    routeDirectionalTraversalEdgeBehavior:
+                        TraversalEdgeBehavior.parentScope,
+                    onGenerateInitialRoutes: (_, _) => [
+                      MaterialPageRoute<void>(
+                        builder: (_) => PrimaryScrollController(
+                          controller: _tabScrolls[tab.index],
+                          child: _root(tab),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
         ],
@@ -418,6 +441,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         FormFactor.phone => ShellBars(
           notifier: _barsShown,
           child: Scaffold(
+            // V3 首页内容滑到悬浮玻璃底栏下，透出毛玻璃模糊。
+            extendBody: _v3Ui && _tab == AppTab.explore,
             body: NotificationListener<ScrollNotification>(
               onNotification: _scrolled,
               child: pages,
@@ -445,6 +470,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             _badged(tab, Icon(tab.selectedIcon)),
                         ],
                         selected: tabs.indexOf(_tab),
+                        v3: _v3Ui,
                         onTap: (index) => _tap(tabs[index]),
                       ),
                     ),
@@ -540,6 +566,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       body: Row(
         children: [
           _SideBar(
+            v3: _v3Ui,
             tabs: _tabs,
             selected: _tab,
             expanded: expanded,
@@ -625,6 +652,7 @@ class _TabFade extends StatelessWidget {
 class _SideBar extends StatefulWidget {
   const _SideBar({
     required this.tabs,
+    this.v3 = false,
     required this.selected,
     required this.expanded,
     required this.badged,
@@ -637,6 +665,9 @@ class _SideBar extends StatefulWidget {
   final Widget Function(AppTab tab, Widget icon) badged;
   final ValueChanged<AppTab> onSelect;
   final VoidCallback? onToggle;
+
+  /// V3 侧栏：深底 + 选中紫蓝渐变胶囊（合并方案 PC/平板）。
+  final bool v3;
 
   @override
   State<_SideBar> createState() => _SideBarState();
@@ -657,7 +688,9 @@ class _SideBarState extends State<_SideBar> {
     final onToggle = widget.onToggle;
     final metrics = _sideMetrics(desktop: desktop, expanded: expanded);
     return Material(
-      color: Theme.of(context).colorScheme.surfaceContainer,
+      color: widget.v3
+          ? V3.bgSecondary
+          : Theme.of(context).colorScheme.surfaceContainer,
       child: SafeArea(
         right: false,
         child: AnimatedContainer(
@@ -699,6 +732,7 @@ class _SideBarState extends State<_SideBar> {
                 ),
                 for (final tab in widget.tabs)
                   _SideItem(
+                    v3: widget.v3,
                     tab: tab,
                     selected: tab == widget.selected,
                     expanded: expanded,
@@ -718,6 +752,7 @@ class _SideBarState extends State<_SideBar> {
 class _SideItem extends StatelessWidget {
   const _SideItem({
     required this.tab,
+    this.v3 = false,
     required this.selected,
     required this.expanded,
     required this.metrics,
@@ -727,6 +762,7 @@ class _SideItem extends StatelessWidget {
   final AppTab tab;
   final bool selected;
   final bool expanded;
+  final bool v3;
   final _SideMetrics metrics;
   final Widget Function(AppTab tab, Widget icon) badged;
   final VoidCallback onTap;
@@ -735,7 +771,9 @@ class _SideItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final color = selected
+    final color = v3
+        ? (selected ? Colors.white : V3.textTertiary)
+        : selected
         ? colors.onSecondaryContainer
         : colors.onSurfaceVariant;
     final icon = badged(
@@ -756,7 +794,12 @@ class _SideItem extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: ShapeDecoration(
         shape: const StadiumBorder(),
-        color: selected ? colors.secondaryContainer : Colors.transparent,
+        color: selected && v3
+            ? null
+            : selected
+            ? colors.secondaryContainer
+            : Colors.transparent,
+        gradient: selected && v3 ? V3.accentGradient : null,
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -904,8 +947,11 @@ class FloatingTabBar extends StatelessWidget {
     required this.selectedIcons,
     required this.selected,
     required this.onTap,
+    this.v3 = false,
   });
 
+  /// V3 样式：悬浮毛玻璃胶囊，图标 + 文字竖排，选中紫色（规范 2.5）。
+  final bool v3;
   final List<String> names;
   final List<String> labels;
   final List<Widget> icons;
@@ -915,6 +961,7 @@ class FloatingTabBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (v3) return _v3Bar(context);
     final skin = appSkinOf(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
@@ -976,6 +1023,55 @@ class FloatingTabBar extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _v3Bar(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
+    child: V3Glass(
+      radius: 34,
+      color: V3.bgSecondary.withValues(alpha: 0.62),
+      child: SizedBox(
+        height: 68,
+        child: Row(
+          children: [
+            for (var index = 0; index < labels.length; index++)
+              Expanded(child: _v3Item(index)),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _v3Item(int index) {
+    final active = index == selected;
+    final color = active ? V3.accentSolid : V3.textTertiary;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: ValueKey('nav-${names[index]}'),
+        onTap: () => onTap(index),
+        splashColor: Colors.transparent,
+        highlightColor: Colors.white.withValues(alpha: 0.05),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconTheme(
+              data: IconThemeData(size: 24, color: color),
+              child: active ? selectedIcons[index] : icons[index],
+            ),
+            const SizedBox(height: 3),
+            Text(
+              labels[index],
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: color,
+              ),
+            ),
+          ],
         ),
       ),
     );

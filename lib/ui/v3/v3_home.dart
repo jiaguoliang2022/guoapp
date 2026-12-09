@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../drama_feed.dart';
@@ -16,341 +18,539 @@ import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
 import 'v3_tokens.dart';
 
-/// V3 首页：品牌头 + 16:9 Hero 卡 + 横滑 rail 内容带。
-/// 数据沿用 ExploreFeed（推荐 tab + 榜单 tab）与本地追剧列表，不新建取数链路。
+/// V3 首页（合并方案：第二套骨架 + 第一套质感）。
+///
+/// 品牌头 + 搜索框 → 内嵌圆角 Hero 卡轮播 → 继续观看横排卡 →
+/// 为你推荐（带「立即观看」）→ 热门榜单 → 追剧速递。
+/// 封面是竖版低清图，Hero 用卡片而非全屏沉浸，避免裁切糊脸。
 class V3Home extends StatefulWidget {
-  const V3Home({super.key, required this.store});
+  const V3Home({
+    super.key,
+    required this.store,
+    this.onOpenMine,
+    this.onOpenHistory,
+  });
   final LocalStore store;
+
+  /// 点头像进「我的」；为空时不显示头像钮。
+  final VoidCallback? onOpenMine;
+
+  /// 继续观看「查看全部」进历史页；为空时不显示入口。
+  final VoidCallback? onOpenHistory;
 
   @override
   State<V3Home> createState() => V3HomeState();
 }
 
 class V3HomeState extends State<V3Home> {
-  ExploreFeed? _explore;
+  late final ExploreFeed _explore = ExploreFeed(
+    AppScope.of(context).repository,
+    widget.store,
+  );
   final _scroll = ScrollController();
+  final _pager = PageController();
   CatalogCategory? _rankTab;
   DramaFeed? _rankFeed;
+  Timer? _heroTimer;
+  int _heroIndex = 0;
+  int _heroCount = 0;
+  int _recommendOffset = 0;
+  DateTime _heroHoldUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static const _heroInterval = Duration(milliseconds: 5500);
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _explore ??= ExploreFeed(AppScope.of(context).repository, widget.store);
+  void initState() {
+    super.initState();
+    _heroTimer = Timer.periodic(_heroInterval, (_) => _advanceHero());
   }
 
   @override
   void dispose() {
-    _explore?.dispose();
+    _heroTimer?.cancel();
+    _pager.dispose();
     _scroll.dispose();
+    _explore.dispose();
     super.dispose();
   }
 
+  /// 底栏重复点「首页」：回到顶部。
   void reselect() {
-    if (!_scroll.hasClients) return;
-    if (_scroll.offset <= 0) return;
-    unawaited(
-      _scroll.animateTo(0, duration: V3.long, curve: V3.ease),
+    if (_scroll.hasClients) {
+      _scroll.animateTo(0, duration: V3.long, curve: V3.ease);
+    }
+  }
+
+  /// 返回键回到首页时刷新。
+  void refresh() => _explore.refresh();
+
+  void _advanceHero() {
+    if (!mounted || _heroCount <= 1 || !_pager.hasClients) return;
+    if (DateTime.now().isBefore(_heroHoldUntil)) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final next = (_heroIndex + 1) % _heroCount;
+    _pager.animateToPage(next, duration: V3.long, curve: V3.ease);
+  }
+
+  void _open(Drama drama, {bool autoplay = false}) {
+    openPage(
+      context,
+      (_) => DetailPage(store: widget.store, drama: drama, autoplay: autoplay),
     );
   }
 
-  Future<void> refresh() async {
-    if (_scroll.hasClients) _scroll.jumpTo(0);
-    await _explore?.refresh();
-  }
-
-  void _open(Drama drama, {bool autoplay = false}) => openPage<void>(
-    context,
-    (_) => DetailPage(store: widget.store, drama: drama, autoplay: autoplay),
-  );
-
-  /// 榜单 rail 用一个榜单 tab 的 feed，首次拿到分类后异步创建，避免 build 里发请求。
   void _ensureRank(ExploreFeed explore) {
-    final rankTab = explore.tabs
-        .where((tab) => tab.id.startsWith('app:rank:'))
-        .firstOrNull;
-    if (rankTab == null || rankTab.id == _rankTab?.id) return;
-    _rankTab = rankTab;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _rankTab?.id != rankTab.id) return;
-      setState(() => _rankFeed = _explore!.feedOf(rankTab));
-    });
+    final rank = explore.tabs.where((tab) => tab.id.startsWith('app:rank:'));
+    final tab = rank.firstOrNull;
+    if (tab == null) {
+      _rankTab = null;
+      _rankFeed = null;
+      return;
+    }
+    if (_rankTab?.id != tab.id) {
+      _rankTab = tab;
+      _rankFeed = explore.feedOf(tab);
+    }
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_explore!, widget.store]),
-    builder: (context, _) {
-      final explore = _explore!;
-      final form = AppScope.formFactorOf(context);
-      final inset = V3.pageInset(form);
-      final source = explore.source;
-      if (source == null) {
+  Widget build(BuildContext context) {
+    final form = AppScope.formFactorOf(context);
+    final inset = V3.pageInset(form);
+    final cardWidth = switch (form) {
+      FormFactor.phone => 124.0,
+      FormFactor.pad => 148.0,
+      FormFactor.television => 208.0,
+      FormFactor.window => 168.0,
+    };
+    return ListenableBuilder(
+      listenable: Listenable.merge([_explore, widget.store]),
+      builder: (context, _) {
+        final source = _explore.source;
+        if (source == null) {
+          return Scaffold(
+            backgroundColor: V3.bgPrimary,
+            body: StatusView(
+              title: tr('还没有站源'),
+              message: tr('先添加一个站源模块，再回来发现好剧'),
+              icon: Icons.extension_outlined,
+            ),
+          );
+        }
+        _ensureRank(_explore);
+        final recommendTab = _explore.tabs.contains(recommendTabConst)
+            ? recommendTabConst
+            : _explore.tabs.firstOrNull;
+        final feed = recommendTab == null
+            ? null
+            : _explore.feedOf(recommendTab);
+        final hero = (feed?.items ?? const <Drama>[])
+            .where((drama) => drama.cover.isNotEmpty)
+            .take(ExploreFeed.featuredCount)
+            .toList();
+        _heroCount = hero.length;
+        if (_heroIndex >= hero.length) _heroIndex = 0;
+        final heroIds = hero.map((drama) => drama.id).toSet();
+        final recommendAll = (feed?.items ?? const <Drama>[])
+            .where((drama) => !heroIds.contains(drama.id))
+            .toList();
+        final recommend = _rotated(
+          recommendAll,
+          _recommendOffset,
+        ).take(12).toList();
+        final history = widget.store.history.take(10).toList();
+        final favorites = widget.store.favorites.take(12).toList();
+        final rankItems = (_rankFeed?.items ?? const <Drama>[])
+            .take(12)
+            .toList();
+
         return Scaffold(
           backgroundColor: V3.bgPrimary,
-          body: SafeArea(
-            bottom: false,
-            child: SourceSite.values.isEmpty
-                ? StatusView(
-                    title: tr('还没有安装站源'),
-                    message: widget.store.profile.admin
-                        ? tr('站源以模块的形式提供，请在 我的 › 模块 安装。')
-                        : tr('请联系管理员安装站源模块。'),
-                    icon: Icons.extension_off_rounded,
-                  )
-                : StatusView(
-                    title: tr('暂无可用站源'),
-                    message: tr('请在 我的 › 模块 中开启站源，或联系管理员开放权限。'),
-                    icon: Icons.public_off_rounded,
-                  ),
-          ),
-        );
-      }
-      _ensureRank(explore);
-      final featured = _featured(explore);
-      final recommend = explore.tabs.contains(recommendTab)
-          ? explore.itemsIn(recommendTab)
-          : const <Drama>[];
-      final ranking = _rankFeed?.items ?? const <Drama>[];
-      final following = widget.store.favorites.take(12).toList();
-      final cardWidth = _cardWidth(form);
-      return Scaffold(
-        backgroundColor: V3.bgPrimary,
-        body: SafeArea(
-          bottom: false,
-          child: RefreshIndicator(
+          body: RefreshIndicator(
             color: V3.accentSolid,
             backgroundColor: V3.bgSecondary,
-            onRefresh: refresh,
+            onRefresh: () async => _explore.refresh(),
             child: CustomScrollView(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(inset, 10, inset - 6, 4),
-                    child: _BrandBar(
+                if (form != FormFactor.television)
+                  SliverToBoxAdapter(
+                    child: _Header(
+                      inset: inset,
                       onSearch: () => openSearch(context, widget.store, source),
-                      onRefresh: refresh,
+                      onOpenMine: widget.onOpenMine,
                     ),
                   ),
-                ),
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(inset, 10, inset, 0),
-                    child: _HeroCard(
-                      drama: featured?.$1,
-                      resume: featured?.$2,
-                      onPlay: (drama) => _open(drama, autoplay: true),
-                      onDetail: (drama) => _open(drama),
-                      favorite: featured == null
-                          ? false
-                          : widget.store.isFavorite(featured.$1.id),
-                      onFavorite: featured == null
-                          ? null
-                          : () => widget.store.toggleFavorite(featured.$1),
+                    padding: EdgeInsets.fromLTRB(
+                      inset,
+                      form == FormFactor.television ? 10 : 18,
+                      inset,
+                      0,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: switch (form) {
+                          FormFactor.television => 400,
+                          FormFactor.window => 440,
+                          _ => double.infinity,
+                        },
+                      ),
+                      child: _HeroCard(
+                        items: hero,
+                        pager: _pager,
+                        index: _heroIndex,
+                        onPageChanged: (i) => setState(() => _heroIndex = i),
+                        onUserDrag: () => _heroHoldUntil = DateTime.now().add(
+                          const Duration(seconds: 9),
+                        ),
+                        onPlay: (drama) => _open(drama, autoplay: true),
+                        onDetail: _open,
+                      ),
                     ),
                   ),
                 ),
-                for (final rail in [
-                  (
-                    title: tr('为你推荐'),
-                    items: recommend,
-                    rank: false,
-                  ),
-                  if (ranking.isNotEmpty)
-                    (title: tr('热门榜单'), items: ranking, rank: true),
-                  if (following.isNotEmpty)
-                    (title: tr('追剧速递'), items: following, rank: false),
-                ])
+                if (history.isNotEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
-                      padding: EdgeInsets.fromLTRB(inset, 22, inset, 0),
+                      padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
+                      child: _ContinueRail(
+                        entries: history,
+                        inset: inset,
+                        onOpenAll: widget.onOpenHistory,
+                        onResume: (entry) => _open(entry.drama, autoplay: true),
+                      ),
+                    ),
+                  ),
+                if (recommend.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
                       child: _Rail(
-                        title: rail.title,
-                        items: rail.items,
-                        rank: rail.rank,
-                        width: cardWidth,
-                        rankOf: rail.rank && _rankTab != null
-                            ? (drama) => explore.rankIn(_rankTab!, drama)
+                        title: tr('为你推荐'),
+                        actionLabel: tr('换一换'),
+                        actionIcon: Icons.refresh_rounded,
+                        onAction: recommendAll.length > recommend.length
+                            ? () => setState(
+                                () => _recommendOffset =
+                                    (_recommendOffset + 6) %
+                                    recommendAll.length,
+                              )
                             : null,
+                        items: recommend,
+                        width: cardWidth,
+                        inset: inset,
+                        showPlayButton: true,
                         onOpen: _open,
-                        onAll: () => openPage<void>(
+                        onPlay: (drama) => _open(drama, autoplay: true),
+                      ),
+                    ),
+                  ),
+                if (rankItems.isNotEmpty && _rankTab != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
+                      child: _Rail(
+                        title: tr('热门榜单'),
+                        actionLabel: tr('全部'),
+                        onAction: () => openPage(
                           context,
                           (_) => ExplorePage(store: widget.store),
                         ),
+                        items: rankItems,
+                        width: cardWidth,
+                        inset: inset,
+                        rankOf: (drama) => _explore.rankIn(_rankTab!, drama),
+                        onOpen: _open,
+                      ),
+                    ),
+                  ),
+                if (favorites.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
+                      child: _Rail(
+                        title: tr('追剧速递'),
+                        actionLabel: tr('全部'),
+                        onAction: () => openPage(
+                          context,
+                          (_) => ExplorePage(store: widget.store),
+                        ),
+                        items: favorites,
+                        width: cardWidth,
+                        inset: inset,
+                        onOpen: _open,
                       ),
                     ),
                   ),
                 SliverToBoxAdapter(
-                  child: SizedBox(height: form == FormFactor.phone ? 104 : 24),
+                  child: SizedBox(
+                    height: form == FormFactor.television ? 40 : 118,
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-      );
-    },
-  );
+        );
+      },
+    );
+  }
 
-  double _cardWidth(FormFactor form) => switch (form) {
-    FormFactor.phone => 132,
-    FormFactor.pad => 150,
-    FormFactor.television => 208,
-    FormFactor.window => 168,
-  };
-
-  /// Hero 位：继续观看优先，其次推荐里第一张有封面的。
-  (Drama, WatchEntry?)? _featured(ExploreFeed explore) {
-    final resume = explore.resumeIn(explore.tabs.first);
-    if (resume != null) return (resume.drama, resume);
-    final lists = [
-      explore.feed?.items ?? const <Drama>[],
-      explore.itemsIn(recommendTab),
-    ];
-    for (final list in lists) {
-      final drama = list.where((item) => item.cover.isNotEmpty).firstOrNull;
-      if (drama != null) return (drama, null);
-    }
-    return null;
+  List<Drama> _rotated(List<Drama> items, int offset) {
+    if (items.isEmpty || offset % items.length == 0) return items;
+    final at = offset % items.length;
+    return [...items.sublist(at), ...items.sublist(0, at)];
   }
 }
 
-class _BrandBar extends StatelessWidget {
-  const _BrandBar({required this.onSearch, required this.onRefresh});
+/// 推荐 tab 常量别名，避免与局部变量重名。
+const recommendTabConst = recommendTab;
+
+/// 品牌头 + 搜索框（第二套骨架）。
+class _Header extends StatelessWidget {
+  const _Header({required this.inset, required this.onSearch, this.onOpenMine});
+  final double inset;
   final VoidCallback onSearch;
-  final VoidCallback onRefresh;
+  final VoidCallback? onOpenMine;
 
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.center,
-    children: [
-      Column(
+  Widget build(BuildContext context) => SafeArea(
+    bottom: false,
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(inset, 14, inset, 0),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
         children: [
-          ShaderMask(
-            shaderCallback: (rect) => V3.accentGradient.createShader(rect),
-            child: Text(
-              tr('糖果'),
-              style: TextStyle(
-                fontSize: 34,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 2,
-                height: 1.1,
-                color: Colors.white,
-                fontFamilyFallback: const ['Noto Serif SC'],
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ShaderMask(
+                    shaderCallback: (rect) =>
+                        V3.accentGradient.createShader(rect),
+                    child: Text(
+                      tr('糖果'),
+                      style: const TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 3,
+                        height: 1.1,
+                        color: Colors.white,
+                        fontFamilyFallback: ['Noto Serif SC'],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    tr('让生活多一点甜'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      letterSpacing: 2.5,
+                      color: Colors.white.withValues(alpha: 0.62),
+                    ),
+                  ),
+                ],
+              ),
+              const Spacer(),
+              if (onOpenMine != null)
+                _Pressable(
+                  onTap: onOpenMine,
+                  child: V3Glass(
+                    radius: 999,
+                    color: Colors.white.withValues(alpha: 0.08),
+                    child: const SizedBox(
+                      width: 42,
+                      height: 42,
+                      child: Icon(
+                        Icons.person_rounded,
+                        size: 21,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _Pressable(
+            onTap: onSearch,
+            child: V3Glass(
+              radius: V3.radiusPill,
+              color: Colors.white.withValues(alpha: 0.06),
+              child: SizedBox(
+                height: 50,
+                child: Row(
+                  children: [
+                    const SizedBox(width: 18),
+                    Icon(
+                      Icons.search_rounded,
+                      size: 21,
+                      color: Colors.white.withValues(alpha: 0.65),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        tr('搜索剧集、电影、人物或主题'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Colors.white.withValues(alpha: 0.45),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 18),
+                  ],
+                ),
               ),
             ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            'CANDY SHORT',
-            style: TextStyle(
-              fontSize: 10,
-              letterSpacing: 4.5,
-              fontWeight: FontWeight.w500,
-              color: V3.textTertiary,
-            ),
-          ),
         ],
-      ),
-      const Spacer(),
-      _GlassIcon(icon: Icons.refresh_rounded, onTap: onRefresh),
-      const SizedBox(width: 8),
-      _GlassIcon(icon: Icons.search_rounded, onTap: onSearch),
-    ],
-  );
-}
-
-class _GlassIcon extends StatelessWidget {
-  const _GlassIcon({required this.icon, required this.onTap});
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => ClipOval(
-    child: Material(
-      color: V3.glass,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          width: 40,
-          height: 40,
-          child: Icon(icon, size: 21, color: V3.textPrimary),
-        ),
       ),
     ),
   );
 }
 
+/// 内嵌圆角 Hero 卡轮播。
 class _HeroCard extends StatelessWidget {
   const _HeroCard({
-    required this.drama,
-    required this.resume,
+    required this.items,
+    required this.pager,
+    required this.index,
+    required this.onPageChanged,
+    required this.onUserDrag,
     required this.onPlay,
     required this.onDetail,
-    required this.favorite,
-    required this.onFavorite,
   });
-  final Drama? drama;
-  final WatchEntry? resume;
+  final List<Drama> items;
+  final PageController pager;
+  final int index;
+  final ValueChanged<int> onPageChanged;
+  final VoidCallback onUserDrag;
   final void Function(Drama drama) onPlay;
   final void Function(Drama drama) onDetail;
-  final bool favorite;
-  final VoidCallback? onFavorite;
 
   @override
-  Widget build(BuildContext context) {
-    final drama = this.drama;
-    if (drama == null) {
-      return AspectRatio(
-        aspectRatio: 16 / 9,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: V3.bgSecondary,
-            borderRadius: BorderRadius.circular(V3.radiusHero),
-            border: Border.all(color: V3.borderDefault),
-          ),
-          child: Center(
-            child: CircularProgressIndicator(color: V3.accentSolid),
-          ),
-        ),
-      );
-    }
-    final total = drama.episodes;
-    final progress = switch (resume) {
-      final entry? when total > 0 => entry.episode / total,
-      _ => null,
-    };
-    return ClipRRect(
+  Widget build(BuildContext context) => AspectRatio(
+    aspectRatio: 16 / 10,
+    child: ClipRRect(
       borderRadius: BorderRadius.circular(V3.radiusHero),
-      child: AspectRatio(
-        aspectRatio: 16 / 9,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            CoverImage(
-              drama: drama,
-              repository: AppScope.of(context).repository,
-              placeholder: ColoredBox(color: V3.bgSecondary),
-            ),
-            const DecoratedBox(
-              decoration: BoxDecoration(gradient: V3.scrim),
-            ),
-            Positioned.fill(
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: () => onDetail(drama),
-                  splashColor: Colors.transparent,
-                  highlightColor: Colors.white.withValues(alpha: 0.04),
+      child: items.isEmpty
+          ? const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF241B3D), V3.bgSecondary],
                 ),
               ),
+              child: Center(
+                child: CircularProgressIndicator(color: V3.accentSolid),
+              ),
+            )
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                NotificationListener<ScrollStartNotification>(
+                  onNotification: (notification) {
+                    if (notification.dragDetails != null) onUserDrag();
+                    return false;
+                  },
+                  child: PageView.builder(
+                    controller: pager,
+                    itemCount: items.length,
+                    onPageChanged: onPageChanged,
+                    itemBuilder: (context, i) => _HeroPage(
+                      drama: items[i],
+                      onPlay: () => onPlay(items[i]),
+                      onDetail: () => onDetail(items[i]),
+                    ),
+                  ),
+                ),
+                if (items.length > 1)
+                  Positioned(
+                    left: 18,
+                    bottom: 14,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < items.length; i++) ...[
+                          AnimatedContainer(
+                            duration: V3.medium,
+                            curve: V3.ease,
+                            width: i == index ? 22 : 7,
+                            height: 3,
+                            decoration: BoxDecoration(
+                              gradient: i == index ? V3.accentGradient : null,
+                              color: i == index
+                                  ? null
+                                  : Colors.white.withValues(alpha: 0.35),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                          if (i != items.length - 1) const SizedBox(width: 5),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
             ),
-            Positioned(
-              left: 20,
-              right: 20,
-              bottom: 18,
+    ),
+  );
+}
+
+class _HeroPage extends StatelessWidget {
+  const _HeroPage({
+    required this.drama,
+    required this.onPlay,
+    required this.onDetail,
+  });
+  final Drama drama;
+  final VoidCallback onPlay;
+  final VoidCallback onDetail;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      CoverImage(
+        drama: drama,
+        repository: AppScope.of(context).repository,
+        placeholder: const ColoredBox(color: V3.bgSecondary),
+      ),
+      const DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0x00000000), Color(0xB3000000)],
+            stops: [0.42, 1],
+          ),
+        ),
+      ),
+      Positioned.fill(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onDetail,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.white.withValues(alpha: 0.03),
+          ),
+        ),
+      ),
+      Positioned(
+        left: 18,
+        right: 18,
+        bottom: 30,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -360,115 +560,259 @@ class _HeroCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 26,
+                      fontSize: 27,
                       fontWeight: FontWeight.w800,
-                      height: 1.15,
-                      letterSpacing: -0.6,
+                      letterSpacing: -0.4,
                       color: Colors.white,
+                      shadows: [
+                        Shadow(color: Color(0x80000000), blurRadius: 16),
+                      ],
                     ),
                   ),
                   if (drama.description.isNotEmpty) ...[
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 5),
                     Text(
                       drama.description,
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 13,
-                        height: 1.45,
-                        color: Colors.white.withValues(alpha: 0.78),
+                        color: Colors.white.withValues(alpha: 0.85),
                       ),
                     ),
                   ],
-                  const SizedBox(height: 14),
-                  Row(
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
                     children: [
-                      _GradientPill(
-                        icon: Icons.play_arrow_rounded,
-                        label: resume == null ? tr('立即播放') : tr('继续观看'),
-                        onTap: () => onPlay(drama),
-                      ),
-                      const SizedBox(width: 10),
-                      _OutlinePill(
-                        icon: favorite
-                            ? Icons.check_rounded
-                            : Icons.add_rounded,
-                        label: favorite ? tr('已追剧') : tr('收藏'),
-                        onTap: onFavorite,
-                      ),
+                      for (final tag in _tags)
+                        V3Glass(
+                          radius: 999,
+                          color: Colors.black.withValues(alpha: 0.32),
+                          blur: 8,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3,
+                            ),
+                            child: Text(
+                              tag,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
-                  if (resume != null) ...[
-                    const SizedBox(height: 14),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: LinearProgressIndicator(
-                        value: progress ?? 0,
-                        minHeight: 3,
-                        backgroundColor: Colors.white.withValues(alpha: 0.18),
-                        valueColor: AlwaysStoppedAnimation(V3.accentSolid),
-                      ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            _GradientPill(
+              icon: Icons.play_arrow_rounded,
+              label: tr('立即观看'),
+              onTap: onPlay,
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  List<String> get _tags => [
+    if (drama.category.isNotEmpty) drama.category,
+    ...drama.tags.where((tag) => tag != drama.category).take(2),
+    if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+  ].take(3).toList();
+}
+
+/// 继续观看横排卡（第二套）：16:9 卡 + 集数角标 + 进度条。
+class _ContinueRail extends StatelessWidget {
+  const _ContinueRail({
+    required this.entries,
+    required this.inset,
+    required this.onResume,
+    this.onOpenAll,
+  });
+  final List<WatchEntry> entries;
+  final double inset;
+  final void Function(WatchEntry entry) onResume;
+  final VoidCallback? onOpenAll;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _RailHeader(
+        title: tr('继续观看'),
+        actionLabel: tr('查看全部'),
+        onAction: onOpenAll,
+        inset: inset,
+      ),
+      const SizedBox(height: 14),
+      SizedBox(
+        height: 132,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.only(right: inset),
+          itemCount: entries.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 12),
+          itemBuilder: (context, i) => _ContinueCard(
+            entry: entries[i],
+            onTap: () => onResume(entries[i]),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+class _ContinueCard extends StatelessWidget {
+  const _ContinueCard({required this.entry, required this.onTap});
+  final WatchEntry entry;
+  final VoidCallback onTap;
+
+  double get _progress {
+    final byTime = entry.duration > 0 ? entry.position / entry.duration : 0.0;
+    final byEpisode = entry.drama.episodes > 0
+        ? entry.episode / entry.drama.episodes
+        : 0.0;
+    return math.max(byTime, byEpisode).clamp(0.0, 1.0).toDouble();
+  }
+
+  @override
+  Widget build(BuildContext context) => _Pressable(
+    onTap: onTap,
+    child: SizedBox(
+      width: 196,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(V3.radiusCard + 6),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            CoverImage(
+              drama: entry.drama,
+              repository: AppScope.of(context).repository,
+              placeholder: const ColoredBox(color: V3.bgSecondary),
+            ),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x00000000), Color(0xCC000000)],
+                  stops: [0.38, 1],
+                ),
+              ),
+            ),
+            Positioned(
+              right: 8,
+              top: 8,
+              child: V3Glass(
+                radius: 999,
+                color: Colors.black.withValues(alpha: 0.42),
+                blur: 8,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    tr('第 {0} 集', [entry.episode]),
+                    style: const TextStyle(fontSize: 11, color: Colors.white),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 12,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    entry.drama.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      tr('看到第 {0} 集 · 进度 {1}%', [
-                        resume!.episode,
-                        ((progress ?? 0) * 100).round(),
-                      ]),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.white.withValues(alpha: 0.62),
-                      ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    tr('已观看至第 {0} 集', [entry.episode]),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.white.withValues(alpha: 0.72),
                     ),
-                  ],
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: _progress,
+                      minHeight: 3.5,
+                      backgroundColor: Colors.white.withValues(alpha: 0.18),
+                      valueColor: const AlwaysStoppedAnimation(V3.accentSolid),
+                    ),
+                  ),
                 ],
               ),
             ),
           ],
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
-class _Rail extends StatelessWidget {
-  const _Rail({
+class _RailHeader extends StatelessWidget {
+  const _RailHeader({
     required this.title,
-    required this.items,
-    required this.rank,
-    required this.width,
-    required this.onOpen,
-    required this.onAll,
-    this.rankOf,
+    required this.inset,
+    this.actionLabel,
+    this.actionIcon,
+    this.onAction,
   });
   final String title;
-  final List<Drama> items;
-  final bool rank;
-  final double width;
-  final void Function(Drama drama) onOpen;
-  final VoidCallback onAll;
-  final int? Function(Drama drama)? rankOf;
+  final double inset;
+  final String? actionLabel;
+  final IconData? actionIcon;
+  final VoidCallback? onAction;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Row(
-        children: [
-          Text(title, style: V3.titleMd(context)),
-          const Spacer(),
-          InkWell(
-            onTap: onAll,
-            borderRadius: BorderRadius.circular(V3.radiusPill),
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(right: inset),
+    child: Row(
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 19,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.3,
+            color: V3.textPrimary,
+          ),
+        ),
+        const Spacer(),
+        if (onAction != null && actionLabel != null)
+          _Pressable(
+            onTap: onAction,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(tr('全部'), style: V3.caption(context)),
+                  Text(actionLabel!, style: V3.caption(context)),
                   const SizedBox(width: 2),
                   Icon(
-                    Icons.chevron_right_rounded,
+                    actionIcon ?? Icons.chevron_right_rounded,
                     size: 16,
                     color: V3.textTertiary,
                   ),
@@ -476,20 +820,64 @@ class _Rail extends StatelessWidget {
               ),
             ),
           ),
-        ],
+      ],
+    ),
+  );
+}
+
+/// 海报横滑带；推荐带带「立即观看」按钮，榜单带名次角标。
+class _Rail extends StatelessWidget {
+  const _Rail({
+    required this.title,
+    required this.items,
+    required this.width,
+    required this.inset,
+    required this.onOpen,
+    this.actionLabel,
+    this.actionIcon,
+    this.onAction,
+    this.showPlayButton = false,
+    this.rankOf,
+    this.onPlay,
+  });
+  final String title;
+  final List<Drama> items;
+  final double width;
+  final double inset;
+  final void Function(Drama drama) onOpen;
+  final String? actionLabel;
+  final IconData? actionIcon;
+  final VoidCallback? onAction;
+  final bool showPlayButton;
+  final int? Function(Drama drama)? rankOf;
+  final void Function(Drama drama)? onPlay;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _RailHeader(
+        title: title,
+        inset: inset,
+        actionLabel: actionLabel,
+        actionIcon: actionIcon,
+        onAction: onAction,
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: 14),
       SizedBox(
-        height: width * 1.5,
+        height: width * 1.5 + (showPlayButton ? 92 : 52),
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.only(right: inset),
           itemCount: items.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 12),
-          itemBuilder: (context, index) => _PosterCard(
-            drama: items[index],
+          separatorBuilder: (_, _) => const SizedBox(width: 14),
+          itemBuilder: (context, i) => _PosterCard(
+            drama: items[i],
             width: width,
-            rank: rank ? rankOf?.call(items[index]) : null,
-            onTap: () => onOpen(items[index]),
+            rank: rankOf?.call(items[i]),
+            showPlayButton: showPlayButton,
+            onTap: () => onOpen(items[i]),
+            onPlay: onPlay == null ? null : () => onPlay!(items[i]),
           ),
         ),
       ),
@@ -503,100 +891,137 @@ class _PosterCard extends StatelessWidget {
     required this.width,
     required this.onTap,
     this.rank,
+    this.showPlayButton = false,
+    this.onPlay,
   });
   final Drama drama;
   final double width;
   final VoidCallback onTap;
   final int? rank;
+  final bool showPlayButton;
+  final VoidCallback? onPlay;
+
+  String get _sub => drama.description.isNotEmpty
+      ? drama.description
+      : [
+          if (drama.category.isNotEmpty) drama.category,
+          if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+        ].join(' · ');
 
   @override
   Widget build(BuildContext context) => SizedBox(
     width: width,
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(V3.radiusPoster),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          DramaCover(
-            drama: drama,
-            radius: V3.radiusPoster,
-            details: false,
-            exploreBlur: true,
-          ),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.center,
-                end: Alignment.bottomCenter,
-                colors: [Color(0x00000000), Color(0xD9000000)],
-              ),
-            ),
-          ),
-          Positioned(
-            left: 10,
-            right: 10,
-            bottom: 10,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _Pressable(
+          onTap: onTap,
+          child: SizedBox(
+            width: width,
+            height: width * 1.5,
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                Text(
-                  drama.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    height: 1.2,
-                    color: Colors.white,
-                  ),
+                DramaCover(
+                  drama: drama,
+                  radius: V3.radiusPoster,
+                  details: false,
+                  exploreBlur: true,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  drama.category.isEmpty ? tr('短剧') : drama.category,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Colors.white.withValues(alpha: 0.6),
+                if (rank case final rank?)
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    child: V3Glass(
+                      radius: 9,
+                      color: Colors.black.withValues(alpha: 0.42),
+                      blur: 8,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        child: Text(
+                          '$rank',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                if (drama.score.isNotEmpty)
+                  Positioned(
+                    right: 8,
+                    bottom: 8,
+                    child: V3Glass(
+                      radius: 999,
+                      color: Colors.black.withValues(alpha: 0.42),
+                      blur: 8,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 3,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.star_rounded,
+                              size: 12,
+                              color: V3.rating,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              drama.score,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
-          if (rank case final rank?)
-            Positioned(
-              left: 8,
-              top: 8,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 7,
-                  vertical: 2,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  '#$rank',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: onTap,
-              splashColor: Colors.transparent,
-              highlightColor: Colors.white.withValues(alpha: 0.05),
-            ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          drama.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            height: 1.25,
+            color: V3.textPrimary,
+          ),
+        ),
+        if (_sub.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            _sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, color: V3.textTertiary),
           ),
         ],
-      ),
+        if (showPlayButton && onPlay != null) ...[
+          const SizedBox(height: 9),
+          _GradientPill(
+            icon: Icons.play_arrow_rounded,
+            label: tr('立即观看'),
+            compact: true,
+            onTap: onPlay!,
+          ),
+        ],
+      ],
     ),
   );
 }
@@ -606,41 +1031,46 @@ class _GradientPill extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.compact = false,
   });
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      gradient: V3.accentGradient,
-      borderRadius: BorderRadius.circular(V3.radiusPill),
-    ),
-    child: Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
+  Widget build(BuildContext context) => _Pressable(
+    onTap: onTap,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: V3.accentGradient,
         borderRadius: BorderRadius.circular(V3.radiusPill),
-        child: SizedBox(
-          height: 40,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 19, color: Colors.white),
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                  ),
+        boxShadow: [
+          BoxShadow(
+            color: V3.accentSolid.withValues(alpha: 0.42),
+            blurRadius: 18,
+            offset: const Offset(0, 7),
+          ),
+        ],
+      ),
+      child: SizedBox(
+        height: compact ? 34 : 44,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: compact ? 16 : 22),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: compact ? 17 : 20, color: Colors.white),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: compact ? 13 : 15,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -648,44 +1078,76 @@ class _GradientPill extends StatelessWidget {
   );
 }
 
-class _OutlinePill extends StatelessWidget {
-  const _OutlinePill({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String label;
+/// 按压缩放（规范 1.5：手机按压缩放 0.97，150ms）；
+/// 电视/键盘焦点：放大 1.05 + 紫色描边光晕，确认键触发。
+class _Pressable extends StatefulWidget {
+  const _Pressable({required this.child, this.onTap, this.focusRadius = 18});
+  final Widget child;
   final VoidCallback? onTap;
+  final double focusRadius;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Colors.white.withValues(alpha: 0.06),
-    shape: StadiumBorder(
-      side: BorderSide(color: Colors.white.withValues(alpha: 0.22)),
-    ),
-    child: InkWell(
-      onTap: onTap,
-      customBorder: const StadiumBorder(),
-      child: SizedBox(
-        height: 40,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 18, color: Colors.white),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: Colors.white,
-                ),
-              ),
-            ],
+  State<_Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<_Pressable> {
+  bool _down = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    onFocusChange: (focused) {
+      setState(() => _focused = focused);
+      if (focused) {
+        Scrollable.ensureVisible(
+          context,
+          alignment: 0.5,
+          duration: V3.medium,
+          curve: V3.ease,
+        );
+      }
+    },
+    onKeyEvent: (_, event) {
+      if (event is KeyUpEvent) return KeyEventResult.ignored;
+      final key = event.logicalKey;
+      if (key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.select ||
+          key == LogicalKeyboardKey.space ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        widget.onTap?.call();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    },
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onTap,
+      onTapDown: (_) => setState(() => _down = true),
+      onTapUp: (_) => setState(() => _down = false),
+      onTapCancel: () => setState(() => _down = false),
+      child: AnimatedScale(
+        scale: _down ? 0.97 : (_focused ? 1.05 : 1),
+        duration: V3.short,
+        curve: V3.ease,
+        child: AnimatedContainer(
+          duration: V3.short,
+          curve: V3.ease,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(widget.focusRadius),
+            border: _focused
+                ? Border.all(color: V3.accentSolid, width: 2)
+                : null,
+            boxShadow: _focused
+                ? [
+                    BoxShadow(
+                      color: V3.accentSolid.withValues(alpha: 0.45),
+                      blurRadius: 22,
+                      offset: const Offset(0, 8),
+                    ),
+                  ]
+                : null,
           ),
+          child: widget.child,
         ),
       ),
     ),
