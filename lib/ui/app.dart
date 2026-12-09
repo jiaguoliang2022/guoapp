@@ -26,6 +26,7 @@ import 'terms_page.dart';
 import 'theme/app_theme.dart';
 import 'theme/motion.dart';
 import 'theme/system_color.dart';
+import 'v3/v3_splash.dart';
 import 'v3/v3_tokens.dart';
 import 'users/unlock_page.dart';
 import 'widgets/focus_ring.dart';
@@ -523,114 +524,6 @@ class _BootScreen extends StatelessWidget {
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: V3.bgPrimary,
-    body: Stack(
-      fit: StackFit.expand,
-      children: [
-        // 糖果光晕：紫蓝径向渐变，克制版品牌氛围（合并方案启动页）。
-        const DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment(0, -0.35),
-              radius: 0.9,
-              colors: [Color(0x33241B3D), V3.bgPrimary],
-              stops: [0, 1],
-            ),
-          ),
-        ),
-        Center(
-          child: Padding(
-            padding: const EdgeInsets.all(32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: V3.accentGradient,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: V3.accentSolid.withValues(alpha: 0.55),
-                        blurRadius: 42,
-                        offset: const Offset(0, 12),
-                      ),
-                    ],
-                  ),
-                  child: const SizedBox(
-                    width: 84,
-                    height: 84,
-                    child: Icon(
-                      Icons.play_arrow_rounded,
-                      size: 44,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 28),
-                ShaderMask(
-                  shaderCallback: (rect) =>
-                      V3.accentGradient.createShader(rect),
-                  child: Text(
-                    tr('糖果'),
-                    style: const TextStyle(
-                      fontSize: 44,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 6,
-                      color: Colors.white,
-                      fontFamilyFallback: ['Noto Serif SC'],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  tr('让生活多一点甜'),
-                  style: TextStyle(
-                    fontSize: 13,
-                    letterSpacing: 4,
-                    color: Colors.white.withValues(alpha: 0.62),
-                  ),
-                ),
-                const SizedBox(height: 44),
-                if (error == null) ...[
-                  SizedBox(
-                    width: 180,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: const LinearProgressIndicator(
-                        minHeight: 4,
-                        backgroundColor: Color(0xFF262932),
-                        valueColor: AlwaysStoppedAnimation(V3.accentSolid),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    tr('正在打开{0}', [appName]),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.white.withValues(alpha: 0.45),
-                    ),
-                  ),
-                ] else ...[
-                  Text(
-                    error!,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.white.withValues(alpha: 0.85),
-                    ),
-                  ),
-                  if (onRetry != null) ...[
-                    const SizedBox(height: 20),
-                    FilledButton(onPressed: onRetry, child: Text(tr('重新打开'))),
-                  ],
-                ],
-              ],
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) =>
+      V3Splash(error: error, onRetry: onRetry);
 }

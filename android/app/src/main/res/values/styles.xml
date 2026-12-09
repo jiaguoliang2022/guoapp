@@ -1,6 +1,6 @@
 <resources>
     <style name="AppSystemBarTheme" parent="@android:style/Theme.Black.NoTitleBar">
-        <item name="android:windowBackground">#101114</item>
+        <item name="android:windowBackground">#0E1014</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
