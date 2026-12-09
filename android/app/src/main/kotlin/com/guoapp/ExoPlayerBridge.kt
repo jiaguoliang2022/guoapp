@@ -28,6 +28,9 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -35,6 +38,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.preload.PreCacheHelper
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -47,6 +51,28 @@ import kotlin.math.roundToInt
 private const val DEFAULT_PROGRESS_INTERVAL_MS = 500L
 private const val MIN_PROGRESS_INTERVAL_MS = 100L
 private const val MAX_PROGRESS_INTERVAL_MS = 5_000L
+
+/** 短剧整集缓存阈值：只有 15 分钟以内的单集才在开播后立刻整集落盘。 */
+private const val WHOLE_EPISODE_MAX_MS = 15 * 60 * 1000L
+private const val EPISODE_CACHE_BYTES = 1_500L * 1024 * 1024
+
+/**
+ * 播放器磁盘缓存。只服务播放本身，不进入下载列表，用户看不到任务和进度。
+ * 所有播放器实例共用同一份缓存，按最近最少使用淘汰。
+ */
+@OptIn(UnstableApi::class)
+internal object EpisodeCache {
+    private var cache: SimpleCache? = null
+
+    @Synchronized
+    fun get(context: Context): SimpleCache {
+        cache?.let { return it }
+        val directory = File(context.applicationContext.cacheDir, "episode-cache")
+        val created = SimpleCache(directory, LeastRecentlyUsedCacheEvictor(EPISODE_CACHE_BYTES))
+        cache = created
+        return created
+    }
+}
 
 @OptIn(UnstableApi::class)
 class ExoPlayerBridge(
@@ -303,6 +329,12 @@ private class ExoPlayerInstance(
     private val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
         .setTransferListener(transferListener)
 
+    /** 播放读取统一经过磁盘缓存：看过的分片留在本地，重看或回跳不再走网络。 */
+    private val cacheDataSourceFactory = CacheDataSource.Factory()
+        .setCache(EpisodeCache.get(context))
+        .setUpstreamDataSourceFactory(dataSourceFactory)
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
     private val player: ExoPlayer
     private var activeSurface: Surface? = null
     private var needsSurface = true
@@ -315,6 +347,9 @@ private class ExoPlayerInstance(
     private var lastVideoHeight = 0
     private var lastVideoRotation = 0
     private var currentTag: String? = null
+    private var currentUrl: String? = null
+    private var preCacheHelper: PreCacheHelper? = null
+    private var preCacheStarted = false
     private var hasPlayableVideoTrack = false
     private var unsupportedVideoReported = false
     private var videoFrameObserved = false
@@ -370,7 +405,7 @@ private class ExoPlayerInstance(
 
         player = ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cacheDataSourceFactory))
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
 
@@ -397,6 +432,10 @@ private class ExoPlayerInstance(
         lastVideoHeight = 0
         lastVideoRotation = 0
         currentTag = tag
+        currentUrl = url
+        preCacheStarted = false
+        preCacheHelper?.release(/* removeCachedContent= */ false)
+        preCacheHelper = null
         val item = buildMediaItem(url, tag)
         player.setMediaItem(item, startMs)
         player.playWhenReady = play
@@ -765,9 +804,34 @@ private class ExoPlayerInstance(
         )
         updateProgressPolling()
         updateFirstFrameWatchdog()
+        if (playbackState == Player.STATE_READY) maybeCacheWholeEpisode()
     }
 
-    override fun onIsPlayingChanged(isPlaying: Boolean) {
+    /**
+     * 单集 15 分钟以内时，开播就把它整集下载进播放缓存：
+     * 不建下载任务、不进下载列表、不占用户可见的下载目录，纯后台补全。
+     * 下载与播放共用同一个缓存 key，所以播完这集再回看/续播时直接命中本地。
+     */
+    private fun maybeCacheWholeEpisode() {
+        if (disposed || preCacheStarted) return
+        val url = currentUrl ?: return
+        if (url.startsWith("/")) return
+        val duration = player.duration
+        if (duration <= 0 || duration > WHOLE_EPISODE_MAX_MS) return
+        preCacheStarted = true
+        runCatching {
+            val helper =
+                PreCacheHelper.Factory(
+                    context,
+                    EpisodeCache.get(context),
+                    httpFactory,
+                    Looper.getMainLooper(),
+                )
+                    .create(buildMediaItem(url, currentTag))
+            preCacheHelper = helper
+            helper.preCache(0, duration)
+        }.onFailure { preCacheStarted = false }
+    }
         if (disposed) return
         emit(id, mapOf("type" to "playing", "playing" to isPlaying))
         emitProgress(force = true)
@@ -922,6 +986,8 @@ private class ExoPlayerInstance(
     fun dispose() {
         if (disposed) return
         disposed = true
+        preCacheHelper?.release(/* removeCachedContent= */ false)
+        preCacheHelper = null
         handler.removeCallbacks(progressPoller)
         cancelFirstFrameWatchdog()
         player.removeListener(this)
