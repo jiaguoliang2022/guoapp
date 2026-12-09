@@ -1,5 +1,6 @@
 package com.guoapp
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
@@ -39,6 +40,13 @@ class UpdaterBridge(
                     call.argument<String>("data"),
                     result,
                 )
+                "listModuleArchives" -> listModuleArchives(result)
+                "readModuleArchive" -> readModuleArchive(
+                    call.argument<String>("location"),
+                    result,
+                )
+                "moduleArchiveAccess" -> result.success(moduleArchiveAccess())
+                "openModuleArchiveAccess" -> openModuleArchiveAccess(result)
                 else -> result.notImplemented()
             }
         }
@@ -137,6 +145,121 @@ class UpdaterBridge(
             result?.success("permission")
         } catch (error: Exception) {
             result?.error("permission_failed", error.message ?: "无法打开安装权限设置", null)
+        }
+    }
+
+    // 热加载模块目录：和下载模块包写入的位置完全一致。
+    private fun moduleDirectory(): File = File(
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+        "Candy/modules",
+    )
+
+    /**
+     * path：可以直接按文件路径读写（低版本系统或已授予全部文件访问）；
+     * media：只能通过 MediaStore 读到本应用写入的条目；
+     * unsupported：系统不支持申请全部文件访问（Android 10）。
+     */
+    private fun moduleArchiveAccess(): String {
+        if (Build.VERSION.SDK_INT < 29) return "path"
+        if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) {
+            return "path"
+        }
+        return if (Build.VERSION.SDK_INT >= 30) "media" else "unsupported"
+    }
+
+    private fun listModuleArchives(result: MethodChannel.Result) {
+        try {
+            val rows = mutableListOf<Map<String, Any>>()
+            val seen = mutableSetOf<String>()
+            if (moduleArchiveAccess() == "path") {
+                moduleDirectory().listFiles()?.forEach { file ->
+                    if (!file.isFile || !file.name.endsWith(".zip", true)) return@forEach
+                    rows.add(
+                        mapOf(
+                            "name" to file.name,
+                            "location" to file.absolutePath,
+                            "size" to file.length(),
+                            "modified" to file.lastModified(),
+                        ),
+                    )
+                    seen.add(file.name)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                val projection = arrayOf(
+                    MediaStore.Downloads._ID,
+                    MediaStore.Downloads.DISPLAY_NAME,
+                    MediaStore.Downloads.SIZE,
+                    MediaStore.Downloads.DATE_MODIFIED,
+                )
+                activity.contentResolver.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    projection,
+                    "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+                    arrayOf("Download/Candy/modules%"),
+                    "${MediaStore.Downloads.DATE_MODIFIED} DESC",
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val name = cursor.getString(1) ?: continue
+                        if (!name.endsWith(".zip", true) || !seen.add(name)) continue
+                        val uri = ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            cursor.getLong(0),
+                        )
+                        rows.add(
+                            mapOf(
+                                "name" to name,
+                                "location" to uri.toString(),
+                                "size" to cursor.getLong(2),
+                                "modified" to cursor.getLong(3) * 1000L,
+                            ),
+                        )
+                    }
+                }
+            }
+            result.success(rows)
+        } catch (error: Exception) {
+            result.error("list_failed", error.message ?: "无法读取模块目录", null)
+        }
+    }
+
+    private fun readModuleArchive(location: String?, result: MethodChannel.Result) {
+        if (location.isNullOrBlank()) {
+            result.error("missing_archive", "缺少模块包位置", null)
+            return
+        }
+        try {
+            val bytes = when {
+                location.startsWith("content://") -> activity.contentResolver
+                    .openInputStream(Uri.parse(location))
+                    ?.use { it.readBytes() }
+
+                else -> File(location).takeIf { it.isFile }?.readBytes()
+            }
+            if (bytes == null) {
+                result.error("missing_archive", "模块包不存在或无法读取", null)
+                return
+            }
+            result.success(Base64.encodeToString(bytes, Base64.DEFAULT))
+        } catch (error: Exception) {
+            result.error("read_failed", error.message ?: "无法读取模块包", null)
+        }
+    }
+
+    private fun openModuleArchiveAccess(result: MethodChannel.Result?) {
+        if (Build.VERSION.SDK_INT < 30) {
+            result?.success("unsupported")
+            return
+        }
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${activity.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            activity.startActivity(intent)
+            result?.success("settings")
+        } catch (error: Exception) {
+            result?.error("permission_failed", error.message ?: "无法打开文件访问设置", null)
         }
     }
 }

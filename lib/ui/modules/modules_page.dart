@@ -19,6 +19,7 @@ import '../app_scope.dart';
 import '../settings/settings_rows.dart';
 import 'lan_transfer_dialog.dart';
 import 'module_export.dart';
+import 'module_hotload.dart';
 import 'module_install.dart';
 import '../settings/source_account_view.dart';
 import '../widgets/bar_button.dart';
@@ -65,7 +66,13 @@ List<SourceModule> _arranged(List<SourceModule> modules, List<String> order) {
   return [for (final id in order) ?byId.remove(id), ...byId.values];
 }
 
-List<String> get _tabLabels => [tr('已安装'), tr('在线仓库'), tr('内置'), tr('手动')];
+List<String> get _tabLabels => [
+  tr('已安装'),
+  tr('在线仓库'),
+  tr('内置'),
+  tr('手动'),
+  tr('热加载模块'),
+];
 
 class _ModulesPageState extends State<ModulesPage>
     with SingleTickerProviderStateMixin {
@@ -77,6 +84,10 @@ class _ModulesPageState extends State<ModulesPage>
   ModuleStore? _index;
   String? _indexError;
   bool _busy = false;
+  List<ModuleArchiveFile>? _archives;
+  String? _archiveError;
+  String _archiveAccess = 'media';
+  bool _scanningArchives = false;
   var _revision = 0;
   final _groupsScope = FocusScopeNode(
     debugLabel: 'modules-groups',
@@ -117,6 +128,30 @@ class _ModulesPageState extends State<ModulesPage>
 
   void _tabChanged() {
     if (!_tabs.indexIsChanging) setState(() {});
+    if (_tabs.index == _tabLabels.length - 1) _scanArchives();
+  }
+
+  Future<void> _scanArchives() async {
+    if (_scanningArchives) return;
+    setState(() => _scanningArchives = true);
+    try {
+      final access = await moduleArchiveAccess();
+      final files = await listModuleArchives();
+      if (!mounted) return;
+      setState(() {
+        _archiveAccess = access;
+        _archives = files;
+        _archiveError = null;
+      });
+    } catch (failure) {
+      if (mounted) setState(() => _archiveError = '$failure');
+    } finally {
+      if (mounted) setState(() => _scanningArchives = false);
+    }
+  }
+
+  Future<void> _grantArchiveAccess() async {
+    await openModuleArchiveAccess();
   }
 
   Future<void> _refresh() async {
@@ -544,7 +579,8 @@ class _ModulesPageState extends State<ModulesPage>
       final conflicts = <({SourceModule local, ModuleIndexEntry online})>[
         for (final module in modules)
           if (latest[module.id] case final entry?)
-            if (entry.version == module.version && contentDiffers(entry, module))
+            if (entry.version == module.version &&
+                contentDiffers(entry, module))
               (local: module, online: entry),
       ];
       final onlineAhead = <({SourceModule local, ModuleIndexEntry online})>[
@@ -559,120 +595,38 @@ class _ModulesPageState extends State<ModulesPage>
             if (isNewerModuleVersion(module.version, entry.version))
               (local: module, online: entry),
       ];
-      final same = modules.length -
+      final same =
+          modules.length -
           removed.length -
           conflicts.length -
           onlineAhead.length -
           localAhead.length;
       if (!mounted) return;
-      await showDialog<void>(
+      final selection = await showDialog<_CompareSelection>(
         context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(tr('在线与本地模块对比')),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    tr('在线 {0} 个，本地 {1} 个，版本一致 {2} 个', [
-                      latest.length,
-                      modules.length,
-                      same < 0 ? 0 : same,
-                    ]),
-                  ),
-                  if (index.warning.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      index.warning,
-                      style: TextStyle(
-                        color: Theme.of(dialog).colorScheme.error,
-                      ),
-                    ),
-                  ],
-                  Text(
-                    tr('预览只读：冲突和在线已移除不会自动处理，确认后才写盘。'),
-                    style: Theme.of(dialog).textTheme.bodySmall,
-                  ),
-                  _CompareGroup(
-                    title: tr('在线新增（本地没有）'),
-                    empty: tr('没有新增模块'),
-                    lines: [
-                      for (final entry in added)
-                        '${entry.name} · ${entry.version} · ${entry.id}',
-                    ],
-                  ),
-                  _CompareGroup(
-                    title: tr('冲突（同版本但内容不同）'),
-                    empty: tr('没有冲突'),
-                    lines: [
-                      for (final pair in conflicts)
-                        '${pair.local.name} · ${pair.local.version} · 本地 ${digests[pair.local.id]?.code.substring(0, 8) ?? "未知"} / 在线 ${pair.online.codeHash.substring(0, 8)}',
-                    ],
-                  ),
-                  _CompareGroup(
-                    title: tr('在线更新（在线版本更高）'),
-                    empty: tr('没有可更新的模块'),
-                    lines: [
-                      for (final pair in onlineAhead)
-                        '${pair.local.name} · 本地 ${pair.local.version} → 在线 ${pair.online.version}',
-                    ],
-                  ),
-                  _CompareGroup(
-                    title: tr('本地更新（本地版本更高）'),
-                    empty: tr('没有本地更新的模块'),
-                    lines: [
-                      for (final pair in localAhead)
-                        '${pair.local.name} · 本地 ${pair.local.version} 高于在线 ${pair.online.version}',
-                    ],
-                  ),
-                  _CompareGroup(
-                    title: tr('在线已移除（本地保留）'),
-                    empty: tr('在线仓库里的模块都在'),
-                    lines: [
-                      for (final module in removed)
-                        '${module.name} · ${module.version} · ${module.id}',
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            if (added.isNotEmpty)
-              FocusRing(
-                radius: 20,
-                child: TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog);
-                    _installMissing(added);
-                  },
-                  child: Text(tr('安装新增模块')),
-                ),
-              ),
-            FocusRing(
-              radius: 20,
-              child: TextButton(
-                onPressed: () {
-                  Navigator.pop(dialog);
-                  _downloadMissing(added);
-                },
-                child: Text(tr('下载新增模块')),
-              ),
-            ),
-            FocusRing(
-              radius: 20,
-              child: FilledButton(
-                autofocus: true,
-                onPressed: () => Navigator.pop(dialog),
-                child: Text(tr('关闭')),
-              ),
-            ),
-          ],
+        builder: (dialog) => _CompareDialog(
+          onlineCount: latest.length,
+          localCount: modules.length,
+          sameCount: same < 0 ? 0 : same,
+          warning: index.warning,
+          added: added,
+          onlineAhead: onlineAhead,
+          conflicts: conflicts,
+          localAhead: localAhead,
+          removed: removed,
+          localModules: modules,
+          localDigests: {
+            for (final entry in digests.entries) entry.key: entry.value.code,
+          },
         ),
       );
+      if (selection == null) return;
+      if (selection.download.isNotEmpty || selection.export.isNotEmpty) {
+        await _downloadSelection(selection.download, selection.export);
+      }
+      if (selection.install.isNotEmpty) {
+        await _installMissing(selection.install);
+      }
     } catch (failure) {
       _show('$failure');
     } finally {
@@ -685,6 +639,15 @@ class _ModulesPageState extends State<ModulesPage>
       _show(tr('没有需要安装的模块'));
       return;
     }
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (_) => BatchInstallDialog(
+        entries: entries,
+        title: tr('安装选中的 {0} 个站源？', [entries.length]),
+        message: tr('会逐个下载并安装，已安装过的同名站源会被在线版本覆盖。'),
+      ),
+    );
+    if (accepted != true) return;
     final epoch = _store.profileEpoch;
     await _run(
       () async => _show(
@@ -701,16 +664,23 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
-  Future<void> _downloadMissing(List<ModuleIndexEntry> entries) async {
-    if (entries.isEmpty) {
-      _show(tr('没有需要下载的模块'));
+  /// 勾选执行：在线模块下载成 zip，本地模块导出成 zip，都落到同一个目录。
+  Future<void> _downloadSelection(
+    List<ModuleIndexEntry> online,
+    List<SourceModule> local,
+  ) async {
+    if (online.isEmpty && local.isEmpty) {
+      _show(tr('没有选中任何模块'));
       return;
     }
     setState(() => _busy = true);
     final saved = <String>[];
     try {
-      for (final entry in entries) {
+      for (final entry in online) {
         saved.add(await downloadModuleArchive(_repository, entry));
+      }
+      for (final module in local) {
+        saved.add(await exportModuleArchive(_repository, module));
       }
     } catch (failure) {
       _show('$failure');
@@ -859,19 +829,197 @@ class _ModulesPageState extends State<ModulesPage>
     ]);
   }
 
+  Widget _hotLoadTab() {
+    final enabled = _canInstall;
+    final files = _archives;
+    final installed = {for (final module in _modules ?? const []) module.id};
+    return _list([
+      _Note(tr('把 .zip 模块包放进 Download/Candy/modules，进这个页签会自动扫描，可单个安装，也可全选装。')),
+      if (Platform.isAndroid && _archiveAccess != 'path')
+        GroupCard(
+          children: [
+            SettingsTile(
+              icon: Icons.folder_open_rounded,
+              title: tr('开启文件访问'),
+              subtitle: _archiveAccess == 'unsupported'
+                  ? tr('当前系统读不到外部放入的文件，请用「手动 - 选择本地文件」安装')
+                  : tr('要读取自己放进下载目录的模块包，需要授予「所有文件访问」，仅用于这个目录'),
+              enabled: _archiveAccess != 'unsupported',
+              onTap: _archiveAccess == 'unsupported'
+                  ? null
+                  : _grantArchiveAccess,
+            ),
+          ],
+        ),
+      SettingsCard(
+        children: [
+          SettingsTile(
+            icon: Icons.refresh_rounded,
+            title: tr('扫描目录'),
+            subtitle: _scanningArchives
+                ? tr('正在读取…')
+                : files == null
+                ? tr('还没扫描')
+                : tr('发现 {0} 个模块包', [files.length]),
+            onTap: _scanningArchives ? null : _scanArchives,
+          ),
+          SettingsTile(
+            icon: Icons.copy_rounded,
+            title: tr('复制目录路径'),
+            subtitle: 'Download/Candy/modules',
+            onTap: () {
+              Clipboard.setData(
+                const ClipboardData(text: 'Download/Candy/modules'),
+              );
+              _show(tr('路径已复制'));
+            },
+          ),
+        ],
+      ),
+      if (_archiveError case final error?) _Note(error),
+      if (files != null && files.isEmpty)
+        _Note(tr('目录里还没有模块包。'))
+      else if (files != null)
+        SettingsCard(
+          children: [
+            for (final file in files)
+              SettingsTile(
+                title: file.name,
+                subtitle: [
+                  file.sizeLabel,
+                  if (file.modifiedLabel.isNotEmpty) file.modifiedLabel,
+                  if (installed.contains(_archiveId(file))) tr('已安装，会覆盖更新'),
+                ].join(' · '),
+                enabled: enabled,
+                onTap: enabled ? () => _installArchive(file) : null,
+              ),
+          ],
+        ),
+      if (files != null && files.length > 1)
+        SettingsCard(
+          children: [
+            SettingsTile(
+              icon: Icons.system_update_alt_rounded,
+              title: tr('安装全部（{0} 个）', [files.length]),
+              subtitle: tr('逐个安装，已安装的同名模块会被覆盖'),
+              enabled: enabled,
+              onTap: enabled ? () => _installArchives(files) : null,
+            ),
+          ],
+        ),
+    ]);
+  }
+
+  String _archiveId(ModuleArchiveFile file) {
+    final base = file.name.toLowerCase().endsWith('.zip')
+        ? file.name.substring(0, file.name.length - 4)
+        : file.name;
+    final dash = base.lastIndexOf('-');
+    return dash > 0 ? base.substring(0, dash) : base;
+  }
+
+  Future<void> _installArchive(ModuleArchiveFile file) => _run(() async {
+    final module = await _prepareArchive(file);
+    await _install(module);
+  });
+
+  Future<SourceModule> _prepareArchive(ModuleArchiveFile file) async {
+    final bytes = await readModuleArchiveBytes(file);
+    if (bytes.length > 8 * 1024 * 1024) {
+      throw AppFailure(tr('模块包超过 8MB，已跳过'));
+    }
+    final temp = File(
+      path.join(
+        (await getApplicationCacheDirectory()).path,
+        'hotload-${file.name}',
+      ),
+    );
+    await temp.writeAsBytes(bytes, flush: true);
+    try {
+      return await _repository.prepareModule(file: temp.path);
+    } finally {
+      try {
+        await temp.delete();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _installArchives(List<ModuleArchiveFile> files) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(tr('安装这 {0} 个模块包？', [files.length])),
+        content: Text(tr('会逐个校验并安装，同名模块被覆盖；装完自动启用。')),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialog, false),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(tr('安装')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true) return;
+    final epoch = _store.profileEpoch;
+    await _run(() async {
+      var succeeded = 0;
+      final failures = <String>[];
+      final notices = <String>[];
+      for (final file in files) {
+        if (_store.locked || _store.profileEpoch != epoch) break;
+        try {
+          final warning = await applyModuleInstall(
+            _repository,
+            _store,
+            await _prepareArchive(file),
+          );
+          succeeded++;
+          if (warning != null) notices.add(warning);
+        } catch (failure) {
+          failures.add(tr('{0}：{1}', [file.name, failure]));
+        }
+      }
+      _show(
+        [
+          tr('已安装 {0} 个模块', [succeeded]),
+          if (failures.isNotEmpty)
+            tr('{0} 个失败：{1}', [failures.length, failures.join(tr('；'))]),
+          ...notices,
+        ].join(tr('，')),
+      );
+      await _scanArchives();
+    });
+  }
+
   Widget _compareButton() => BarButton(
     icon: Icons.compare_arrows_rounded,
     tooltip: tr('对比在线与本地'),
     onPressed: _busy ? null : _compare,
   );
 
-  Widget? _refreshButton() => _tabs.index == 1
-      ? BarButton(
-          icon: Icons.refresh_rounded,
-          tooltip: tr('刷新'),
-          onPressed: _index == null && _indexError == null ? null : _loadIndex,
-        )
-      : null;
+  Widget? _refreshButton() => switch (_tabs.index) {
+    1 => BarButton(
+      icon: Icons.refresh_rounded,
+      tooltip: tr('刷新'),
+      onPressed: _index == null && _indexError == null ? null : _loadIndex,
+    ),
+    _ when _tabs.index == _tabLabels.length - 1 => BarButton(
+      icon: Icons.refresh_rounded,
+      tooltip: tr('刷新'),
+      onPressed: _scanningArchives ? null : _scanArchives,
+    ),
+    _ => null,
+  };
 
   Widget _tabBar() => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -899,6 +1047,7 @@ class _ModulesPageState extends State<ModulesPage>
             _catalogTab(bundled: false),
             _catalogTab(bundled: true),
             _manualTab(),
+            _hotLoadTab(),
           ],
         ),
       ),
@@ -909,7 +1058,8 @@ class _ModulesPageState extends State<ModulesPage>
     0 => _installedTab(),
     1 => _catalogTab(bundled: false),
     2 => _catalogTab(bundled: true),
-    _ => _manualTab(),
+    3 => _manualTab(),
+    _ => _hotLoadTab(),
   };
 
   void _select(int index) => _tabs.index = index;
@@ -1751,10 +1901,7 @@ class _ModuleDialog extends StatelessWidget {
       ] else ...[
         FocusRing(
           radius: 20,
-          child: TextButton(
-            onPressed: onExport,
-            child: Text(tr('导出模块')),
-          ),
+          child: TextButton(onPressed: onExport, child: Text(tr('导出模块'))),
         ),
         FocusRing(
           radius: 20,
@@ -1930,34 +2077,333 @@ class _Note extends StatelessWidget {
   );
 }
 
-
-class _CompareGroup extends StatelessWidget {
-  const _CompareGroup({
-    required this.title,
-    required this.empty,
-    required this.lines,
+class _CompareSelection {
+  const _CompareSelection({
+    this.install = const [],
+    this.download = const [],
+    this.export = const [],
   });
-  final String title;
-  final String empty;
-  final List<String> lines;
+  final List<ModuleIndexEntry> install;
+  final List<ModuleIndexEntry> download;
+  final List<SourceModule> export;
+}
+
+/// 对比结果对话框：逐项勾选，默认只勾「本地没有」的模块，
+/// 已安装的默认不勾，做到差异化安装；本地已有的模块可以勾出来导出成 zip。
+class _CompareDialog extends StatefulWidget {
+  const _CompareDialog({
+    required this.onlineCount,
+    required this.localCount,
+    required this.sameCount,
+    required this.warning,
+    required this.added,
+    required this.onlineAhead,
+    required this.conflicts,
+    required this.localAhead,
+    required this.removed,
+    required this.localModules,
+    required this.localDigests,
+  });
+  final int onlineCount;
+  final int localCount;
+  final int sameCount;
+  final String warning;
+  final List<ModuleIndexEntry> added;
+  final List<({SourceModule local, ModuleIndexEntry online})> onlineAhead;
+  final List<({SourceModule local, ModuleIndexEntry online})> conflicts;
+  final List<({SourceModule local, ModuleIndexEntry online})> localAhead;
+  final List<SourceModule> removed;
+  final List<SourceModule> localModules;
+  final Map<String, String> localDigests;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 14),
+  State<_CompareDialog> createState() => _CompareDialogState();
+}
+
+class _CompareDialogState extends State<_CompareDialog> {
+  final _selectedOnline = <String>{};
+  final _selectedLocal = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    // 差异化安装：默认只勾本地没有的，已安装的一律不勾。
+    for (final entry in widget.added) {
+      _selectedOnline.add(entry.id);
+    }
+  }
+
+  List<ModuleIndexEntry> _online(
+    List<({SourceModule local, ModuleIndexEntry online})> pairs,
+  ) => [
+    for (final pair in pairs)
+      if (_selectedOnline.contains(pair.online.id)) pair.online,
+  ];
+
+  List<ModuleIndexEntry> get _installEntries => [
+    for (final entry in widget.added)
+      if (_selectedOnline.contains(entry.id)) entry,
+    ..._online(widget.onlineAhead),
+    ..._online(widget.conflicts),
+  ];
+
+  List<ModuleIndexEntry> get _downloadEntries => _installEntries;
+
+  List<SourceModule> get _exportEntries => [
+    for (final module in widget.localModules)
+      if (_selectedLocal.contains(module.id)) module,
+  ];
+
+  void _toggle(String key, bool value) => setState(() {
+    if (key.startsWith('online:')) {
+      final id = key.substring(7);
+      value ? _selectedOnline.add(id) : _selectedOnline.remove(id);
+    } else {
+      final id = key.substring(6);
+      value ? _selectedLocal.add(id) : _selectedLocal.remove(id);
+    }
+  });
+
+  bool _on(String key) => key.startsWith('online:')
+      ? _selectedOnline.contains(key.substring(7))
+      : _selectedLocal.contains(key.substring(6));
+
+  void _selectAllMissing() => setState(() {
+    _selectedOnline
+      ..clear()
+      ..addAll([for (final entry in widget.added) entry.id]);
+    _selectedLocal.clear();
+  });
+
+  void _clear() => setState(() {
+    _selectedOnline.clear();
+    _selectedLocal.clear();
+  });
+
+  Widget _row({
+    required String key,
+    required String title,
+    String? subtitle,
+    bool danger = false,
+  }) => CheckboxListTile(
+    value: _on(key),
+    onChanged: (value) => _toggle(key, value ?? false),
+    dense: true,
+    controlAffinity: ListTileControlAffinity.leading,
+    contentPadding: EdgeInsets.zero,
+    title: Text(title, style: const TextStyle(fontSize: 14)),
+    subtitle: subtitle == null
+        ? null
+        : Text(
+            subtitle,
+            style: TextStyle(
+              fontSize: 12,
+              color: danger ? Theme.of(context).colorScheme.error : null,
+            ),
+          ),
+  );
+
+  Widget _group(String title, Widget child) => Padding(
+    padding: const EdgeInsets.only(top: 10),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        if (lines.isEmpty)
-          Text(empty, style: Theme.of(context).textTheme.bodySmall)
-        else
-          for (final line in lines)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(line),
-            ),
+        child,
       ],
     ),
   );
+
+  Widget _info(String text) => Padding(
+    padding: const EdgeInsets.only(top: 2),
+    child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final installCount = _installEntries.length;
+    final downloadCount = _downloadEntries.length + _exportEntries.length;
+    return AlertDialog(
+      title: Text(tr('在线与本地模块对比')),
+      content: SizedBox(
+        width: 520,
+        height: MediaQuery.sizeOf(context).height * 0.6,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              tr('在线 {0} 个，本地 {1} 个，版本一致 {2} 个', [
+                widget.onlineCount,
+                widget.localCount,
+                widget.sameCount,
+              ]),
+            ),
+            if (widget.warning.isNotEmpty)
+              Text(
+                widget.warning,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            Text(
+              tr('默认只勾本地没有的模块；冲突和「在线已移除」不会自动处理，勾选后才写盘。'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            Row(
+              children: [
+                TextButton(
+                  onPressed: _selectAllMissing,
+                  child: Text(tr('只勾未安装')),
+                ),
+                TextButton(onPressed: _clear, child: Text(tr('全部取消'))),
+                const Spacer(),
+                Text(tr('已选 {0} 项', [installCount + _exportEntries.length])),
+              ],
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _group(
+                      tr('在线新增（本地没有）'),
+                      widget.added.isEmpty
+                          ? _info(tr('没有新增模块'))
+                          : Column(
+                              children: [
+                                for (final entry in widget.added)
+                                  _row(
+                                    key: 'online:${entry.id}',
+                                    title:
+                                        '${entry.name} · ${entry.version} · ${entry.id}',
+                                  ),
+                              ],
+                            ),
+                    ),
+                    _group(
+                      tr('在线更新（在线版本更高）'),
+                      widget.onlineAhead.isEmpty
+                          ? _info(tr('没有可更新的模块'))
+                          : Column(
+                              children: [
+                                for (final pair in widget.onlineAhead)
+                                  _row(
+                                    key: 'online:${pair.online.id}',
+                                    title:
+                                        '${pair.local.name} · 本地 ${pair.local.version} → 在线 ${pair.online.version}',
+                                    subtitle: tr('勾选后会用在线版本覆盖本地'),
+                                  ),
+                              ],
+                            ),
+                    ),
+                    _group(
+                      tr('冲突（同版本但内容不同）'),
+                      widget.conflicts.isEmpty
+                          ? _info(tr('没有冲突'))
+                          : Column(
+                              children: [
+                                for (final pair in widget.conflicts)
+                                  _row(
+                                    key: 'online:${pair.online.id}',
+                                    title:
+                                        '${pair.local.name} · ${pair.local.version}',
+                                    subtitle: tr('本地 {0} / 在线 {1}，勾选会覆盖本地改动', [
+                                      widget.localDigests[pair.local.id]
+                                              ?.substring(0, 8) ??
+                                          tr('未知'),
+                                      pair.online.codeHash.substring(0, 8),
+                                    ]),
+                                    danger: true,
+                                  ),
+                              ],
+                            ),
+                    ),
+                    _group(
+                      tr('本地更新（本地版本更高）'),
+                      widget.localAhead.isEmpty
+                          ? _info(tr('没有本地更新的模块'))
+                          : Column(
+                              children: [
+                                for (final pair in widget.localAhead)
+                                  _info(
+                                    '${pair.local.name} · 本地 ${pair.local.version} 高于在线 ${pair.online.version}',
+                                  ),
+                              ],
+                            ),
+                    ),
+                    _group(
+                      tr('在线已移除（本地保留）'),
+                      widget.removed.isEmpty
+                          ? _info(tr('在线仓库里的模块都在'))
+                          : Column(
+                              children: [
+                                for (final module in widget.removed)
+                                  _info(
+                                    '${module.name} · ${module.version} · ${module.id}',
+                                  ),
+                              ],
+                            ),
+                    ),
+                    _group(
+                      tr('本地已有（勾选可导出为 zip）'),
+                      widget.localModules.isEmpty
+                          ? _info(tr('本地还没有模块'))
+                          : Column(
+                              children: [
+                                for (final module in widget.localModules)
+                                  _row(
+                                    key: 'local:${module.id}',
+                                    title:
+                                        '${module.name} · ${module.version} · ${module.id}',
+                                    subtitle: module.bundled
+                                        ? tr('随包内置，导出后可直接再安装')
+                                        : tr('已安装，导出的是当前本地文件'),
+                                  ),
+                              ],
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            autofocus: true,
+            onPressed: downloadCount == 0
+                ? null
+                : () => Navigator.pop(
+                    context,
+                    _CompareSelection(
+                      download: _downloadEntries,
+                      export: _exportEntries,
+                    ),
+                  ),
+            child: Text(tr('下载选中（{0}）', [downloadCount])),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            onPressed: installCount == 0
+                ? null
+                : () => Navigator.pop(
+                    context,
+                    _CompareSelection(install: _installEntries),
+                  ),
+            child: Text(tr('安装选中（{0}）', [installCount])),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('关闭')),
+          ),
+        ),
+      ],
+    );
+  }
 }
