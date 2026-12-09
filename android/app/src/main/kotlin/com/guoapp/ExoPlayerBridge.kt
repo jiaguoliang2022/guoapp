@@ -832,6 +832,8 @@ private class ExoPlayerInstance(
             helper.preCache(0, duration)
         }.onFailure { preCacheStarted = false }
     }
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
         if (disposed) return
         emit(id, mapOf("type" to "playing", "playing" to isPlaying))
         emitProgress(force = true)
