@@ -100,6 +100,44 @@ class V3HomeState extends State<V3Home> {
     );
   }
 
+  /// 「全部」入口：玻璃面板网格展示全部分类（含推荐），点选直达发现页。
+  Future<void> _showAllCategories(
+    List<CatalogCategory> tabs,
+    String? currentId,
+  ) async {
+    final form = AppScope.formFactorOf(context);
+    final sheet = _AllCategoriesSheet(
+      tabs: tabs,
+      currentId: currentId,
+      form: form,
+    );
+    final picked = form == FormFactor.phone || form == FormFactor.pad
+        ? await showModalBottomSheet<CatalogCategory>(
+            context: context,
+            isScrollControlled: true,
+            backgroundColor: Colors.transparent,
+            builder: (_) => sheet,
+          )
+        : await showDialog<CatalogCategory>(
+            context: context,
+            builder: (_) => Dialog(
+              backgroundColor: Colors.transparent,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: 880,
+                  maxHeight: 720,
+                ),
+                child: sheet,
+              ),
+            ),
+          );
+    if (picked == null || !mounted) return;
+    openPage(
+      context,
+      (_) => ExplorePage(store: widget.store, initialTabId: picked.id),
+    );
+  }
+
   void _ensureRank(ExploreFeed explore) {
     final rank = explore.tabs.where((tab) => tab.id.startsWith('app:rank:'));
     final tab = rank.firstOrNull;
@@ -196,6 +234,8 @@ class V3HomeState extends State<V3Home> {
                       child: _CategoryRow(
                         tabs: _categoryTabs,
                         inset: inset,
+                        onShowAll: () =>
+                            _showAllCategories(_explore.tabs, recommendTab?.id),
                         onTap: (tab) => openPage(
                           context,
                           (_) => ExplorePage(
@@ -331,54 +371,261 @@ class V3HomeState extends State<V3Home> {
 /// 推荐 tab 常量别名，避免与局部变量重名。
 const recommendTabConst = recommendTab;
 
-/// 分类入口行：全部/榜单/题材 chips 横滑，点击进发现页对应分类。
+/// 分类名本地化：「全部」走语言表，其余为站源原名。
+String _categoryLabel(CatalogCategory tab) =>
+    tab.id == CatalogCategory.all.id ? tr(tab.name) : tab.name;
+
+/// 分类入口行：全部/榜单/题材 chips 横滑，点击进发现页对应分类；
+/// 行尾固定「全部」按钮打开全部分类面板（分类可达上百个，横滑露不全）。
 class _CategoryRow extends StatelessWidget {
   const _CategoryRow({
     required this.tabs,
     required this.inset,
     required this.onTap,
+    required this.onShowAll,
   });
   final List<CatalogCategory> tabs;
   final double inset;
   final void Function(CatalogCategory tab) onTap;
+  final VoidCallback onShowAll;
 
   @override
   Widget build(BuildContext context) => SizedBox(
     height: 38,
-    child: ListView.separated(
-      scrollDirection: Axis.horizontal,
-      padding: EdgeInsets.only(right: inset),
-      itemCount: tabs.length,
-      separatorBuilder: (_, _) => const SizedBox(width: 9),
-      itemBuilder: (context, i) {
-        final tab = tabs[i];
-        final label = tab.id == CatalogCategory.all.id
-            ? tr(tab.name)
-            : tab.name;
-        return _Pressable(
-          onTap: () => onTap(tab),
-          focusRadius: 999,
-          child: V3Glass(
-            radius: 999,
-            color: Colors.white.withValues(alpha: 0.07),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Center(
-                child: Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: V3.textPrimary,
+    child: Row(
+      children: [
+        Expanded(
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: tabs.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 9),
+            itemBuilder: (context, i) {
+              final tab = tabs[i];
+              return _Pressable(
+                onTap: () => onTap(tab),
+                focusRadius: 999,
+                child: V3Glass(
+                  radius: 999,
+                  color: Colors.white.withValues(alpha: 0.07),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Center(
+                      child: Text(
+                        _categoryLabel(tab),
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: V3.textPrimary,
+                        ),
+                      ),
+                    ),
                   ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(width: 9),
+        Padding(
+          padding: EdgeInsets.only(right: inset),
+          child: _Pressable(
+            onTap: onShowAll,
+            focusRadius: 999,
+            child: V3Glass(
+              radius: 999,
+              color: V3.accentSolid.withValues(alpha: 0.22),
+              borderColor: V3.accentSolid.withValues(alpha: 0.45),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.grid_view_rounded,
+                      size: 16,
+                      color: V3.textPrimary,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      tr('全部'),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: V3.textPrimary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
-        );
-      },
+        ),
+      ],
     ),
   );
+}
+
+/// 全部分类面板：V3 玻璃底部面板（TV/窗口居中 Dialog），网格展示全量分类，
+/// 当前分类渐变高亮，点任意分类关面板并返回该分类。
+class _AllCategoriesSheet extends StatelessWidget {
+  const _AllCategoriesSheet({
+    required this.tabs,
+    required this.currentId,
+    required this.form,
+  });
+  final List<CatalogCategory> tabs;
+  final String? currentId;
+  final FormFactor form;
+
+  @override
+  Widget build(BuildContext context) {
+    final television = form == FormFactor.television;
+    final columns = switch (form) {
+      FormFactor.phone => 4,
+      FormFactor.pad => 6,
+      FormFactor.television => 6,
+      FormFactor.window => 6,
+    };
+    final inset = V3.pageInset(form);
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+          ),
+          child: V3Glass(
+            radius: 24,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (form == FormFactor.phone || form == FormFactor.pad)
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(top: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.28),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(inset, 16, inset, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          tr('全部分类 · {0} 个', [tabs.length]),
+                          style: TextStyle(
+                            fontSize: television ? 24 : 20,
+                            fontWeight: FontWeight.w800,
+                            color: V3.textPrimary,
+                          ),
+                        ),
+                      ),
+                      _Pressable(
+                        onTap: () => Navigator.of(context).pop(),
+                        focusRadius: 999,
+                        child: V3Glass(
+                          radius: 999,
+                          color: Colors.white.withValues(alpha: 0.08),
+                          child: const SizedBox(
+                            width: 36,
+                            height: 36,
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 19,
+                              color: V3.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: GridView.builder(
+                    padding: EdgeInsets.fromLTRB(inset, 12, inset, 20),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      mainAxisExtent: television ? 54 : 46,
+                    ),
+                    itemCount: tabs.length,
+                    itemBuilder: (context, i) {
+                      final tab = tabs[i];
+                      final selected = tab.id == currentId;
+                      final label = Text(
+                        _categoryLabel(tab),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: television ? 15 : 13.5,
+                          fontWeight: selected
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                          color: V3.textPrimary,
+                        ),
+                      );
+                      return _Pressable(
+                        autofocus:
+                            selected ||
+                            (i == 0 && !tabs.any((t) => t.id == currentId)),
+                        onTap: () => Navigator.of(context).pop(tab),
+                        focusRadius: 14,
+                        child: selected
+                            ? DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: V3.accentGradient,
+                                  borderRadius: BorderRadius.circular(14),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: V3.accentSolid.withValues(
+                                        alpha: 0.42,
+                                      ),
+                                      blurRadius: 16,
+                                      offset: const Offset(0, 6),
+                                    ),
+                                  ],
+                                ),
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                    ),
+                                    child: label,
+                                  ),
+                                ),
+                              )
+                            : V3Glass(
+                                radius: 14,
+                                color: Colors.white.withValues(alpha: 0.06),
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                    ),
+                                    child: label,
+                                  ),
+                                ),
+                              ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// 品牌头 + 搜索框（第二套骨架）。
@@ -1168,10 +1415,16 @@ class _GradientPill extends StatelessWidget {
 /// 按压缩放（规范 1.5：手机按压缩放 0.97，150ms）；
 /// 电视/键盘焦点：放大 1.05 + 紫色描边光晕，确认键触发。
 class _Pressable extends StatefulWidget {
-  const _Pressable({required this.child, this.onTap, this.focusRadius = 18});
+  const _Pressable({
+    required this.child,
+    this.onTap,
+    this.focusRadius = 18,
+    this.autofocus = false,
+  });
   final Widget child;
   final VoidCallback? onTap;
   final double focusRadius;
+  final bool autofocus;
 
   @override
   State<_Pressable> createState() => _PressableState();
@@ -1183,6 +1436,7 @@ class _PressableState extends State<_Pressable> {
 
   @override
   Widget build(BuildContext context) => Focus(
+    autofocus: widget.autofocus,
     onFocusChange: (focused) {
       setState(() => _focused = focused);
       if (focused) {
