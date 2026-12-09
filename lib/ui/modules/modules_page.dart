@@ -222,10 +222,18 @@ class _ModulesPageState extends State<ModulesPage>
     final warning = await _applyInstall(module);
     if (!mounted) return;
     _show(warning ?? tr('{0} 已安装', [module.name]));
-    await showDialog<void>(
+    final switchNow = await showDialog<bool>(
       context: context,
       builder: (_) => _InstalledDialog(module: module, warning: warning),
     );
+    if (switchNow == true && mounted) {
+      try {
+        await _store.setSource(module.id);
+        _show(tr('已切换到 {0}', [module.name]));
+      } catch (_) {
+        _show(tr('未能切换站源，请重试'));
+      }
+    }
   }
 
   Future<String?> _applyInstall(SourceModule module) =>
@@ -1870,10 +1878,17 @@ class _InstalledDialog extends StatelessWidget {
       actions: [
         FocusRing(
           radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('知道了')),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
           child: FilledButton(
             autofocus: true,
-            onPressed: () => Navigator.pop(context),
-            child: Text(tr('知道了')),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('立即切换')),
           ),
         ),
       ],

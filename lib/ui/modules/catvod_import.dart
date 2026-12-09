@@ -98,6 +98,7 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
     if (!mounted) return;
     final message = [
       tr('已安装 {0} 个爬虫站源', [succeeded]),
+      if (succeeded > 0) tr('回首页点站源名即可切换'),
       if (failures.isNotEmpty)
         tr('{0} 个失败：{1}', [failures.length, failures.join(tr('；'))]),
     ].join(tr('，'));

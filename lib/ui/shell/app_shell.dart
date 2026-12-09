@@ -377,11 +377,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _root(AppTab tab) => switch (tab) {
     AppTab.explore =>
       _v3Ui
-          ? V3Home(
-              key: _v3Home,
-              store: widget.store,
-              onOpenMine: () => _select(AppTab.mine),
-            )
+          ? V3Home(key: _v3Home, store: widget.store)
           : ExplorePage(key: _explore, store: widget.store),
     AppTab.follow => FollowPage(
       store: widget.store,

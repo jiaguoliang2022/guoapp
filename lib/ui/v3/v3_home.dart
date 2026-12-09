@@ -13,6 +13,7 @@ import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../explore/explore_page.dart';
 import '../explore/source_actions.dart';
+import '../modules/modules_page.dart';
 import '../shell/app_shell.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
@@ -21,16 +22,13 @@ import 'v3_tokens.dart';
 
 /// V3 首页（合并方案：第二套骨架 + 第一套质感）。
 ///
-/// 品牌头 + 搜索框 → 分类入口 → 内嵌圆角 Hero 卡轮播 →
+/// 品牌头（站源切换入口）+ 搜索框 → 分类入口 → 内嵌圆角 Hero 卡轮播 →
 /// 为你推荐 → 热门剧 → 漫剧 / 真人剧等分类板块 → 追剧速递。
 /// 继续观看不在首页展示，与底部历史页重复，用户从历史页续播。
 /// 封面是竖版低清图，Hero 用卡片而非全屏沉浸，避免裁切糊脸。
 class V3Home extends StatefulWidget {
-  const V3Home({super.key, required this.store, this.onOpenMine});
+  const V3Home({super.key, required this.store});
   final LocalStore store;
-
-  /// 点头像进「我的」；为空时不显示头像钮。
-  final VoidCallback? onOpenMine;
 
   @override
   State<V3Home> createState() => V3HomeState();
@@ -270,8 +268,18 @@ class V3HomeState extends State<V3Home> {
             backgroundColor: V3.bgPrimary,
             body: StatusView(
               title: tr('还没有站源'),
-              message: tr('先添加一个站源模块，再回来发现好剧'),
+              message: SourceSite.values.isEmpty
+                  ? tr('先添加一个站源模块，再回来发现好剧')
+                  : tr('站源都关掉了，在模块页开启一个再回来'),
               icon: Icons.extension_outlined,
+              action: widget.store.profile.admin ? tr('管理站源') : null,
+              autofocus: true,
+              onAction: widget.store.profile.admin
+                  ? () => openPage(
+                      context,
+                      (_) => ModulesPage(store: widget.store),
+                    )
+                  : null,
             ),
           );
         }
@@ -318,7 +326,9 @@ class V3HomeState extends State<V3Home> {
                     child: _Header(
                       inset: inset,
                       onSearch: () => openSearch(context, widget.store, source),
-                      onOpenMine: widget.onOpenMine,
+                      sourceName: source.name,
+                      onSwitchSource: (anchor) =>
+                          pickSource(anchor, widget.store),
                       onXiaozhi: () =>
                           showXiaozhiPanel(context, store: widget.store),
                     ),
@@ -753,17 +763,21 @@ class _AllCategoriesSheet extends StatelessWidget {
   }
 }
 
-/// 品牌头 + 搜索框（第二套骨架）。
+/// 品牌头 + 搜索框（第二套骨架）。右上角是当前站源名胶囊，
+/// 点击切换站源（与经典版标题点按同一行为）；不放头像，
+/// 与底部「我的」重复。
 class _Header extends StatelessWidget {
   const _Header({
     required this.inset,
     required this.onSearch,
-    this.onOpenMine,
+    required this.sourceName,
+    required this.onSwitchSource,
     this.onXiaozhi,
   });
   final double inset;
   final VoidCallback onSearch;
-  final VoidCallback? onOpenMine;
+  final String sourceName;
+  final void Function(BuildContext anchor) onSwitchSource;
   final VoidCallback? onXiaozhi;
 
   @override
@@ -775,7 +789,7 @@ class _Header extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -807,24 +821,52 @@ class _Header extends StatelessWidget {
                   ),
                 ],
               ),
+              const SizedBox(width: 12),
               const Spacer(),
-              if (onOpenMine != null)
-                _Pressable(
-                  onTap: onOpenMine,
+              Builder(
+                builder: (anchor) => _Pressable(
+                  focusRadius: 999,
+                  onTap: () => onSwitchSource(anchor),
                   child: V3Glass(
                     radius: 999,
                     color: Colors.white.withValues(alpha: 0.08),
-                    child: const SizedBox(
-                      width: 42,
-                      height: 42,
-                      child: Icon(
-                        Icons.person_rounded,
-                        size: 21,
-                        color: Colors.white,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 190),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(13, 9, 8, 9),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.public_rounded,
+                              size: 17,
+                              color: V3.accentSolid,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                sourceName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            Icon(
+                              Icons.expand_more_rounded,
+                              size: 18,
+                              color: Colors.white.withValues(alpha: 0.6),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
+              ),
             ],
           ),
           const SizedBox(height: 16),
