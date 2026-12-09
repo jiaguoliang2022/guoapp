@@ -70,6 +70,33 @@ class AppSkin {
     glassSigma: 24,
   );
 
+  /// 预设色板驱动的皮肤：中性色直接取自 Material 生成的配色，
+  /// 选什么种子色，背景、卡片、文字、分隔线就跟着一起变。
+  /// 只有用户单独打开「纯黑深色模式」时才强制黑底，其余情况不再写死黑色。
+  static AppSkin fromScheme(ColorScheme scheme, {bool pureBlack = false}) {
+    final dark = scheme.brightness == Brightness.dark;
+    final black = pureBlack && dark;
+    return AppSkin(
+      name: black ? 'pure-black' : 'palette',
+      background: black ? const Color(0xFF000000) : scheme.surface,
+      backgroundDeep: black
+          ? const Color(0xFF000000)
+          : scheme.surfaceContainerLowest,
+      card: black ? const Color(0xFF141416) : scheme.surfaceContainerLow,
+      cardStrong: black ? const Color(0xFF1F1F22) : scheme.surfaceContainerHigh,
+      primaryText: scheme.onSurface,
+      secondaryText: scheme.onSurfaceVariant,
+      tertiaryText: scheme.outline,
+      divider: scheme.outlineVariant,
+      border: scheme.outlineVariant,
+      chipFill: scheme.secondaryContainer,
+      chipText: scheme.onSecondaryContainer,
+      switchOn: scheme.primary,
+      glassAlpha: dark ? 0.72 : 0.62,
+      glassSigma: dark ? 24 : 22,
+    );
+  }
+
   static AppSkin cream() => const AppSkin(
     name: 'cream',
     background: Color(0xFFEDE7E0),

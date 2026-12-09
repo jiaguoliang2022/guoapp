@@ -46,19 +46,12 @@ abstract final class AppTheme {
     );
   }
 
-  /// 深色走「黑曜」皮肤，浅色走「米黄白」皮肤；品牌强调色仍取自用户选择的主题色。
-  static AppSkin skinFor(Brightness brightness, {bool pureBlack = false}) =>
-      brightness == Brightness.dark
-      ? AppSkin.obsidian(pureBlack: pureBlack)
-      : AppSkin.cream();
-
   static ThemeData build(
     Color seed,
     Brightness brightness, {
     required bool television,
     bool pureBlack = false,
   }) {
-    final skin = skinFor(brightness, pureBlack: pureBlack);
     final white = seed == Colors.white;
     final seeded = ColorScheme.fromSeed(
       seedColor: seed,
@@ -66,6 +59,12 @@ abstract final class AppTheme {
       dynamicSchemeVariant: white || seed == Colors.black
           ? DynamicSchemeVariant.monochrome
           : DynamicSchemeVariant.tonalSpot,
+    );
+    // 预设色板是唯一的中性色来源：背景、卡片、文字全部由种子色派生，
+    // 「纯黑深色模式」例外，只在用户主动打开时压成纯黑。
+    final skin = AppSkin.fromScheme(
+      seeded,
+      pureBlack: pureBlack && brightness == Brightness.dark,
     );
     final scheme = seeded.copyWith(
       surface: skin.background,
