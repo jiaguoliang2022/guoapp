@@ -1,0 +1,11 @@
+{
+  "enabled": false,
+  "endpoint": "",
+  "key": "",
+  "maxPerLaunch": 2,
+  "policy": {
+    "note": "客户端只把崩溃摘要（版本、平台、错误类型、脱敏堆栈）POST 到 endpoint；GitHub 凭据保存在中转服务的 Secret 里，不下发到任何客户端或公开文件。endpoint 为空或 enabled 为 false 时不上报，记录留在本机。",
+    "dedupe": "同一指纹 24 小时内只报一次",
+    "maxPending": 5
+  }
+}

@@ -11,6 +11,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app_device.dart';
 import 'boss_key.dart';
+import 'crash_reporter.dart';
 import 'core_bridge.dart';
 import 'diary_service.dart';
 import 'local_files.dart';
@@ -28,6 +29,7 @@ import 'windows_data_migration.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  CrashReporter.install();
   PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
   if (Platform.isMacOS || Platform.isLinux) {
     AppLifecycleListener(
@@ -82,6 +84,7 @@ Future<void> main() async {
   final rendering = Platform.isAndroid
       ? ', 渲染: ${device.usesCompatibleRendering ? 'skia' : 'impeller'}'
       : '';
+  CrashReporter.version = device.version;
   DiaryService.add(
     '[App] 应用启动，版本: ${device.version}, '
     '平台: ${Platform.operatingSystem}$rendering',
@@ -155,9 +158,9 @@ class _AppBootstrapState extends State<AppBootstrap>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       unawaited(
-        NativeRepository(
-          background: true,
-        ).controlDownloads('pauseAll').catchError((Object _) {}),
+        NativeRepository(background: true)
+            .controlDownloads('pauseAll')
+            .catchError((Object _) {}),
       );
     }
   }
@@ -195,6 +198,7 @@ class _AppBootstrapState extends State<AppBootstrap>
         ),
       ).wait;
       local.sourcesChanged();
+      unawaited(CrashReporter.flush(userEnabled: local.crashReports));
       if (!mounted) return;
       setState(() {
         store = local;

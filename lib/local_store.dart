@@ -55,6 +55,7 @@ const _backupFlagDefaults = {
   'deleteAfterAutoExport': false,
   'deleteAfterManualExport': false,
   'shareUsage': true,
+  'crashReports': true,
   'v3Ui': true,
 };
 String get _blocked => tr('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
@@ -749,6 +750,7 @@ class LocalStore extends ChangeNotifier {
   bool get deleteAfterAutoExport => _backupFlag('deleteAfterAutoExport');
   bool get deleteAfterManualExport => _backupFlag('deleteAfterManualExport');
   bool get shareUsage => _backupFlag('shareUsage');
+  bool get crashReports => _backupFlag('crashReports');
   int get acceptedTerms => switch (_settings['acceptedTerms']) {
     final int version => version,
     _ => 0,
@@ -1058,6 +1060,7 @@ class LocalStore extends ChangeNotifier {
   Future<void> setDeleteAfterManualExport(bool value) =>
       _setting('deleteAfterManualExport', value);
   Future<void> setShareUsage(bool value) => _setting('shareUsage', value);
+  Future<void> setCrashReports(bool value) => _setting('crashReports', value);
   Future<void> setAcceptedTerms(int version) =>
       _setting('acceptedTerms', version);
   Future<void> setIgnoredUpdate(String version) =>

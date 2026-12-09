@@ -2,11 +2,16 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -316,9 +321,57 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	return engine, nil
 }
 
+// saveNativeCrash 把 Go 核心 panic 按与 Dart 层相同的格式落盘到
+// <数据目录>/crash/，由 Dart 层下次启动统一静默上报。失败静默。
+func saveNativeCrash(recovered any) {
+	defer func() { _ = recover() }()
+	nativeState.Lock()
+	engine := nativeState.engine
+	nativeState.Unlock()
+	if engine == nil || engine.directory == "" {
+		return
+	}
+	dir := filepath.Join(engine.directory, "crash")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return
+	}
+	lines := strings.Split(string(debug.Stack()), "\n")
+	if len(lines) > 30 {
+		lines = lines[:30]
+	}
+	stack := strings.Join(lines, "\n")
+	head := stack
+	if len(lines) > 5 {
+		head = strings.Join(lines[:5], "\n")
+	}
+	sum := sha256.Sum256([]byte("go-panic\n" + head))
+	fingerprint := hex.EncodeToString(sum[:])
+	name := fmt.Sprintf("pending-%d-%s.json", time.Now().UnixMilli(), fingerprint[:12])
+	if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+		return
+	}
+	payload := map[string]any{
+		"version":     "",
+		"platform":    runtime.GOOS,
+		"osVersion":   runtime.GOARCH,
+		"source":      "go-core",
+		"type":        "panic",
+		"message":     fmt.Sprint(recovered),
+		"stack":       stack,
+		"fingerprint": fingerprint,
+		"time":        time.Now().UTC().Format(time.RFC3339),
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(dir, name), data, 0600)
+}
+
 func NativeRequest(raw string) (result string) {
 	defer func() {
-		if recover() != nil {
+		if recovered := recover(); recovered != nil {
+			saveNativeCrash(recovered)
 			result = `{"ok":false,"error":"本地核心处理失败，请重试"}`
 		}
 	}()
