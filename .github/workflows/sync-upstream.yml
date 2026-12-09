@@ -1,0 +1,87 @@
+name: Sync upstream
+
+# 每天 05:00（北京时间）自动同步上游 Xanerix/guoapp：
+# 上游有新提交就合并进 main（保留本仓库功能与 UI），升版本号，
+# 触发正式编译发布；合并冲突则停下报错，不硬合。
+on:
+  schedule:
+    - cron: '0 21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
+
+      - name: Merge upstream
+        id: merge
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/Xanerix/guoapp.git
+          git fetch upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "上游无新提交，跳过。"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git log --oneline HEAD..upstream/main > /tmp/upstream-commits.txt
+          cat /tmp/upstream-commits.txt
+          if ! git merge --no-ff upstream/main -m "sync: merge upstream Xanerix/guoapp"; then
+            echo "::error::与上游合并冲突，已停止，未推送。请手动解决冲突后重新运行。"
+            git merge --abort || true
+            exit 1
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Bump version and changelog
+        if: steps.merge.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('pubspec.yaml')
+          s = p.read_text()
+          m = re.search(r'version: (\d+)\.(\d+)\.(\d+)\+(\d+)', s)
+          major, minor, patch, build = map(int, m.groups())
+          patch += 1
+          build += 1
+          version = f"{major}.{minor}.{patch}+{build}"
+          p.write_text(s[:m.start()] + f"version: {version}" + s[m.end():])
+          commits = pathlib.Path('/tmp/upstream-commits.txt').read_text().strip().splitlines()
+          lines = [f"- 同步上游更新：{c.split(' ', 1)[1] if ' ' in c else c}" for c in commits[:20]]
+          entry = f"## {version}\n\n" + "\n".join(lines) + "\n\n"
+          c = pathlib.Path('CHANGELOG.md')
+          t = c.read_text()
+          head, sep, rest = t.partition('\n\n')
+          c.write_text(head + sep + entry + rest)
+          pathlib.Path('/tmp/version.txt').write_text(version)
+          print(version)
+          PY
+          git add pubspec.yaml CHANGELOG.md
+          git commit -m "sync: bump to $(cat /tmp/version.txt) after upstream merge"
+          git push origin main
+
+      - name: Trigger release build
+        if: steps.merge.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          gh workflow run build.yml --ref main -f release_type=release
