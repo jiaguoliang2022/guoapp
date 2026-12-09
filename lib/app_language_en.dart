@@ -441,6 +441,7 @@ const englishTexts = <String, String>{
       'Storage permission not granted; can\'t save the merged video',
   '保存合并视频': 'Save merged videos',
   '选择合并视频的保存文件夹': 'Choose a folder for merged videos',
+  '分类': 'Categories',
   '全部分类': 'All categories',
   '发现': 'Discover',
   '还没有安装站源': 'No sources installed yet',

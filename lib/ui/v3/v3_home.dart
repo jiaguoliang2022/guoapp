@@ -108,7 +108,7 @@ class V3HomeState extends State<V3Home> {
     );
   }
 
-  /// 「全部」入口：玻璃面板网格展示全部分类（含推荐），点选直达发现页。
+  /// 「分类」入口：玻璃面板网格展示全部分类（含推荐），点选直达发现页。
   Future<void> _showAllCategories(
     List<CatalogCategory> tabs,
     String? currentId,
@@ -160,13 +160,9 @@ class V3HomeState extends State<V3Home> {
     }
   }
 
-  /// 首页分类入口：榜单 + 题材（推荐已在首页呈现；「全部」与行尾
-  /// 全部分类弹窗按钮重名混淆，行内去掉，只留行尾网格+全部）。
-  List<CatalogCategory> get _categoryTabs => _explore.tabs
-      .where(
-        (tab) => tab.id != recommendTab.id && tab.id != CatalogCategory.all.id,
-      )
-      .toList();
+  /// 首页分类入口：全部 + 榜单 + 题材（推荐已在首页呈现）。
+  List<CatalogCategory> get _categoryTabs =>
+      _explore.tabs.where((tab) => tab.id != recommendTab.id).toList();
 
   /// 分类板块：热门（无榜单时）→ 漫剧 → 真人剧 → AI 剧等大分类，
   /// 只显示站源实际存在的；大分类不足时用靠前的题材分类补齐到 3 个。
@@ -546,7 +542,7 @@ String _categoryLabel(CatalogCategory tab) =>
     tab.id == CatalogCategory.all.id ? tr(tab.name) : tab.name;
 
 /// 分类入口行：全部/榜单/题材 chips 横滑，点击进发现页对应分类；
-/// 行尾固定「全部」按钮打开全部分类面板（分类可达上百个，横滑露不全）。
+/// 行尾固定「分类」按钮打开全部分类面板（分类可达上百个，横滑露不全）。
 class _CategoryRow extends StatelessWidget {
   const _CategoryRow({
     required this.tabs,
@@ -617,7 +613,7 @@ class _CategoryRow extends StatelessWidget {
                     ),
                     const SizedBox(width: 5),
                     Text(
-                      tr('全部'),
+                      tr('分类'),
                       style: const TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
