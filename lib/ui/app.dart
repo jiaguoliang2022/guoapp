@@ -26,7 +26,6 @@ import 'terms_page.dart';
 import 'theme/app_theme.dart';
 import 'theme/motion.dart';
 import 'theme/system_color.dart';
-import 'v3/v3_splash.dart';
 import 'v3/v3_tokens.dart';
 import 'users/unlock_page.dart';
 import 'widgets/focus_ring.dart';
@@ -518,12 +517,43 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   }
 }
 
+/// 初始化等待占位：纯色底（与原生启动主题同色，避免闪烁），无启动动画；
+/// 初始化完成直接进首页。仅启动失败时显示错误与重试。
 class _BootScreen extends StatelessWidget {
   const _BootScreen({this.error, this.onRetry});
   final String? error;
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) =>
-      V3Splash(error: error, onRetry: onRetry);
+  Widget build(BuildContext context) {
+    final error = this.error;
+    return ColoredBox(
+      color: V3.bgPrimary,
+      child: error == null
+          ? const SizedBox.expand()
+          : Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 48),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      error,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.5,
+                        color: V3.textSecondary,
+                      ),
+                    ),
+                    if (onRetry != null) ...[
+                      const SizedBox(height: 16),
+                      TextButton(onPressed: onRetry, child: Text(tr('重新打开'))),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+    );
+  }
 }
