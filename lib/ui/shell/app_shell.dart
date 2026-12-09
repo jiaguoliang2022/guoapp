@@ -13,6 +13,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../explore/explore_page.dart';
+import '../v3/v3_home.dart';
 import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
 import '../history/history_page.dart';
@@ -28,7 +29,7 @@ import '../widgets/motion/motion_widgets.dart';
 import '../widgets/source_bar.dart';
 
 enum AppTab {
-  explore('发现', Icons.explore_outlined, Icons.explore),
+  explore('首页', Icons.home_outlined, Icons.home_rounded),
   follow('追剧', Icons.bookmark_border_rounded, Icons.bookmark_rounded),
   history('历史', Icons.history_rounded, Icons.history_rounded),
   mine('我的', Icons.person_outline_rounded, Icons.person_rounded);
@@ -115,6 +116,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _header = FocusNode();
   final _televisionTabs = GlobalKey();
   final _explore = GlobalKey<ExplorePageState>();
+  final _v3Home = GlobalKey<V3HomeState>();
   static const _revealVelocity = 400.0;
   final _barsShown = ValueNotifier(true);
   final _scrollClock = Stopwatch()..start();
@@ -256,13 +258,18 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return false;
   }
 
+  bool get _v3Ui => widget.store.v3Ui && !AppScope.of(context).television;
+
   void _tap(AppTab tab) {
     if (tab != _tab) return _select(tab);
     final navigator = _navigator;
     if (navigator != null && navigator.canPop()) {
       return navigator.popUntil((route) => route.isFirst);
     }
-    if (tab == AppTab.explore) return _explore.currentState?.reselect();
+    if (tab == AppTab.explore) {
+      if (_v3Ui) return _v3Home.currentState?.reselect();
+      return _explore.currentState?.reselect();
+    }
     for (final position in _tabScrolls[tab.index].positions) {
       if (position.pixels <= position.minScrollExtent) continue;
       unawaited(
@@ -310,7 +317,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _armExit();
       return;
     }
-    if (_tab == AppTab.explore) _explore.currentState?.refresh();
+    if (_tab == AppTab.explore) {
+      if (_v3Ui) {
+        _v3Home.currentState?.refresh();
+      } else {
+        _explore.currentState?.refresh();
+      }
+    }
     _select(home);
     if (television) _tabFocus[home.index].requestFocus();
   }
@@ -330,7 +343,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Widget _root(AppTab tab) => switch (tab) {
-    AppTab.explore => ExplorePage(key: _explore, store: widget.store),
+    AppTab.explore => _v3Ui
+        ? V3Home(key: _v3Home, store: widget.store)
+        : ExplorePage(key: _explore, store: widget.store),
     AppTab.follow => FollowPage(
       store: widget.store,
       entryFocus: _followEntry,

@@ -98,6 +98,30 @@ class AppearanceSettings extends StatelessWidget {
               },
             ),
             const Divider(indent: 16, endIndent: 16),
+            SettingsTile(
+              title: tr('界面风格'),
+              subtitle: store.v3Ui
+                  ? tr('新版 V3 · 固定深色，不受主题模式与色板影响')
+                  : tr('经典 · 跟随主题模式与色板'),
+              onTap: () async {
+                final selection = await showOptionDialog(
+                  context,
+                  title: tr('界面风格'),
+                  options: const {
+                    'v3': '新版 V3（深色）',
+                    'classic': '经典（跟随主题模式）',
+                  },
+                  selected: store.v3Ui ? 'v3' : 'classic',
+                );
+                if (selection != null && context.mounted) {
+                  await saveSetting(
+                    context,
+                    () => store.setV3Ui(selection == 'v3'),
+                  );
+                }
+              },
+            ),
+            const Divider(indent: 16, endIndent: 16),
             SwitchTile(
               title: tr('纯黑深色模式'),
               subtitle: tr('深色时背景改为纯黑，适合 OLED 屏幕'),

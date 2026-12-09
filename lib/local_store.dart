@@ -55,6 +55,7 @@ const _backupFlagDefaults = {
   'deleteAfterAutoExport': false,
   'deleteAfterManualExport': false,
   'shareUsage': true,
+  'v3Ui': true,
 };
 String get _blocked => tr('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
 String get _unreadable =>
@@ -621,6 +622,7 @@ class LocalStore extends ChangeNotifier {
   bool get televisionKeyboard => _backupFlag('televisionKeyboard');
   bool get historyTab => _backupFlag('historyTab');
   bool get exploreBanner => _backupFlag('exploreBanner');
+  bool get v3Ui => _backupFlag('v3Ui');
   bool get pureBlack => _backupFlag('pureBlack');
   bool get translateContent => _backupFlag('translateContent');
   bool get blurCoversButton => _backupFlag('blurCoversButton');
@@ -925,6 +927,7 @@ class LocalStore extends ChangeNotifier {
       _setting('televisionKeyboard', value);
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
+  Future<void> setV3Ui(bool value) => _setting('v3Ui', value);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
   Future<void> setTranslateContent(bool value) =>
       _setting('translateContent', value);

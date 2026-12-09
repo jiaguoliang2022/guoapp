@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../v3/v3_tokens.dart';
 import 'app_skin.dart';
 import 'motion.dart';
 
@@ -258,6 +259,57 @@ abstract final class AppTheme {
       ),
     );
     return television ? _television(titled) : titled;
+  }
+
+  /// V3（新版界面）固定深色主题：背景/表面/描边全部取设计 Token，
+  /// 不参与浅色、色板、纯黑开关；浅色切 V3 时由 app.dart 强制 dark。
+  static ThemeData buildV3(bool television) {
+    final base = build(
+      const Color(0xFF8B5CF6),
+      Brightness.dark,
+      television: television,
+    );
+    final radius = BorderRadius.circular(V3.radiusPoster);
+    return base.copyWith(
+      colorScheme: V3.scheme(),
+      scaffoldBackgroundColor: V3.bgPrimary,
+      canvasColor: V3.bgPrimary,
+      dividerTheme: const DividerThemeData(
+        color: V3.borderDefault,
+        space: 1,
+        thickness: 1,
+      ),
+      appBarTheme: base.appBarTheme.copyWith(
+        backgroundColor: V3.bgPrimary,
+        foregroundColor: V3.textPrimary,
+      ),
+      cardTheme: base.cardTheme.copyWith(
+        color: V3.bgSecondary,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: const BorderSide(color: V3.borderDefault),
+        ),
+      ),
+      dialogTheme: base.dialogTheme.copyWith(backgroundColor: V3.bgTertiary),
+      bottomSheetTheme: base.bottomSheetTheme.copyWith(
+        backgroundColor: V3.bgSecondary,
+        modalBackgroundColor: V3.bgSecondary,
+      ),
+      snackBarTheme: base.snackBarTheme.copyWith(
+        backgroundColor: V3.bgTertiary,
+        contentTextStyle: const TextStyle(fontSize: 14, color: V3.textPrimary),
+      ),
+      navigationBarTheme: base.navigationBarTheme.copyWith(
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: 13,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? V3.textPrimary : V3.textTertiary,
+          );
+        }),
+      ),
+    );
   }
 
   /// 排版纪律：靠字重和字距分层次，不靠字号突变。

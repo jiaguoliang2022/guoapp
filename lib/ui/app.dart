@@ -26,6 +26,7 @@ import 'terms_page.dart';
 import 'theme/app_theme.dart';
 import 'theme/motion.dart';
 import 'theme/system_color.dart';
+import 'v3/v3_tokens.dart';
 import 'users/unlock_page.dart';
 import 'widgets/focus_ring.dart';
 
@@ -58,7 +59,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   int? _profileEpoch;
   var _television = false;
   var _phone = false;
-  (Color, bool, bool)? _themeKey;
+  (Color, bool, bool, bool)? _themeKey;
   CoverBlur? _coverBlur;
   late (ThemeData, ThemeData) _themes;
   WebDavSyncController? _webDavSync;
@@ -396,19 +397,23 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final systemColor = (store?.followSystemColor ?? true)
         ? _systemColor
         : null;
-    final seed =
-        systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
+    final v3 = store?.v3Ui ?? false;
+    final seed = v3
+        ? V3.accentSolid
+        : systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
     final pureBlack = store?.pureBlack ?? false;
-    if ((seed, television, pureBlack) != _themeKey) {
-      _themeKey = (seed, television, pureBlack);
+    if ((seed, television, pureBlack, v3) != _themeKey) {
+      _themeKey = (seed, television, pureBlack, v3);
       _themes = (
         AppTheme.build(seed, Brightness.light, television: television),
-        AppTheme.build(
-          seed,
-          Brightness.dark,
-          television: television,
-          pureBlack: pureBlack,
-        ),
+        v3
+            ? AppTheme.buildV3(television)
+            : AppTheme.build(
+                seed,
+                Brightness.dark,
+                television: television,
+                pureBlack: pureBlack,
+              ),
       );
     }
     WidgetsBinding.instance.addPostFrameCallback(
@@ -426,7 +431,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: _themes.$1,
       darkTheme: _themes.$2,
-      themeMode: AppTheme.mode(store?.themeMode ?? 'system'),
+      themeMode: v3
+          ? ThemeMode.dark
+          : AppTheme.mode(store?.themeMode ?? 'system'),
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: AppTheme.systemBars(Theme.of(context).brightness),
         child: Listener(
