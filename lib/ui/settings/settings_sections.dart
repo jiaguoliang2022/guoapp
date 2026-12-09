@@ -29,6 +29,7 @@ import 'appearance_settings.dart';
 import 'backup_actions.dart';
 import 'boss_key_tile.dart';
 import 'diary_view.dart';
+import 'lan_migrate_dialog.dart';
 import 'settings_rows.dart';
 import 'player_bindings_settings.dart';
 import 'storage_view.dart';
@@ -911,6 +912,14 @@ class _BackupCardState extends State<_BackupCard> {
               : adminOnly,
           enabled: admin && !_busy,
           onTap: () => _run(() => restoreBackupFile(context, widget.store)),
+        ),
+        SettingsTile(
+          title: tr('换机迁移'),
+          subtitle: admin
+              ? tr('同一 Wi-Fi 下用 6 位配对码把追剧、记录、收藏和设置搬到新设备，不含账号密码')
+              : adminOnly,
+          enabled: admin && !_busy,
+          onTap: () => showLanMigrateDialog(context, store: widget.store),
         ),
       ],
     );
