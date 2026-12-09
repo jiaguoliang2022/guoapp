@@ -171,7 +171,13 @@ Future<_UpdateChoice?> _askUpdate(
                   ? _UpdateChoice.mirrorDownload
                   : _UpdateChoice.download,
             ),
-            child: Text(inApp ? tr('立即更新') : hasDirect ? tr('加速下载') : tr('更新')),
+            child: Text(
+              inApp
+                  ? tr('立即更新')
+                  : hasDirect
+                  ? tr('加速下载')
+                  : tr('更新'),
+            ),
           ),
         ),
       ],
@@ -179,7 +185,75 @@ Future<_UpdateChoice?> _askUpdate(
   );
 }
 
+/// 更新前先把「安装未知应用」权限要到位并说清用途：
+/// 没有它，系统不会让糖果自己装新版本，只能每次都跳到浏览器手动装。
+/// 用户从设置回来后自动继续，安装包已经下载好的不会重下。
+Future<bool> _ensureInstallPermission(BuildContext context) async {
+  if (await AppUpdater.canInstall()) return true;
+  for (var attempt = 0; attempt < 3; attempt++) {
+    if (!context.mounted) return false;
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(tr('需要「安装未知应用」权限')),
+        content: Text(
+          tr(
+            '糖果要在软件内直接装新版本，必须先拿到这个权限：允许它把自己下载的安装包装到你手机上。不涉及其他应用，也不会在后台自动装东西。\n\n点「去开启」跳到系统设置，打开糖果的开关后返回，这里会自动继续。',
+          ),
+        ),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialog, false),
+              child: Text(tr('稍后再说')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(tr('去开启')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (open != true) return false;
+    await AppUpdater.openInstallPermission();
+    if (!context.mounted) return false;
+    final granted = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(tr('开启后回来继续')),
+        content: Text(tr('在系统设置里打开「允许安装未知应用」，然后回来点下面的按钮；已经下载的安装包不会重新下载。')),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(tr('已开启，继续')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (granted != true) return false;
+    if (await AppUpdater.canInstall()) return true;
+  }
+  if (context.mounted) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('权限还没打开，请到系统设置里允许糖果安装应用'))));
+  }
+  return false;
+}
+
 Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
+  if (!await _ensureInstallPermission(context)) return;
+  if (!context.mounted) return;
   final progress = UpdateProgress();
   final navigator = Navigator.of(context, rootNavigator: true);
   unawaited(
@@ -191,78 +265,32 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
   );
   try {
     await Future<void>.delayed(const Duration(milliseconds: 60));
-    final file = await downloadUpdatePackage(update.downloadUrl, progress.update);
+    final file = await downloadUpdatePackage(
+      update.downloadUrl,
+      progress.update,
+      name: 'candy-${update.version.replaceAll('+', '_')}.apk',
+      onRoute: (index, total, route) =>
+          progress.setStage(tr('线路 {0}/{1} · {2}', [index, total, route])),
+    );
     if (navigator.canPop()) navigator.pop();
-    if (await AppUpdater.canInstall() == false) {
-      await AppUpdater.openInstallPermission();
-      if (!context.mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(tr('需要允许安装应用')),
-          content: Text(tr('安装包已下载完成。系统需要你允许糖果「安装未知应用」，已为你打开设置；授权后回到软件再点一次检查更新即可继续。')),
-          actions: [
-            FocusRing(
-              radius: 20,
-              child: FilledButton(
-                autofocus: true,
-                onPressed: () => Navigator.pop(dialog),
-                child: Text(tr('知道了')),
-              ),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
+    if (!context.mounted) return;
+    if (!await _ensureInstallPermission(context)) return;
     final outcome = await AppUpdater.install(file.path);
     if (!context.mounted) return;
     if (outcome == 'permission') {
-      await showDialog<void>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(tr('需要允许安装应用')),
-          content: Text(tr('已打开系统设置，请允许糖果安装应用，然后重新点击「立即更新」。')),
-          actions: [
-            FocusRing(
-              radius: 20,
-              child: FilledButton(
-                autofocus: true,
-                onPressed: () => Navigator.pop(dialog),
-                child: Text(tr('知道了')),
-              ),
-            ),
-          ],
-        ),
-      );
-    } else {
-      await showDialog<void>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(tr('安装包已准备好')),
-          content: Text(tr('已打开系统安装界面，确认安装即可。覆盖安装完成后会尝试自动打开新版本；若系统拦截了后台启动，从桌面点开糖果就是新版本。')),
-          actions: [
-            FocusRing(
-              radius: 20,
-              child: FilledButton(
-                autofocus: true,
-                onPressed: () => Navigator.pop(dialog),
-                child: Text(tr('去安装')),
-              ),
-            ),
-          ],
-        ),
-      );
+      await _ensureInstallPermission(context);
+      return;
     }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('已打开系统安装界面，确认安装后糖果会自动重启'))));
   } catch (failure) {
     if (navigator.canPop()) navigator.pop();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          failure is AppFailure
-              ? tr('更新失败：{0}', [failure])
-              : tr('更新失败，请稍后再试'),
+          failure is AppFailure ? tr('更新失败：{0}', [failure]) : tr('更新失败，请稍后再试'),
         ),
       ),
     );
@@ -303,7 +331,6 @@ Future<void> _openRelease(BuildContext context, String url) async {
   }
 }
 
-
 class _UpdateDownloadDialog extends StatelessWidget {
   const _UpdateDownloadDialog({required this.progress});
   final UpdateProgress progress;
@@ -325,9 +352,22 @@ class _UpdateDownloadDialog extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            LinearProgressIndicator(value: progress.value <= 0 ? null : progress.value),
+            LinearProgressIndicator(
+              value: progress.value <= 0 ? null : progress.value,
+            ),
             const SizedBox(height: 12),
-            Text(percent == null ? tr('已下载 {0}{1}', [mega, total]) : tr('已下载 {0}{1} · {2}', [mega, total, percent])),
+            Text(
+              percent == null
+                  ? tr('已下载 {0}{1}', [mega, total])
+                  : tr('已下载 {0}{1} · {2}', [mega, total, percent]),
+            ),
+            if (progress.stage.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                progress.stage,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
             const SizedBox(height: 6),
             Text(
               tr('下载完成后会直接打开系统安装界面，不需要再去浏览器。'),
