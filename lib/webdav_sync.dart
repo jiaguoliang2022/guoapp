@@ -197,7 +197,8 @@ class WebDavSyncController extends ChangeNotifier {
     _notify();
   }
 
-  Future<WebDavSyncResult> syncNow() => _runExclusive(() => _sync(manual: true));
+  Future<WebDavSyncResult> syncNow() =>
+      _runExclusive(() => _sync(manual: true));
 
   Future<void> pushOverwrite() => _runExclusive(() async {
     _requireReady();
@@ -206,7 +207,9 @@ class WebDavSyncController extends ChangeNotifier {
     final fileName = _fileName(profileId);
     final startSeq = _localMutationSeq;
     final snapshot = await store.exportSyncSnapshot();
-    final etag = await _clientFactory(config).upload(fileName, snapshot.encode());
+    final etag = await _clientFactory(
+      config,
+    ).upload(fileName, snapshot.encode());
     _etag = etag;
     _etagProfile = profileId;
     if (_localMutationSeq == startSeq) _dirty = false;
@@ -308,7 +311,10 @@ class WebDavSyncController extends ChangeNotifier {
     var downloaded = false;
     var uploaded = false;
     if (merged.localChanged) {
-      final applied = await store.applySyncSnapshot(merged.merged, epoch: epoch);
+      final applied = await store.applySyncSnapshot(
+        merged.merged,
+        epoch: epoch,
+      );
       if (!applied) return const WebDavSyncResult(skipped: true);
       downloaded = true;
     }
@@ -325,9 +331,7 @@ class WebDavSyncController extends ChangeNotifier {
     if (_localMutationSeq == startSeq) _dirty = false;
     await _recordSuccess();
     if (downloaded || uploaded) {
-      DiaryService.add(
-        '[WebDAV] 同步完成（$fileName，拉取：$downloaded，上传：$uploaded）',
-      );
+      DiaryService.add('[WebDAV] 同步完成（$fileName，拉取：$downloaded，上传：$uploaded）');
     }
     return WebDavSyncResult(downloaded: downloaded, uploaded: uploaded);
   }

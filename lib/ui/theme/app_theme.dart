@@ -53,13 +53,61 @@ abstract final class AppTheme {
     bool pureBlack = false,
   }) {
     final white = seed == Colors.white;
-    final seeded = ColorScheme.fromSeed(
+    var seeded = ColorScheme.fromSeed(
       seedColor: seed,
       brightness: brightness,
       dynamicSchemeVariant: white || seed == Colors.black
           ? DynamicSchemeVariant.monochrome
           : DynamicSchemeVariant.tonalSpot,
     );
+    // 「白色」档代表无色，应当最干净：单色变体的灰底压得太低，这里单独拉成纯白体系，
+    // 白底、浅灰卡、细描边、近黑文字；深色档给近黑底而不是一串灰。
+    if (white) {
+      final dark = brightness == Brightness.dark;
+      seeded = seeded.copyWith(
+        primary: dark ? const Color(0xFFEDEDEF) : const Color(0xFF111214),
+        onPrimary: dark ? const Color(0xFF111214) : Colors.white,
+        primaryContainer: dark
+            ? const Color(0xFF26262A)
+            : const Color(0xFFECECEF),
+        onPrimaryContainer: dark
+            ? const Color(0xFFF5F5F7)
+            : const Color(0xFF111214),
+        secondaryContainer: dark
+            ? const Color(0xFF1F1F22)
+            : const Color(0xFFF1F1F4),
+        onSecondaryContainer: dark
+            ? const Color(0xFFEDEDEF)
+            : const Color(0xFF3A3A3E),
+        surface: dark ? const Color(0xFF0B0B0C) : const Color(0xFFFFFFFF),
+        surfaceDim: dark ? const Color(0xFF080809) : const Color(0xFFF7F7F8),
+        surfaceBright: dark ? const Color(0xFF1C1C1E) : const Color(0xFFFFFFFF),
+        surfaceContainerLowest: dark
+            ? const Color(0xFF070708)
+            : const Color(0xFFFFFFFF),
+        surfaceContainerLow: dark
+            ? const Color(0xFF111213)
+            : const Color(0xFFFAFAFB),
+        surfaceContainer: dark
+            ? const Color(0xFF161718)
+            : const Color(0xFFF4F4F6),
+        surfaceContainerHigh: dark
+            ? const Color(0xFF1F1F22)
+            : const Color(0xFFFFFFFF),
+        surfaceContainerHighest: dark
+            ? const Color(0xFF26262A)
+            : const Color(0xFFEDEDF0),
+        onSurface: dark ? const Color(0xFFF5F5F7) : const Color(0xFF111214),
+        onSurfaceVariant: dark
+            ? const Color(0xFFA1A1A6)
+            : const Color(0xFF6B6B70),
+        outline: dark ? const Color(0xFF6E6E73) : const Color(0xFF8E8E93),
+        outlineVariant: dark
+            ? const Color(0x24FFFFFF)
+            : const Color(0xFFE6E6E9),
+        surfaceTint: Colors.transparent,
+      );
+    }
     // 预设色板是唯一的中性色来源：背景、卡片、文字全部由种子色派生，
     // 「纯黑深色模式」例外，只在用户主动打开时压成纯黑。
     final skin = AppSkin.fromScheme(

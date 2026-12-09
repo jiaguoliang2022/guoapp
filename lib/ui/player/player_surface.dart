@@ -1300,10 +1300,7 @@ class _PlaybackProgressBuilderState extends State<PlaybackProgressBuilder> {
     _cancel();
     if (!widget.active) return;
     final stream = widget.player.stream;
-    final streams = [
-      stream.position,
-      if (widget.listenBuffer) stream.buffer,
-    ];
+    final streams = [stream.position, if (widget.listenBuffer) stream.buffer];
     for (final changes in streams) {
       _subscriptions.add(changes.listen(_onProgress));
     }

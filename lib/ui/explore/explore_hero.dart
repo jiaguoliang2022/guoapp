@@ -190,12 +190,12 @@ class ExploreHero extends StatelessWidget {
                   overlay: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    stops: const [0, 0.34, 0.60, 0.86, 1],
+                    stops: const [0, 0.32, 0.58, 0.84, 1],
                     colors: [
-                      Colors.black.withValues(alpha: 0.10),
-                      Colors.black.withValues(alpha: 0.16),
-                      Colors.black.withValues(alpha: 0.52),
-                      Colors.black.withValues(alpha: 0.86),
+                      Colors.black.withValues(alpha: 0.08),
+                      Colors.black.withValues(alpha: 0.14),
+                      Colors.black.withValues(alpha: 0.42),
+                      Colors.black.withValues(alpha: 0.70),
                       surface,
                     ],
                   ),

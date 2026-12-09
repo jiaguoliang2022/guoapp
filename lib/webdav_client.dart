@@ -102,10 +102,7 @@ class WebDavClient {
         throw WebDavException(tr('云端同步文件过大'));
       }
       try {
-        return WebDavDownload(
-          content: utf8.decode(bytes),
-          etag: response.etag,
-        );
+        return WebDavDownload(content: utf8.decode(bytes), etag: response.etag);
       } on FormatException {
         throw WebDavException(tr('云端同步文件编码无效'));
       }
@@ -275,7 +272,10 @@ class WebDavClient {
     );
   }
 
-  Future<List<int>?> _readLimited(HttpClientResponse response, int limit) async {
+  Future<List<int>?> _readLimited(
+    HttpClientResponse response,
+    int limit,
+  ) async {
     final buffer = BytesBuilder(copy: false);
     await for (final chunk in response) {
       if (buffer.length + chunk.length > limit) return null;

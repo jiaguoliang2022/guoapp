@@ -23,7 +23,6 @@ import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/follow_button.dart';
-import '../theme/chip_ink.dart';
 import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/pull_refresh.dart';
@@ -509,13 +508,31 @@ class _DetailPageState extends State<DetailPage> {
   );
 
   PreferredSizeWidget _appBar(DramaDetails details, double height) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    // 顶栏永不铺实心色：剧照从下面的渐变接上来，滚动态只叠一层很淡的深色薄雾，
+    // 保证返回/刷新图标有对比度，又不出现「贴一张白纸」的硬边。
     return AppBar(
       toolbarHeight: height,
-      backgroundColor: WidgetStateColor.resolveWith(
-        (states) => states.contains(WidgetState.scrolledUnder)
-            ? colors.surfaceContainer
-            : Colors.transparent,
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      flexibleSpace: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: const [0, 1],
+              colors: [
+                Colors.black.withValues(
+                  alpha: theme.brightness == Brightness.dark ? 0.28 : 0.16,
+                ),
+                Colors.black.withValues(alpha: 0),
+              ],
+            ),
+          ),
+        ),
       ),
       actions: [
         IconButton(
@@ -1714,8 +1731,9 @@ class _EpisodeCell extends StatelessWidget {
     final skin = appSkinOf(context);
     final dark = theme.brightness == Brightness.dark;
     final radius = BorderRadius.circular(metrics.cellRadius);
-    final inverseFill = dark ? chipInkLight : const Color(0xFF141416);
-    final inverseText = inkOn(inverseFill, theme.colorScheme.surface);
+    // 当前集与主按钮同一套：强调色的容器档，深色浅色都自动配对，不再写死黑白。
+    final inverseFill = theme.colorScheme.primaryContainer;
+    final inverseText = theme.colorScheme.onPrimaryContainer;
     final style = TextStyle(
       fontSize: named && metrics.columns == 0 ? 14 : metrics.cellText,
       fontWeight: current

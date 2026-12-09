@@ -422,7 +422,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       child: FloatingTabBar(
                         names: [for (final tab in tabs) tab.name],
                         labels: [for (final tab in tabs) tab.label],
-                        icons: [for (final tab in tabs) _badged(tab, Icon(tab.icon))],
+                        icons: [
+                          for (final tab in tabs) _badged(tab, Icon(tab.icon)),
+                        ],
                         selectedIcons: [
                           for (final tab in tabs)
                             _badged(tab, Icon(tab.selectedIcon)),
@@ -912,7 +914,7 @@ class FloatingTabBar extends StatelessWidget {
           child: Row(
             children: [
               for (var index = 0; index < labels.length; index++)
-                Expanded(child: _item(skin, index)),
+                Expanded(child: _item(context, skin, index)),
             ],
           ),
         ),
@@ -920,12 +922,15 @@ class FloatingTabBar extends StatelessWidget {
     );
   }
 
-  Widget _item(AppSkin skin, int index) {
+  Widget _item(BuildContext context, AppSkin skin, int index) {
     final active = index == selected;
+    final colors = Theme.of(context).colorScheme;
+    final activeFill = colors.primaryContainer;
+    final activeInk = colors.onPrimaryContainer;
     return Padding(
       padding: const EdgeInsets.all(6),
       child: Material(
-        color: active ? skin.primaryText : Colors.transparent,
+        color: active ? activeFill : Colors.transparent,
         borderRadius: BorderRadius.circular(26),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -939,7 +944,7 @@ class FloatingTabBar extends StatelessWidget {
                 IconTheme(
                   data: IconThemeData(
                     size: 22,
-                    color: active ? skin.background : skin.tertiaryText,
+                    color: active ? activeInk : skin.tertiaryText,
                   ),
                   child: active ? selectedIcons[index] : icons[index],
                 ),

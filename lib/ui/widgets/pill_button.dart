@@ -4,7 +4,7 @@ import '../theme/app_skin.dart';
 import '../theme/chip_ink.dart';
 
 enum PillStyle {
-  /// 白底反色：全屏只有一个，用于最主要的动作（播放 / 登录 / 应用筛选）。
+  /// 强调色实心：全屏只有一个，用于最主要的动作（播放 / 登录 / 应用筛选）。
   primary,
 
   /// 描边玻璃：并列的次要动作。
@@ -40,9 +40,14 @@ class PillButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final skin = appSkinOf(context);
+    final colors = Theme.of(context).colorScheme;
     final height = dense ? 36.0 : 52.0;
     final (Color background, Color _, BorderSide? side) = switch (style) {
-      PillStyle.primary => (skin.primaryText, skin.background, null),
+      PillStyle.primary => (
+        colors.primaryContainer,
+        colors.onPrimaryContainer,
+        null,
+      ),
       PillStyle.secondary => (
         Colors.transparent,
         skin.primaryText,
@@ -54,7 +59,11 @@ class PillButton extends StatelessWidget {
     // 通用规则：胶囊文字按实际底色明暗自动反色，浅底给深字、深底给白字。
     // 底色原样保留（半透明玻璃底不会被写成实心白），字色与最终呈现色算对比度。
     final ink = chipInk(context, background);
-    final fg = enabled ? ink.text : ink.text.withValues(alpha: 0.4);
+    // 主按钮直接用强调色的前景色，保证淡底深字、深底浅字，不再靠反色黑硬顶。
+    final base = style == PillStyle.primary
+        ? colors.onPrimaryContainer
+        : ink.text;
+    final fg = enabled ? base : base.withValues(alpha: 0.4);
     final radius = BorderRadius.circular(999);
     return Opacity(
       opacity: enabled ? 1 : 0.7,

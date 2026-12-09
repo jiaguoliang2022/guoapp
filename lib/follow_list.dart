@@ -77,7 +77,8 @@ List<FollowEntry> groupFollowedDramas(
       for (final item in raw)
         if (_sourceOf(item.id) == drama.source) item,
     ];
-    if (sameSource.length < 2 || !sameSource.any((item) => item.id == drama.id)) {
+    if (sameSource.length < 2 ||
+        !sameSource.any((item) => item.id == drama.id)) {
       continue;
     }
     validCatalogs[drama.id] = sameSource;

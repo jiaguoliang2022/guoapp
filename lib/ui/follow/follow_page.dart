@@ -105,9 +105,7 @@ class _FollowPageState extends State<FollowPage> {
         : selected.length == 1
         ? tr('取消追剧该系列（共 {0} 季）？', [ids.length])
         : tr('取消追剧 {0} 项（共 {1} 季）？', [selected.length, ids.length]);
-    final content = hasSeries
-        ? tr('将取消所选系列中全部已追季，观看记录会保留。')
-        : tr('观看记录会保留。');
+    final content = hasSeries ? tr('将取消所选系列中全部已追季，观看记录会保留。') : tr('观看记录会保留。');
     final colors = Theme.of(context).colorScheme;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -676,9 +674,7 @@ class _FollowPageState extends State<FollowPage> {
       badge: entry.updateBadge,
       cornerBadge: cornerBadge,
       selected: selection?.contains(entry.key),
-      onTap: selection == null
-          ? () => _open(entry)
-          : () => _toggle(entry.key),
+      onTap: selection == null ? () => _open(entry) : () => _toggle(entry.key),
       onMore: selection == null
           ? () => setState(() => _selection = {entry.key})
           : null,

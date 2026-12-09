@@ -190,6 +190,7 @@ abstract class AppRepository {
       listener();
     }
   }
+
   Future<void> cancelPreload() async {}
   Future<PlaybackPlan?> preload(
     Drama drama,

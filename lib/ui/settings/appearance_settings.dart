@@ -271,19 +271,19 @@ class AppearanceSettings extends StatelessWidget {
               onTap: isTelevisionFlavor
                   ? null
                   : () async {
-                final selection = await showOptionDialog(
-                  context,
-                  title: tr('界面模式'),
-                  options: availableDisplayModes,
-                  selected: platformDisplayMode(store.displayMode),
-                );
-                if (selection != null && context.mounted) {
-                  await saveSetting(
-                    context,
-                    () => store.setDisplayMode(selection),
-                  );
-                }
-              },
+                      final selection = await showOptionDialog(
+                        context,
+                        title: tr('界面模式'),
+                        options: availableDisplayModes,
+                        selected: platformDisplayMode(store.displayMode),
+                      );
+                      if (selection != null && context.mounted) {
+                        await saveSetting(
+                          context,
+                          () => store.setDisplayMode(selection),
+                        );
+                      }
+                    },
             ),
           ],
         ),
