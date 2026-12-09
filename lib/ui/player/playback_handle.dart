@@ -7,6 +7,7 @@ import 'package:path/path.dart' as path;
 
 import '../../android_exo_player.dart';
 import '../../core_bridge.dart';
+import '../../current_playback.dart';
 import '../../ios_mpv_queue_player.dart';
 import '../../local_store.dart';
 import '../../models.dart';
@@ -99,6 +100,7 @@ class PlaybackHandle {
       position: position,
       autoplay: autoplay,
     );
+    CurrentPlayback.register(session);
   }
 
   PlaybackHandle.forSession(this.session);
@@ -126,5 +128,8 @@ class PlaybackHandle {
     return player;
   }
 
-  void dispose() => session.dispose();
+  void dispose() {
+    CurrentPlayback.unregister(session);
+    session.dispose();
+  }
 }

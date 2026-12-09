@@ -16,6 +16,7 @@ import '../explore/source_actions.dart';
 import '../shell/app_shell.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
+import '../xiaozhi/xiaozhi_panel.dart';
 import 'v3_tokens.dart';
 
 /// V3 首页（合并方案：第二套骨架 + 第一套质感）。
@@ -180,6 +181,8 @@ class V3HomeState extends State<V3Home> {
                       inset: inset,
                       onSearch: () => openSearch(context, widget.store, source),
                       onOpenMine: widget.onOpenMine,
+                      onXiaozhi: () =>
+                          showXiaozhiPanel(context, store: widget.store),
                     ),
                   ),
                 SliverToBoxAdapter(
@@ -310,10 +313,16 @@ const recommendTabConst = recommendTab;
 
 /// 品牌头 + 搜索框（第二套骨架）。
 class _Header extends StatelessWidget {
-  const _Header({required this.inset, required this.onSearch, this.onOpenMine});
+  const _Header({
+    required this.inset,
+    required this.onSearch,
+    this.onOpenMine,
+    this.onXiaozhi,
+  });
   final double inset;
   final VoidCallback onSearch;
   final VoidCallback? onOpenMine;
+  final VoidCallback? onXiaozhi;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -404,7 +413,24 @@ class _Header extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 18),
+                    if (onXiaozhi != null)
+                      GestureDetector(
+                        onTap: onXiaozhi,
+                        behavior: HitTestBehavior.opaque,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          child: Icon(
+                            Icons.mic_rounded,
+                            size: 21,
+                            color: V3.accentSolid,
+                          ),
+                        ),
+                      )
+                    else
+                      const SizedBox(width: 18),
                   ],
                 ),
               ),

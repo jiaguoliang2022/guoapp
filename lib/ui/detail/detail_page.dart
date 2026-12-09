@@ -171,10 +171,14 @@ class DetailPage extends StatefulWidget {
     required this.store,
     required this.drama,
     this.autoplay = false,
+    this.initialEpisode,
   });
   final LocalStore store;
   final Drama drama;
   final bool autoplay;
+
+  /// autoplay 时直接播指定集（集号，从 1 开始）；为空按观看进度续播。
+  final int? initialEpisode;
 
   @override
   State<DetailPage> createState() => _DetailPageState();
@@ -285,6 +289,17 @@ class _DetailPageState extends State<DetailPage> {
     unawaited(_autoplay());
   }
 
+  int get _initialIndex {
+    final target = widget.initialEpisode;
+    if (target != null) {
+      final index = _details!.episodes.indexWhere(
+        (episode) => episode.number == target,
+      );
+      if (index >= 0) return index;
+    }
+    return _details!.resumeIndex;
+  }
+
   Future<void> _autoplay() async {
     final details = _details!;
     if (!_autoplayPending || !mounted || details.loading) return;
@@ -292,7 +307,10 @@ class _DetailPageState extends State<DetailPage> {
     if (_ready && details.allowed) {
       if (_direct) await _awaitVideoSize();
       if (!mounted) return;
-      final watched = await _play(details.resumeIndex, resume: true);
+      final watched = await _play(
+        _initialIndex,
+        resume: widget.initialEpisode == null,
+      );
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       if (_direct && watched) {
         Navigator.pop(context);
@@ -370,10 +388,10 @@ class _DetailPageState extends State<DetailPage> {
       routeAnimation.addStatusListener(onStatus);
       return;
     }
-    final index = details.resumeIndex;
+    final index = _initialIndex;
     _handle = _open(
       index,
-      position: _startAt(index, resume: true),
+      position: _startAt(index, resume: widget.initialEpisode == null),
       autoplay: false,
     );
   }
