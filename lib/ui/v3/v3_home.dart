@@ -22,7 +22,7 @@ import 'v3_tokens.dart';
 /// V3 首页（合并方案：第二套骨架 + 第一套质感）。
 ///
 /// 品牌头 + 搜索框 → 分类入口 → 内嵌圆角 Hero 卡轮播 → 继续观看横排卡 →
-/// 为你推荐 → 热门榜单 → 追剧速递。
+/// 为你推荐 → 热门剧 → 漫剧 / 真人剧等分类板块 → 追剧速递。
 /// 封面是竖版低清图，Hero 用卡片而非全屏沉浸，避免裁切糊脸。
 class V3Home extends StatefulWidget {
   const V3Home({
@@ -52,6 +52,13 @@ class V3HomeState extends State<V3Home> {
   final _pager = PageController();
   CatalogCategory? _rankTab;
   DramaFeed? _rankFeed;
+
+  /// 分类板块的 feed 与待加载队列：首屏后分批串行加载，不抢首屏请求。
+  final _sectionFeeds = <String, DramaFeed>{};
+  final _sectionQueue = <CatalogCategory>[];
+  String? _sectionSourceId;
+  bool _sectionPumping = false;
+  int _sectionEpoch = 0;
   Timer? _heroTimer;
   int _heroIndex = 0;
   int _heroCount = 0;
@@ -68,6 +75,8 @@ class V3HomeState extends State<V3Home> {
 
   @override
   void dispose() {
+    _sectionEpoch++;
+    _sectionQueue.clear();
     _heroTimer?.cancel();
     _pager.dispose();
     _scroll.dispose();
@@ -83,7 +92,14 @@ class V3HomeState extends State<V3Home> {
   }
 
   /// 返回键回到首页时刷新。
-  void refresh() => _explore.refresh();
+  void refresh() => _refreshAll();
+
+  Future<void> _refreshAll() async {
+    for (final feed in _sectionFeeds.values) {
+      if (!feed.loading) unawaited(feed.reload(force: true));
+    }
+    await _explore.refresh();
+  }
 
   void _advanceHero() {
     if (!mounted || _heroCount <= 1 || !_pager.hasClients) return;
@@ -156,6 +172,92 @@ class V3HomeState extends State<V3Home> {
   List<CatalogCategory> get _categoryTabs =>
       _explore.tabs.where((tab) => tab.id != recommendTab.id).toList();
 
+  /// 分类板块：热门（无榜单时）→ 漫剧 → 真人剧 → AI 剧等大分类，
+  /// 只显示站源实际存在的；大分类不足时用靠前的题材分类补齐到 3 个。
+  List<_HomeSection> _homeSections({required bool hasRank}) {
+    final tabs = _explore.tabs;
+    final used = <String>{recommendTab.id, CatalogCategory.all.id};
+    if (_rankTab != null) used.add(_rankTab!.id);
+    String norm(String name) => name.replaceAll(' ', '');
+    CatalogCategory? pick(bool Function(CatalogCategory tab) test) {
+      for (final tab in tabs) {
+        if (used.contains(tab.id) || tab.id.startsWith('app:rank:')) continue;
+        if (test(tab)) {
+          used.add(tab.id);
+          return tab;
+        }
+      }
+      return null;
+    }
+
+    final sections = <_HomeSection>[];
+    if (!hasRank) {
+      final hot = pick(
+        (tab) => tab.name.contains('热门') || tab.name.contains('热播'),
+      );
+      if (hot != null) sections.add(_HomeSection(hot, tr('热门剧')));
+    }
+    for (final name in const ['漫剧', '真人剧', 'AI剧', 'AI漫剧', 'AI短剧', '短剧']) {
+      if (sections.length >= 4) break;
+      final tab = pick((tab) => norm(tab.name) == name);
+      if (tab != null) sections.add(_HomeSection(tab, tab.name));
+    }
+    while (sections.length < 3) {
+      final tab = pick((_) => true);
+      if (tab == null) break;
+      sections.add(_HomeSection(tab, _categoryLabel(tab)));
+    }
+    return sections;
+  }
+
+  /// 板块懒加载：首屏渲染后延迟启动，逐个串行拉取（等上一个结束
+  /// 或超时 5 秒再下一个），避免多个分类请求同时挤占首屏带宽。
+  /// 失败/为空的板块在 build 里直接不渲染，不报错。
+  void _scheduleSections(String sourceId, List<_HomeSection> sections) {
+    if (_sectionSourceId != sourceId) {
+      _sectionSourceId = sourceId;
+      _sectionEpoch++;
+      _sectionFeeds.clear();
+      _sectionQueue.clear();
+    }
+    for (final section in sections) {
+      final tab = section.tab;
+      if (_sectionFeeds.containsKey(tab.id)) continue;
+      if (_sectionQueue.any((queued) => queued.id == tab.id)) continue;
+      _sectionQueue.add(tab);
+    }
+    if (_sectionQueue.isNotEmpty && !_sectionPumping) {
+      unawaited(_pumpSections(_sectionEpoch));
+    }
+  }
+
+  Future<void> _pumpSections(int epoch) async {
+    _sectionPumping = true;
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      while (mounted && epoch == _sectionEpoch && _sectionQueue.isNotEmpty) {
+        final tab = _sectionQueue.removeAt(0);
+        if (_sectionFeeds.containsKey(tab.id)) continue;
+        final feed = _explore.feedOf(tab);
+        _sectionFeeds[tab.id] = feed;
+        var waited = Duration.zero;
+        while (mounted &&
+            epoch == _sectionEpoch &&
+            feed.loading &&
+            waited < const Duration(seconds: 5)) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          waited += const Duration(milliseconds: 200);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+    } finally {
+      _sectionPumping = false;
+      if (mounted && _sectionQueue.isNotEmpty) {
+        unawaited(_pumpSections(_sectionEpoch));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final form = AppScope.formFactorOf(context);
@@ -206,13 +308,15 @@ class V3HomeState extends State<V3Home> {
         final rankItems = (_rankFeed?.items ?? const <Drama>[])
             .take(12)
             .toList();
+        final sections = _homeSections(hasRank: _rankTab != null);
+        _scheduleSections(source.id, sections);
 
         return Scaffold(
           backgroundColor: V3.bgPrimary,
           body: RefreshIndicator(
             color: V3.accentSolid,
             backgroundColor: V3.bgSecondary,
-            onRefresh: () async => _explore.refresh(),
+            onRefresh: _refreshAll,
             child: CustomScrollView(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
@@ -316,11 +420,13 @@ class V3HomeState extends State<V3Home> {
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
                       child: _Rail(
-                        title: tr('热门榜单'),
-                        actionLabel: tr('全部'),
-                        onAction: () => openPage(
+                        title: tr('热门剧'),
+                        onTitleTap: () => openPage(
                           context,
-                          (_) => ExplorePage(store: widget.store),
+                          (_) => ExplorePage(
+                            store: widget.store,
+                            initialTabId: _rankTab!.id,
+                          ),
                         ),
                         items: rankItems,
                         width: cardWidth,
@@ -330,6 +436,30 @@ class V3HomeState extends State<V3Home> {
                       ),
                     ),
                   ),
+                for (final section in sections)
+                  if ((_sectionFeeds[section.tab.id]?.items ?? const <Drama>[])
+                      .isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
+                        child: _Rail(
+                          title: section.title,
+                          onTitleTap: () => openPage(
+                            context,
+                            (_) => ExplorePage(
+                              store: widget.store,
+                              initialTabId: section.tab.id,
+                            ),
+                          ),
+                          items: _unique(_sectionFeeds[section.tab.id]!.items)
+                              .take(12)
+                              .toList(),
+                          width: cardWidth,
+                          inset: inset,
+                          onOpen: _open,
+                        ),
+                      ),
+                    ),
                 if (favorites.isNotEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
@@ -361,11 +491,26 @@ class V3HomeState extends State<V3Home> {
     );
   }
 
+  List<Drama> _unique(List<Drama> items) {
+    final seen = <String>{};
+    return [
+      for (final drama in items)
+        if (seen.add(drama.id)) drama,
+    ];
+  }
+
   List<Drama> _rotated(List<Drama> items, int offset) {
     if (items.isEmpty || offset % items.length == 0) return items;
     final at = offset % items.length;
     return [...items.sublist(at), ...items.sublist(0, at)];
   }
+}
+
+/// 首页分类板块：一个分类 tab + 板块标题。
+class _HomeSection {
+  const _HomeSection(this.tab, this.title);
+  final CatalogCategory tab;
+  final String title;
 }
 
 /// 推荐 tab 常量别名，避免与局部变量重名。
@@ -1134,6 +1279,7 @@ class _RailHeader extends StatelessWidget {
     this.actionLabel,
     this.actionIcon,
     this.onAction,
+    this.onTitleTap,
   });
   final String title;
   final double inset;
@@ -1141,43 +1287,69 @@ class _RailHeader extends StatelessWidget {
   final IconData? actionIcon;
   final VoidCallback? onAction;
 
+  /// 分类板块：标题带 > 箭头，点标题进发现页对应分类。
+  final VoidCallback? onTitleTap;
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.only(right: inset),
-    child: Row(
-      children: [
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 19,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.3,
-            color: V3.textPrimary,
-          ),
-        ),
-        const Spacer(),
-        if (onAction != null && actionLabel != null)
-          _Pressable(
-            onTap: onAction,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(actionLabel!, style: V3.caption(context)),
-                  const SizedBox(width: 2),
-                  Icon(
-                    actionIcon ?? Icons.chevron_right_rounded,
-                    size: 16,
-                    color: V3.textTertiary,
-                  ),
-                ],
+  Widget build(BuildContext context) {
+    final titleText = Text(
+      title,
+      style: const TextStyle(
+        fontSize: 19,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.3,
+        color: V3.textPrimary,
+      ),
+    );
+    return Padding(
+      padding: EdgeInsets.only(right: inset),
+      child: Row(
+        children: [
+          if (onTitleTap != null)
+            _Pressable(
+              onTap: onTitleTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    titleText,
+                    const SizedBox(width: 2),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: V3.textTertiary,
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            titleText,
+          const Spacer(),
+          if (onAction != null && actionLabel != null)
+            _Pressable(
+              onTap: onAction,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(actionLabel!, style: V3.caption(context)),
+                    const SizedBox(width: 2),
+                    Icon(
+                      actionIcon ?? Icons.chevron_right_rounded,
+                      size: 16,
+                      color: V3.textTertiary,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 /// 海报横滑带；榜单带名次角标，卡片点击进详情。
@@ -1191,6 +1363,7 @@ class _Rail extends StatelessWidget {
     this.actionLabel,
     this.actionIcon,
     this.onAction,
+    this.onTitleTap,
     this.rankOf,
   });
   final String title;
@@ -1201,6 +1374,7 @@ class _Rail extends StatelessWidget {
   final String? actionLabel;
   final IconData? actionIcon;
   final VoidCallback? onAction;
+  final VoidCallback? onTitleTap;
   final int? Function(Drama drama)? rankOf;
 
   @override
@@ -1213,6 +1387,7 @@ class _Rail extends StatelessWidget {
         actionLabel: actionLabel,
         actionIcon: actionIcon,
         onAction: onAction,
+        onTitleTap: onTitleTap,
       ),
       const SizedBox(height: 14),
       SizedBox(
@@ -1246,12 +1421,13 @@ class _PosterCard extends StatelessWidget {
   final VoidCallback onTap;
   final int? rank;
 
-  String get _sub => drama.description.isNotEmpty
-      ? drama.description
-      : [
-          if (drama.category.isNotEmpty) drama.category,
-          if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
-        ].join(' · ');
+  String get _sub {
+    final meta = [
+      if (drama.category.isNotEmpty) drama.category,
+      if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+    ].join(' · ');
+    return meta.isNotEmpty ? meta : drama.description;
+  }
 
   @override
   Widget build(BuildContext context) => SizedBox(
