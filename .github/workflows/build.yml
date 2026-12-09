@@ -476,6 +476,24 @@ jobs:
             --output release/altstore.json \
             --notes-file changes.md
           gh release create "$TAG" release/* --target "$SHA" --title "小果影视 ${VERSION}" --notes-file notes.md
+      - name: 同步下载页与更新清单
+        if: needs.prepare.outputs.release_type == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          python3 scripts/build_pages.py
+          git add docs/
+          if git diff --cached --quiet; then
+            echo "下载页已是最新，无需同步。"
+          else
+            git commit -m "docs: sync download page to ${{ needs.prepare.outputs.version }}"
+            git push "https://jiaguoliang2022:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" main
+          fi
       - name: 推送到 Telegram 频道
         if: needs.prepare.outputs.release_type == 'release'
         continue-on-error: true
