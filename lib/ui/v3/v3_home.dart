@@ -21,8 +21,8 @@ import 'v3_tokens.dart';
 
 /// V3 首页（合并方案：第二套骨架 + 第一套质感）。
 ///
-/// 品牌头 + 搜索框 → 内嵌圆角 Hero 卡轮播 → 继续观看横排卡 →
-/// 为你推荐（带「立即观看」）→ 热门榜单 → 追剧速递。
+/// 品牌头 + 搜索框 → 分类入口 → 内嵌圆角 Hero 卡轮播 → 继续观看横排卡 →
+/// 为你推荐 → 热门榜单 → 追剧速递。
 /// 封面是竖版低清图，Hero 用卡片而非全屏沉浸，避免裁切糊脸。
 class V3Home extends StatefulWidget {
   const V3Home({
@@ -114,6 +114,10 @@ class V3HomeState extends State<V3Home> {
     }
   }
 
+  /// 首页分类入口：全部 + 榜单 + 题材（推荐已在首页呈现，不重复）。
+  List<CatalogCategory> get _categoryTabs =>
+      _explore.tabs.where((tab) => tab.id != recommendTab.id).toList();
+
   @override
   Widget build(BuildContext context) {
     final form = AppScope.formFactorOf(context);
@@ -185,11 +189,28 @@ class V3HomeState extends State<V3Home> {
                           showXiaozhiPanel(context, store: widget.store),
                     ),
                   ),
+                if (_categoryTabs.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(inset, 16, 0, 0),
+                      child: _CategoryRow(
+                        tabs: _categoryTabs,
+                        inset: inset,
+                        onTap: (tab) => openPage(
+                          context,
+                          (_) => ExplorePage(
+                            store: widget.store,
+                            initialTabId: tab.id,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(
                       inset,
-                      form == FormFactor.television ? 10 : 18,
+                      form == FormFactor.television ? 14 : 16,
                       inset,
                       0,
                     ),
@@ -202,6 +223,7 @@ class V3HomeState extends State<V3Home> {
                         },
                       ),
                       child: _HeroCard(
+                        form: form,
                         items: hero,
                         pager: _pager,
                         index: _heroIndex,
@@ -245,9 +267,7 @@ class V3HomeState extends State<V3Home> {
                         items: recommend,
                         width: cardWidth,
                         inset: inset,
-                        showPlayButton: true,
                         onOpen: _open,
-                        onPlay: (drama) => _open(drama, autoplay: true),
                       ),
                     ),
                   ),
@@ -310,6 +330,56 @@ class V3HomeState extends State<V3Home> {
 
 /// 推荐 tab 常量别名，避免与局部变量重名。
 const recommendTabConst = recommendTab;
+
+/// 分类入口行：全部/榜单/题材 chips 横滑，点击进发现页对应分类。
+class _CategoryRow extends StatelessWidget {
+  const _CategoryRow({
+    required this.tabs,
+    required this.inset,
+    required this.onTap,
+  });
+  final List<CatalogCategory> tabs;
+  final double inset;
+  final void Function(CatalogCategory tab) onTap;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 38,
+    child: ListView.separated(
+      scrollDirection: Axis.horizontal,
+      padding: EdgeInsets.only(right: inset),
+      itemCount: tabs.length,
+      separatorBuilder: (_, _) => const SizedBox(width: 9),
+      itemBuilder: (context, i) {
+        final tab = tabs[i];
+        final label = tab.id == CatalogCategory.all.id
+            ? tr(tab.name)
+            : tab.name;
+        return _Pressable(
+          onTap: () => onTap(tab),
+          focusRadius: 999,
+          child: V3Glass(
+            radius: 999,
+            color: Colors.white.withValues(alpha: 0.07),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Center(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: V3.textPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
 
 /// 品牌头 + 搜索框（第二套骨架）。
 class _Header extends StatelessWidget {
@@ -445,6 +515,7 @@ class _Header extends StatelessWidget {
 /// 内嵌圆角 Hero 卡轮播。
 class _HeroCard extends StatelessWidget {
   const _HeroCard({
+    required this.form,
     required this.items,
     required this.pager,
     required this.index,
@@ -453,6 +524,7 @@ class _HeroCard extends StatelessWidget {
     required this.onPlay,
     required this.onDetail,
   });
+  final FormFactor form;
   final List<Drama> items;
   final PageController pager;
   final int index;
@@ -462,9 +534,10 @@ class _HeroCard extends StatelessWidget {
   final void Function(Drama drama) onDetail;
 
   @override
-  Widget build(BuildContext context) => AspectRatio(
-    aspectRatio: 16 / 10,
-    child: ClipRRect(
+  Widget build(BuildContext context) {
+    // 封面是竖版图：手机用 4/3、平板 3/2 减少裁切；电视/窗口横屏
+    // 用固定高度全宽，避免比例算出的宽度不够铺满。
+    final card = ClipRRect(
       borderRadius: BorderRadius.circular(V3.radiusHero),
       child: items.isEmpty
           ? const DecoratedBox(
@@ -526,8 +599,14 @@ class _HeroCard extends StatelessWidget {
                   ),
               ],
             ),
-    ),
-  );
+    );
+    return switch (form) {
+      FormFactor.phone => AspectRatio(aspectRatio: 4 / 3, child: card),
+      FormFactor.pad => AspectRatio(aspectRatio: 3 / 2, child: card),
+      FormFactor.television => SizedBox(height: 400, child: card),
+      FormFactor.window => SizedBox(height: 440, child: card),
+    };
+  }
 }
 
 class _HeroPage extends StatelessWidget {
@@ -548,6 +627,9 @@ class _HeroPage extends StatelessWidget {
         drama: drama,
         repository: AppScope.of(context).repository,
         placeholder: const ColoredBox(color: V3.bgSecondary),
+        // 竖版封面裁进横卡时焦点上移，保住人脸不被切。
+        alignment: const Alignment(0, -0.45),
+        decodeWidth: 720,
       ),
       const DecoratedBox(
         decoration: BoxDecoration(
@@ -555,7 +637,7 @@ class _HeroPage extends StatelessWidget {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [Color(0x00000000), Color(0xB3000000)],
-            stops: [0.42, 1],
+            stops: [0.5, 1],
           ),
         ),
       ),
@@ -851,7 +933,7 @@ class _RailHeader extends StatelessWidget {
   );
 }
 
-/// 海报横滑带；推荐带带「立即观看」按钮，榜单带名次角标。
+/// 海报横滑带；榜单带名次角标，卡片点击进详情。
 class _Rail extends StatelessWidget {
   const _Rail({
     required this.title,
@@ -862,9 +944,7 @@ class _Rail extends StatelessWidget {
     this.actionLabel,
     this.actionIcon,
     this.onAction,
-    this.showPlayButton = false,
     this.rankOf,
-    this.onPlay,
   });
   final String title;
   final List<Drama> items;
@@ -874,9 +954,7 @@ class _Rail extends StatelessWidget {
   final String? actionLabel;
   final IconData? actionIcon;
   final VoidCallback? onAction;
-  final bool showPlayButton;
   final int? Function(Drama drama)? rankOf;
-  final void Function(Drama drama)? onPlay;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -891,7 +969,7 @@ class _Rail extends StatelessWidget {
       ),
       const SizedBox(height: 14),
       SizedBox(
-        height: width * 1.5 + (showPlayButton ? 92 : 52),
+        height: width * 1.5 + 52,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           padding: EdgeInsets.only(right: inset),
@@ -901,9 +979,7 @@ class _Rail extends StatelessWidget {
             drama: items[i],
             width: width,
             rank: rankOf?.call(items[i]),
-            showPlayButton: showPlayButton,
             onTap: () => onOpen(items[i]),
-            onPlay: onPlay == null ? null : () => onPlay!(items[i]),
           ),
         ),
       ),
@@ -917,15 +993,11 @@ class _PosterCard extends StatelessWidget {
     required this.width,
     required this.onTap,
     this.rank,
-    this.showPlayButton = false,
-    this.onPlay,
   });
   final Drama drama;
   final double width;
   final VoidCallback onTap;
   final int? rank;
-  final bool showPlayButton;
-  final VoidCallback? onPlay;
 
   String get _sub => drama.description.isNotEmpty
       ? drama.description
@@ -1038,15 +1110,6 @@ class _PosterCard extends StatelessWidget {
             style: const TextStyle(fontSize: 12, color: V3.textTertiary),
           ),
         ],
-        if (showPlayButton && onPlay != null) ...[
-          const SizedBox(height: 9),
-          _GradientPill(
-            icon: Icons.play_arrow_rounded,
-            label: tr('立即观看'),
-            compact: true,
-            onTap: onPlay!,
-          ),
-        ],
       ],
     ),
   );
@@ -1057,12 +1120,10 @@ class _GradientPill extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
-    this.compact = false,
   });
   final IconData icon;
   final String label;
   final VoidCallback onTap;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) => _Pressable(
@@ -1080,18 +1141,18 @@ class _GradientPill extends StatelessWidget {
         ],
       ),
       child: SizedBox(
-        height: compact ? 34 : 44,
+        height: 44,
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: compact ? 16 : 22),
+          padding: const EdgeInsets.symmetric(horizontal: 22),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: compact ? 17 : 20, color: Colors.white),
+              Icon(icon, size: 20, color: Colors.white),
               const SizedBox(width: 6),
               Text(
                 label,
-                style: TextStyle(
-                  fontSize: compact ? 13 : 15,
+                style: const TextStyle(
+                  fontSize: 15,
                   fontWeight: FontWeight.w700,
                   color: Colors.white,
                 ),

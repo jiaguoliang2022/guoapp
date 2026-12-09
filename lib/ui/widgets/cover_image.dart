@@ -189,6 +189,7 @@ class CoverImage extends StatefulWidget {
     required this.placeholder,
     this.retryable = true,
     this.decodeWidth = defaultDecodeWidth,
+    this.alignment = Alignment.center,
   });
   static const defaultDecodeWidth = 380;
   final Drama drama;
@@ -196,6 +197,9 @@ class CoverImage extends StatefulWidget {
   final Widget placeholder;
   final bool retryable;
   final int decodeWidth;
+
+  /// 裁切焦点；竖版封面放进横版卡时上移，避免切掉人脸。
+  final Alignment alignment;
 
   @override
   State<CoverImage> createState() => _CoverImageState();
@@ -450,6 +454,7 @@ class _CoverImageState extends State<CoverImage>
       return Image.memory(
         bytes,
         fit: BoxFit.cover,
+        alignment: widget.alignment,
         cacheWidth: widget.decodeWidth,
         opacity: opacity,
         excludeFromSemantics: true,
@@ -460,6 +465,7 @@ class _CoverImageState extends State<CoverImage>
     return Image.file(
       File(asset.path!),
       fit: BoxFit.cover,
+      alignment: widget.alignment,
       cacheWidth: widget.decodeWidth,
       opacity: opacity,
       excludeFromSemantics: true,

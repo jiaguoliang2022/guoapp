@@ -28,8 +28,11 @@ import 'explore_hero.dart';
 import 'source_actions.dart';
 
 class ExplorePage extends StatefulWidget {
-  const ExplorePage({super.key, required this.store});
+  const ExplorePage({super.key, required this.store, this.initialTabId});
   final LocalStore store;
+
+  /// 打开时先选中的分类 tab（首页分类入口直达）；为空按默认推荐/全部。
+  final String? initialTabId;
 
   @override
   State<ExplorePage> createState() => ExplorePageState();
@@ -52,11 +55,16 @@ class ExplorePageState extends State<ExplorePage> {
   bool _paged = false;
   bool _dragging = false;
   String _shown = '';
+  bool _initialTabApplied = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _explore ??= ExploreFeed(AppScope.of(context).repository, widget.store);
+    if (_explore == null) {
+      _explore = ExploreFeed(AppScope.of(context).repository, widget.store);
+      final initial = widget.initialTabId;
+      if (initial != null) _explore!.select(initial);
+    }
   }
 
   @override
@@ -174,6 +182,18 @@ class ExplorePageState extends State<ExplorePage> {
     builder: (context, _) {
       final explore = _explore!;
       final source = explore.source;
+      // 分类 tab 异步加载，首页直达的分类出现后再补选一次。
+      final initialTab = widget.initialTabId;
+      if (!_initialTabApplied && initialTab != null) {
+        if (explore.tab.id == initialTab) {
+          _initialTabApplied = true;
+        } else if (explore.tabs.any((tab) => tab.id == initialTab)) {
+          _initialTabApplied = true;
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => explore.select(initialTab),
+          );
+        }
+      }
       final form = AppScope.formFactorOf(context);
       final television = form == FormFactor.television;
       final desktop = form == FormFactor.window;
