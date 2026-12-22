@@ -211,52 +211,87 @@ def verify_runtime(runtime_dir, platform):
     if missing:
         raise SystemExit(f"python-runtime 必备文件缺失（{platform}）：{missing}")
     print("runtime required files ok", platform)
+    # 真 import 全依赖链（308 根治）：文件在不等于能导入
+    # （.pyd 缺失/混版同样启动即退）。同架构直接跑目标
+    # 解释器；跨架构跑不起来（OSError）只报跳过，CI 对应
+    # 平台真 ping 仍阻塞兜底。
+    exe = interpreter_in(runtime_dir)
+    if exe is None:
+        raise SystemExit(f"python-runtime 无解释器（{platform}）")
+    code = (
+        "import threading, socket, ssl, sqlite3, ctypes, json, "
+        "asyncio, urllib.request, hashlib; "
+        "import requests, bs4, Crypto, pyquery, lxml, json5; "
+        "print('imports ok')"
+    )
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() not in ("PYTHONHOME", "PYTHONPATH",
+                                "PYTHONSTARTUP", "PYTHONEXECUTABLE")}
+    env.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
+               PYTHONNOUSERSITE="1")
+    try:
+        proc = subprocess.run(
+            [exe, "-s", "-u", "-c", code], capture_output=True,
+            text=True, timeout=120, cwd=runtime_dir, env=env)
+    except OSError as exc:
+        print(f"runtime import check skipped (cross-arch): {exc}")
+        return
+    if proc.returncode != 0 or "imports ok" not in proc.stdout:
+        raise SystemExit(
+            f"python-runtime 真 import 失败（{platform}）"
+            f"exit={proc.returncode}: {proc.stderr[-2000:]}")
+    print("runtime imports ok", platform)
 
 
 def slim(runtime_dir):
-    """瘦身：删头文件、测试套件、tk/idle 等爬虫用不到的大块，
-    stripped 包约 140MB -> 约 90MB。保留 ssl/sqlite/ctypes 等标准库扩展。"""
-    import glob
-    patterns = [
-        "include", "share",
-        "lib/python*/test", "lib/python*/idlelib", "lib/python*/tkinter",
-        "lib/python*/turtledemo", "lib/python*/ensurepip",
-        "lib/python*/site-packages/pip", "lib/python*/site-packages/setuptools",
-        "lib/python*/site-packages/lxml/tests",
-        "lib/python*/site-packages/Crypto/SelfTest",
+    """瘦身：删头文件、测试套件、tk/idle 等爬虫用不到的大块。
+
+    308 根治：全部精确路径、禁通配符。lib/thread* 通配曾在
+    Windows 大小写不敏感下误删 Lib/threading.py（PC 退出码1
+    根因）；其余 lib/python*/、lib/tcl* 等通配同类风险一并
+    改精确目录名，pattern 不可能跨模块命中。"""
+    major, minor = PBS_PYTHON.split(".")[:2]
+    stdlib = os.path.join(runtime_dir, "lib", f"python{major}.{minor}")
+    exact_dirs = [
+        os.path.join(runtime_dir, "include"),
+        os.path.join(runtime_dir, "share"),
+        os.path.join(stdlib, "test"),
+        os.path.join(stdlib, "idlelib"),
+        os.path.join(stdlib, "tkinter"),
+        os.path.join(stdlib, "turtledemo"),
+        os.path.join(stdlib, "ensurepip"),
+        os.path.join(stdlib, "site-packages", "pip"),
+        os.path.join(stdlib, "site-packages", "setuptools"),
+        os.path.join(stdlib, "site-packages", "lxml", "tests"),
+        os.path.join(stdlib, "site-packages", "Crypto", "SelfTest"),
         # 跨架构 pip --target 生成的入口脚本（shebang 指向构建机）。
-        "lib/python*/site-packages/bin",
+        os.path.join(stdlib, "site-packages", "bin"),
     ]
-    for pattern in patterns:
-        for path in glob.glob(os.path.join(runtime_dir, pattern)):
-            if _protected(runtime_dir, path):
-                continue
+    # tcl/tk 动态库与数据目录（Unix 布局精确名；Windows 布局
+    # 标准库在 Lib/、tcl 在 tcl/，整组不碰）。thread 目录
+    # 不再删：体积小且名字与 threading.py 相邻，通配即事故。
+    if os.path.isdir(stdlib):
+        for ver in ("8.5", "8.6", "9.0"):
+            exact_dirs += [
+                os.path.join(runtime_dir, "lib", f"tcl{ver}"),
+                os.path.join(runtime_dir, "lib", f"tk{ver}"),
+                os.path.join(runtime_dir, "lib", f"libtcl{ver}.so"),
+                os.path.join(runtime_dir, "lib", f"libtk{ver}.so"),
+                os.path.join(runtime_dir, "lib", f"libtcl{ver}.dylib"),
+                os.path.join(runtime_dir, "lib", f"libtk{ver}.dylib"),
+            ]
+        exact_dirs.append(os.path.join(runtime_dir, "lib", "itcl4.2"))
+    for path in exact_dirs:
+        if _protected(runtime_dir, path):
+            continue
+        if os.path.isdir(path):
             shutil.rmtree(path, ignore_errors=True)
-    # Windows 布局标准库在 Lib/（大小写不敏感文件系统上
-    # lib/thread* 会误删 Lib/threading.py——308 CI 真 ping
-    # 实测 host import threading 即退，这正是 PC 运行时
-    # 启动即退出码 1 的根因）；tcl/tk 动态库瘦身只对
-    # Unix 布局（lib/ 小写）做，Windows 整组跳过。
-    unix_layout = os.path.isdir(os.path.join(runtime_dir, "lib", "python3.12")) or any(
-        os.path.isdir(os.path.join(runtime_dir, "lib", d))
-        for d in (os.listdir(os.path.join(runtime_dir, "lib"))
-                  if os.path.isdir(os.path.join(runtime_dir, "lib")) else [])
-        if d.startswith("python3.")
-    )
-    for pattern in (("lib/libtk*", "lib/libtcl*", "lib/tcl*", "lib/tk*",
-                     "lib/itcl*", "lib/thread*") if unix_layout else ()):
-        for path in glob.glob(os.path.join(runtime_dir, pattern)):
-            if _protected(runtime_dir, path):
-                continue
-            if os.path.isdir(path):
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                os.remove(path)
+        elif os.path.isfile(path):
+            os.remove(path)
     for root, dirs, _ in os.walk(runtime_dir):
         if "__pycache__" in dirs:
             shutil.rmtree(os.path.join(root, "__pycache__"), ignore_errors=True)
             dirs.remove("__pycache__")
-
 
 def build(platform, out_dir, keep_archive=False, name="python-runtime"):
     if not name or os.path.basename(name) != name:

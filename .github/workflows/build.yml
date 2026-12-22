@@ -538,10 +538,10 @@ jobs:
         shell: pwsh
         run: if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup --no-progress -y }
       - run: python scripts/build_windows.py
-      - name: Windows update helper smoke
-        # 冒烟失败不阻塞发版（Windows 包已产出并上传），
-        # 失败在日志明示供修助手；真机升级仍靠 Jordan 实测。
-        continue-on-error: true
+      - name: Windows update helper smoke (blocking)
+        # 308 根治：助手冒烟改阻塞（此前 continue-on-error，
+        # 抽取脚本 pwsh 引号坏了也照常发版，等于没验）。
+        # 失败拦 supplement release，修好再发。
         timeout-minutes: 10
         shell: pwsh
         run: |
@@ -554,7 +554,15 @@ jobs:
           $exe = Get-ChildItem -Path $installDir -Filter *.exe | Where-Object { $_.Name -notlike 'unins*' } | Select-Object -First 1
           if (-not $exe) { throw 'installed exe not found' }
           # 从 Dart 源码抽助手脚本原文跑一遍：模拟在线升级装回运行目录。
-          python -c "import re,pathlib; s=pathlib.Path('lib/app_updater.dart').read_text(encoding='utf-8'); m=re.search(r\"windowsUpdateHelperScript\(\) => r'''(.*?)''';\", s, re.S); pathlib.Path(r'$env:RUNNER_TEMP\candy-update-helper.ps1').write_text(m.group(1), encoding='utf-8')"
+          @'
+import re, pathlib, os
+s = pathlib.Path('lib/app_updater.dart').read_text(encoding='utf-8')
+m = re.search(r"windowsUpdateHelperScript\(\) => r'''(.*?)''';", s, re.S)
+assert m, 'helper script not found'
+pathlib.Path(os.environ['RUNNER_TEMP'], 'candy-update-helper.ps1').write_text(m.group(1), encoding='utf-8')
+          '@ | Set-Content -Path "$env:RUNNER_TEMP\extract-helper.py" -Encoding utf8
+          python "$env:RUNNER_TEMP\extract-helper.py"
+          if ($LASTEXITCODE -ne 0) { throw "extract helper failed exit=$LASTEXITCODE" }
           $version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value
           $log = Join-Path $env:RUNNER_TEMP 'candy-smoke.log'
           $result = Join-Path $env:RUNNER_TEMP 'candy-smoke-result.json'
