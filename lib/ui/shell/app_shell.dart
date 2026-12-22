@@ -54,10 +54,20 @@ enum AppTab {
   final IconData selectedIcon;
 }
 
-/// TV 窄侧栏五入口（发现/推荐/我的/下载/设置）。壳层内
-/// 发现/我的切 tab、其余 push；push 页自带侧栏（如下载页
-/// 302）OK 切页时以本枚举作路由 result 回壳层分发，不叠栈。
-enum TvSideDestination { explore, recommend, mine, downloads, settings }
+/// TV/PC 窄侧栏七入口（发现/推荐/追剧/历史/我的/下载/
+/// 设置，307 历史追剧独立开不挤「我的」）。壳层内发现/
+/// 追剧/历史/我的切 tab、其余 push；push 页自带侧栏
+/// （如下载页）OK 切页时以本枚举作路由 result 回壳层
+/// 分发，不叠栈。枚举序即侧栏序，Ctrl+1~7 按序对应。
+enum TvSideDestination {
+  explore,
+  recommend,
+  follow,
+  history,
+  mine,
+  downloads,
+  settings,
+}
 
 /// 二级页连点闸：只挡 400ms 内打开同一目标的重复触发
 /// （卡片连点/遥控连发确认键曾叠出两个详情页，返回要退两次）；
@@ -514,9 +524,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     for (final tab in AppTab.values) FocusNode(debugLabel: 'nav-${tab.name}'),
   ];
   final _tabScrolls = [for (final _ in AppTab.values) ScrollController()];
-  final _followEntry = FocusNode();
-  final _historyEntry = FocusNode();
-  final _mineEntry = FocusNode();
+  final _followEntry = FocusNode(debugLabel: 'follow-entry');
+  final _historyEntry = FocusNode(debugLabel: 'history-entry');
+  final _mineEntry = FocusNode(debugLabel: 'mine-entry');
   // 壳层两条进内容恢复链各用独立 token：侧栏右键与顶栏
   // 下键同时触发时互不作废，也不受页面级落焦请求影响。
   final _sidebarEntryToken = FocusChainToken();
@@ -710,12 +720,17 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   List<AppTab> get _tabs {
-    // TV 壳层对齐糖葫芦：真 tab 只留发现/我的；推荐/下载/
-    // 设置是侧栏动作项 push 打开，追剧收进「我的」瓷砖、
-    // 历史在「我的」最近观看排，不再占 tab。PC A 方案同
-    // 口径；手机/平板/PC 旧形态原样（历史 tab 开关照旧）。
+    // TV/PC A 方案侧栏七入口（307）：发现/追剧/历史/我的
+    // 是真 tab，推荐/下载/设置是动作项 push；历史入口
+    // 不受手机底栏 historyTab 开关影响（侧栏独立开）。
+    // 手机/平板/PC 旧形态原样（历史 tab 开关照旧）。
     if (_tvLayout) {
-      return [if (widget.store.canBrowse) AppTab.explore, AppTab.mine];
+      return [
+        if (widget.store.canBrowse) AppTab.explore,
+        AppTab.follow,
+        AppTab.history,
+        AppTab.mine,
+      ];
     }
     return [
       for (final tab in AppTab.values)
@@ -737,8 +752,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         .where((item) => item.id == id)
         .firstOrNull;
     if (drama == null) {
-      // TV/PC A 方案无追剧 tab，落「我的」从追剧瓷砖进。
-      _select(_tvLayout ? AppTab.mine : AppTab.follow);
+      _select(AppTab.follow);
       return;
     }
     await openPage<void>(
@@ -872,13 +886,15 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool get _pcSideExpandable =>
       _pcTv && MediaQuery.sizeOf(context).width >= pcSideExpandMinWidth;
 
-  /// 侧栏钮序：TV 五项发现/推荐/我的/下载/设置（无发现
-  /// tab 时四项），PC A 方案同序、宽窗末尾多展开/收起钮；
-  /// 平板 tab 们+日历（无数据跳过）+设置。
+  /// 侧栏钮序：TV/PC 七项发现/推荐/追剧/历史/我的/下载/
+  /// 设置（无发现 tab 时六项），PC 宽窗末尾多展开/收起
+  /// 钮；平板 tab 们+日历（无数据跳过）+设置。
   List<FocusNode> get _sideNodes => _tvLayout
       ? [
           if (widget.store.canBrowse) _tabFocus[AppTab.explore.index],
           _sideRecommendFocus,
+          _tabFocus[AppTab.follow.index],
+          _tabFocus[AppTab.history.index],
           _tabFocus[AppTab.mine.index],
           _sideDownloadsFocus,
           _sideSettingsFocus,
@@ -891,7 +907,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ];
 
   /// 壳层被未登记页盖住（详情/播放/其它根路由或 tab
-  /// 子页）：PC 键盘快捷键（Ctrl+1~5/K/F/B）不许穿透
+  /// 子页）：PC 键盘快捷键（Ctrl+1~7/K/F/B）不许穿透
   /// 它们——播放中 Ctrl+1 退回首页、Ctrl+K 搜索盖播放
   /// 都是这么来的（305 P1）。登记页（推荐/下载/设置/
   /// 搜索）是快捷键自己的替换/关闭对象，不算盖住。
@@ -964,7 +980,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return !same;
   }
 
-  /// PC 切 tab 前关掉盖住壳层的动作/搜索页（Ctrl+1/3）：
+  /// PC 切 tab 前关掉盖住壳层的动作/搜索页（Ctrl+数字）：
   /// 未保存确认取消时返回 false 不切 tab；焦点由 _tap
   /// 同步到目标 tab 钮。
   Future<bool> _closePushedRoot() async {
@@ -1044,6 +1060,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     switch (destination) {
       case TvSideDestination.explore:
         _tap(AppTab.explore);
+      case TvSideDestination.follow:
+        _tap(AppTab.follow);
+      case TvSideDestination.history:
+        _tap(AppTab.history);
       case TvSideDestination.mine:
         _tap(AppTab.mine);
       case TvSideDestination.recommend:
@@ -1073,8 +1093,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     ),
   );
 
-  /// PC 五入口统一分发（侧栏点击/Ctrl+1~5 共用）：发现/
-  /// 我的切 tab，其余 push；焦点同步到入口钮，键盘用户
+  /// PC 七入口统一分发（侧栏点击/Ctrl+1~7 共用）：发现/追剧/历史/我的切 tab，其余 push；焦点同步到入口钮，键盘用户
   /// 看得见落点、鼠标用户焦点环自动隐藏。
   Future<void> _selectDestination(TvSideDestination destination) async {
     switch (destination) {
@@ -1082,6 +1101,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (widget.store.canBrowse && await _closePushedRoot()) {
           _tap(AppTab.explore);
         }
+      case TvSideDestination.follow:
+        if (await _closePushedRoot()) _tap(AppTab.follow);
+      case TvSideDestination.history:
+        if (await _closePushedRoot()) _tap(AppTab.history);
       case TvSideDestination.mine:
         if (await _closePushedRoot()) _tap(AppTab.mine);
       case TvSideDestination.recommend:
@@ -1105,7 +1128,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  /// Ctrl+1~5 键盘入口：详情/播放/弹窗盖住时不穿透，
+  /// Ctrl+1~7 键盘入口：详情/播放/弹窗盖住时不穿透，
   /// 放行给页面自身（自定义键位绑 Ctrl+数字时播放页
   /// 还能用，不成死键）；登记页打开时照常替换/关闭。
   void _selectDestinationByKeyboard(TvSideDestination destination) {
@@ -1407,14 +1430,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final tabs = _tabs;
     final home = tabs.first;
     if (!tabs.contains(_tab)) {
-      // 形态切 TV/PC A 方案时停在追剧/历史映射我的（无此
-      // 二 tab，入口都在我的页）；无站源初始落我的走 home。
-      _tab =
-          _tvLayout &&
-              (_tab == AppTab.follow || _tab == AppTab.history) &&
-              tabs.contains(AppTab.mine)
-          ? AppTab.mine
-          : home;
+      // 当前 tab 不在新形态 tab 表时落 home（如无站源
+      // 发现被藏）；追剧/历史 TV/PC 已是真 tab 不映射。
+      _tab = home;
     }
     // PC 窗口缩放跨 1200 断点保焦：展开钮随断点卸载时
     // 焦点正停在它上面就落回设置钮，不悬空；其余节点同
@@ -1604,7 +1622,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ),
         ),
         FormFactor.pad => _wide(pages),
-        // PC A 方案全套照 TV：window 默认走 TV 窄侧栏五入口
+        // PC A 方案全套照 TV：window 默认走 TV 窄侧栏七入口
         // +顶功能区（双模输入见 _pcTvShell）；旧形态保险
         // 开关打开时回原 _wide 宽侧栏，一字不动。
         FormFactor.window => pcTv ? _pcTvShell(pages) : _wide(pages),
@@ -1618,7 +1636,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  /// TV 同族壳层（真 TV 与 PC A 方案共用）：窄侧栏五入口
+  /// TV 同族壳层（真 TV 与 PC A 方案共用）：窄侧栏七入口
   /// +顶功能区+内容，段表 handler 同一套。PC 差异只在
   /// 输入层：侧栏可展开带字（宽窗）、底钮/Ctrl+B 折叠、
   /// 内容下保留停靠播放条、push 页走 tab 路由侧栏常驻
@@ -1846,11 +1864,15 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         case LogicalKeyboardKey.digit3:
         case LogicalKeyboardKey.digit4:
         case LogicalKeyboardKey.digit5:
+        case LogicalKeyboardKey.digit6:
+        case LogicalKeyboardKey.digit7:
           _selectDestinationByKeyboard(switch (event.logicalKey) {
             LogicalKeyboardKey.digit1 => TvSideDestination.explore,
             LogicalKeyboardKey.digit2 => TvSideDestination.recommend,
-            LogicalKeyboardKey.digit3 => TvSideDestination.mine,
-            LogicalKeyboardKey.digit4 => TvSideDestination.downloads,
+            LogicalKeyboardKey.digit3 => TvSideDestination.follow,
+            LogicalKeyboardKey.digit4 => TvSideDestination.history,
+            LogicalKeyboardKey.digit5 => TvSideDestination.mine,
+            LogicalKeyboardKey.digit6 => TvSideDestination.downloads,
             _ => TvSideDestination.settings,
           });
           return KeyEventResult.handled;
@@ -1899,9 +1921,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   /// PC 双模输入层：鼠标点击/hover/滚轮走控件自身，
-  /// 键盘快捷键与旧形态同口径并扩到五入口——Ctrl+B 折叠
-  /// 展开侧栏、Ctrl+K/F 搜索、Ctrl+1~5 发现/推荐/我的/
-  /// 下载/设置、Esc 退子页（发现批量态先退批量）。
+  /// 键盘快捷键与旧形态同口径并扩到七入口——Ctrl+B 折叠
+  /// 展开侧栏、Ctrl+K/F 搜索、Ctrl+1~7 发现/推荐/追剧/历史/
+  /// 我的/下载/设置、Esc 退子页（发现批量态先退批量）。
   /// 焦点白边复用 FocusRing 的 highlightMode 机制：键盘
   /// 操作 traditional 显边、鼠标操作 touch 隐边（app.dart
   /// 对 window 用 automatic 策略，不常显）。
@@ -1926,6 +1948,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
               LogicalKeyboardKey.digit3,
               LogicalKeyboardKey.digit4,
               LogicalKeyboardKey.digit5,
+              LogicalKeyboardKey.digit6,
+              LogicalKeyboardKey.digit7,
             ][index],
             control: true,
           ): () =>
@@ -2414,7 +2438,7 @@ _SideMetrics _sideMetrics({
     ? () {
         if (wide) {
           // PC 展开带字：与旧形态展开宽同为 208，图标左
-          // 文字右横排，五入口/选中红/焦点白边不变。
+          // 文字右横排，七入口/选中红/焦点白边不变。
           return (
             width: 208.0,
             inset: 12.0,
@@ -2434,7 +2458,7 @@ _SideMetrics _sideMetrics({
           // TV 侧栏对齐糖葫芦窄栏：图标上文字下竖排，
           // 选中红色图标+红字（无整宽白色胶囊），焦点
           // 白细边区分三态。不写 sideBarExpanded 偏好。
-          // PC 矮窗 compact 收一档，五入口不溢出。
+          // PC 矮窗 compact 收一档，七入口不溢出。
           width: width,
           inset: 10.0,
           top: compact ? 12.0 : 24.0,
@@ -2670,7 +2694,7 @@ class _SideBarState extends State<_SideBar> {
     final metrics = _sideMetrics(
       desktop: desktop,
       expanded: expanded,
-      // PC 矮窗五入口收一档防溢出；真 TV 尺寸恒定不收。
+      // PC 矮窗七入口收一档防溢出；真 TV 尺寸恒定不收。
       compact:
           (!widget.television || widget.pcTv) &&
           MediaQuery.sizeOf(context).height < 540,
@@ -2687,6 +2711,8 @@ class _SideBarState extends State<_SideBar> {
       selected: switch (widget.selectedAction) {
         null => tab == widget.selected,
         TvSideDestination.explore => tab == AppTab.explore,
+        TvSideDestination.follow => tab == AppTab.follow,
+        TvSideDestination.history => tab == AppTab.history,
         TvSideDestination.mine => tab == AppTab.mine,
         _ => false,
       },
@@ -2757,9 +2783,11 @@ class _SideBarState extends State<_SideBar> {
                           destination: TvSideDestination.recommend,
                           onTap: widget.onRecommend ?? () {},
                         ),
-                        tabItem(3, AppTab.mine),
+                        tabItem(3, AppTab.follow),
+                        tabItem(4, AppTab.history),
+                        tabItem(5, AppTab.mine),
                         action(
-                          4,
+                          6,
                           itemKey: const ValueKey('side-downloads'),
                           node: widget.downloadsFocus,
                           icon: Icons.download_rounded,
@@ -2769,7 +2797,7 @@ class _SideBarState extends State<_SideBar> {
                           onTap: widget.onDownloads ?? () {},
                         ),
                         action(
-                          5,
+                          7,
                           itemKey: const ValueKey('side-settings'),
                           node: widget.settingsFocus,
                           icon: Icons.settings_outlined,
@@ -2786,7 +2814,7 @@ class _SideBarState extends State<_SideBar> {
                                 ? Alignment.centerLeft
                                 : Alignment.center,
                             child: FocusTraversalOrder(
-                              order: const NumericFocusOrder(6),
+                              order: const NumericFocusOrder(8),
                               child: BarButton(
                                 key: const ValueKey('side-toggle'),
                                 focusNode: widget.menuFocus,
@@ -3256,7 +3284,7 @@ class _DownloadBadge extends StatelessWidget {
 
 /// TV push 页自带窄侧栏（302 下载页先行）：复用壳层
 /// _SideBar 同版式/同钳制（逻辑宽 7.5% 钳 72–120、图标上
-/// 文字下、选中红、焦点白细边），五入口上下移焦不切页、
+/// 文字下、选中红、焦点白细边），七入口上下移焦不切页、
 /// OK 切页、右键进内容、左边缘停住。切页动作由宿主页
 /// onSelect 分发（下载页以 result 回壳层，不叠栈）。
 class TvSideRail extends StatefulWidget {
@@ -3293,6 +3321,8 @@ class TvSideRailState extends State<TvSideRail> {
     if (widget.store.canBrowse)
       (TvSideDestination.explore, _tabFocus[AppTab.explore.index]),
     (TvSideDestination.recommend, _recommendFocus),
+    (TvSideDestination.follow, _tabFocus[AppTab.follow.index]),
+    (TvSideDestination.history, _tabFocus[AppTab.history.index]),
     (TvSideDestination.mine, _tabFocus[AppTab.mine.index]),
     (TvSideDestination.downloads, _downloadsFocus),
     (TvSideDestination.settings, _settingsFocus),
@@ -3371,7 +3401,12 @@ class TvSideRailState extends State<TvSideRail> {
         downloadsFocus: _downloadsFocus,
         store: widget.store,
         v3: widget.store.v3Ui,
-        tabs: [if (widget.store.canBrowse) AppTab.explore, AppTab.mine],
+        tabs: [
+          if (widget.store.canBrowse) AppTab.explore,
+          AppTab.follow,
+          AppTab.history,
+          AppTab.mine,
+        ],
         selected: AppTab.mine,
         selectedAction: widget.selected,
         expanded: true,
@@ -3379,11 +3414,12 @@ class TvSideRailState extends State<TvSideRail> {
         downloadBadge: downloads == null
             ? null
             : (icon) => _DownloadBadge(downloads: downloads, child: icon),
-        onSelect: (tab) => widget.onSelect(
-          tab == AppTab.explore
-              ? TvSideDestination.explore
-              : TvSideDestination.mine,
-        ),
+        onSelect: (tab) => widget.onSelect(switch (tab) {
+          AppTab.explore => TvSideDestination.explore,
+          AppTab.follow => TvSideDestination.follow,
+          AppTab.history => TvSideDestination.history,
+          AppTab.mine => TvSideDestination.mine,
+        }),
         onCalendar: () {},
         onSettings: () => widget.onSelect(TvSideDestination.settings),
         onRecommend: () => widget.onSelect(TvSideDestination.recommend),

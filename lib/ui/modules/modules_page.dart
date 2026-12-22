@@ -1225,7 +1225,9 @@ class _ModulesPageState extends State<ModulesPage>
             ? tr(
                 '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「模块 › 仓库与接口」里管，不在这里。',
               )
-            : tr('内置红果站源，不能删除。'),
+            : tr(
+                '内置红果站源，不能删除。模块功能未开启，所以这里只有红果：在设置「关于」页连点版本号 7 次开启并重启后，出现运行时/仓库与接口/热加载，可安装其他站源模块。',
+              ),
       ),
       if (_store.transformed && installed.isNotEmpty)
         SettingsCard(
@@ -1259,7 +1261,9 @@ class _ModulesPageState extends State<ModulesPage>
         _Note(
           _store.transformed
               ? tr('还没有已安装的站源模块，在仓库与接口输入地址载入，或去热加载里装。')
-              : tr('还没有已安装的站源模块。'),
+              : tr(
+                  '还没有已安装的站源模块。模块功能未开启：在设置「关于」页连点版本号 7 次开启并重启后，这里会出现仓库与接口/热加载可安装。',
+                ),
         )
       else ...[
         if (installed.length > 1) _installedSortRow(),

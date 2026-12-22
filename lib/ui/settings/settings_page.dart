@@ -417,6 +417,7 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingsGroup.download =>
         Platform.isAndroid ? tr('默认画质、同时下载数量、自动导出') : tr('默认画质、VIP 集、同时下载数量'),
       SettingsGroup.storage => tr('下载目录、清理缓存、删除全部数据'),
+      SettingsGroup.modules => tr('安装、启用/停用、删除站源模块'),
       SettingsGroup.backup => tr('备份、WebDAV 同步与换机迁移'),
       SettingsGroup.proxy => tr('连接方式、代理地址'),
       SettingsGroup.users => tr('当前：{0}', [store.profile.name]),
@@ -1000,6 +1001,7 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingsGroup.playback => _anchorFocus('playback-speed'),
       SettingsGroup.storage =>
         _findItemFocus(tr('更改并迁移目录')) ?? _findItemFocus(tr('清理缓存')),
+      SettingsGroup.modules => _findItemFocus(tr('打开模块管理')),
       SettingsGroup.about => _findItemFocus(tr('检查更新')),
       SettingsGroup.users => _findItemFocus(widget.store.profile.name),
       _ => null,

@@ -154,6 +154,34 @@ const englishTexts = <String, String>{
       'Audio only, no screen needed: keeps playing when locked or in the background; control playback from the status-bar notification and the bottom mini bar after minimising. Progress is shared with normal viewing.',
   'Python 爬虫引擎': 'Python spider engine',
   'Python 运行时已退出，请重试': 'Python runtime exited; please retry',
+  '内置 Python 运行时损坏（缺 {0}），请重装应用后重试':
+      'Built-in Python runtime is damaged (missing {0}); reinstall the app and retry',
+  '内置 Python 运行时自检失败，请重装应用后重试':
+      'Built-in Python runtime self-check failed; reinstall the app and retry',
+  '内置 Python 运行时自检超时，请重装应用后重试':
+      'Built-in Python runtime self-check timed out; reinstall the app and retry',
+  '内置 Python 运行时启动即退出（退出码 {0}），运行时可能损坏，请重装应用后重试':
+      'Built-in Python runtime exited on startup (exit code {0}); it may be damaged, reinstall the app and retry',
+  '内置 Python 运行时启动即退出，运行时可能损坏，请重装应用后重试':
+      'Built-in Python runtime exited on startup; it may be damaged, reinstall the app and retry',
+  'Python 脚本执行中崩溃（退出码 {0}），请重试':
+      'Python script crashed while running (exit code {0}); please retry',
+  '站点「{0}」Python 脚本执行中崩溃（退出码 {1}），请重试':
+      'Python script for site "{0}" crashed while running (exit code {1}); please retry',
+  'Python 运行时': 'Python runtime',
+  '未找到内置运行时，请重装应用恢复':
+      'Built-in runtime not found; reinstall the app to restore it',
+  '运行时损坏，缺 {0}，请重装应用恢复':
+      'Runtime damaged, missing {0}; reinstall the app to restore it',
+  '正常（{0} 个进程运行中）': 'OK ({0} processes running)',
+  '文件完整，未启动（打开 Python 站点时自动拉起）':
+      'Files intact, not started (starts when a Python site opens)',
+  '启动即退': 'exited on startup',
+  '执行中退出': 'exited while running',
+  '空闲时退出': 'exited while idle',
+  '最近退出：{0}，退出码 {1}{2}': 'Last exit: {0}, exit code {1}{2}',
+  '，站点「{0}」': ', site "{0}"',
+  'stderr 尾巴（已脱敏）：{0}': 'stderr tail (redacted): {0}',
   'Python 爬虫执行失败': 'Python spider execution failed',
   'Python 爬虫执行超时，已跳过该站点': 'Python spider timed out; site skipped',
   'Python 爬虫排队超时，已跳过该站点': 'Python spider queue timed out; site skipped',
@@ -214,7 +242,7 @@ const englishTexts = <String, String>{
       'That combination is reserved by system shortcuts (page switch/search/sidebar); choose another',
   '打开搜索（Ctrl+F 同样可用；详情/播放中不抢键）':
       'Open search (Ctrl+F also works; not intercepted in detail/playback)',
-  '发现 / 推荐 / 我的 / 下载 / 设置（详情/播放中不抢键）':
+  '发现 / 推荐 / 追剧 / 历史 / 我的 / 下载 / 设置（详情/播放中不抢键）':
       'Discover / Recommend / Mine / Downloads / Settings (not intercepted in detail/playback)',
   '{0}\n旧位置 {1} 也会扫描': '{0}\nLegacy location {1} is also scanned',
   '这里扫描 Candy 文件夹里的 .zip 模块包（下载文件夹与文档文件夹下的 Candy 两个位置都扫，老包不丢），进这个页签会自动扫描；老包放在 Candy 文件夹、py/js 或其它子目录哪一层都能找到，新包请统一放下面这个 modules 文件夹。Python/JS 爬虫放进 Candy 文件夹的 py、js 子文件夹，在「模块 › 仓库与接口」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。':
@@ -910,6 +938,32 @@ const englishTexts = <String, String>{
   '条观看记录': 'watch records',
   '模块': 'Modules',
   '模块管理': 'Module management',
+  '再点 {0} 次开启模块功能': 'Tap {0} more times to enable module features',
+  '再点 {0} 次变回普通模式': 'Tap {0} more times to return to normal mode',
+  '内置红果站源，不能删除。模块功能未开启，所以这里只有红果：在设置「关于」页连点版本号 7 次开启并重启后，出现运行时/仓库与接口/热加载，可安装其他站源模块。':
+      'Built-in Hongguo source, cannot be deleted. Module features are off, so only Hongguo is here: tap the version number 7 times on Settings > About to enable and restart, then Runtime / Repository & sources / Hot-load appear for installing other source modules.',
+  '打开模块管理': 'Open module management',
+  '需要管理员：请切换到管理员用户再安装/卸载模块':
+      'Admin required: switch to the admin user to install/uninstall modules',
+  '已安装/仓库与接口/热加载：安装、启用/停用、删除都在里面':
+      'Installed / Repository & sources / Hot-load: install, enable/disable and delete are all there',
+  '当前只有「已安装」；开启模块功能后出现仓库与接口/热加载':
+      'Only "Installed" for now; enable module features to get Repository & sources / Hot-load',
+  '怎么开启模块功能': 'How to enable module features',
+  '在「关于」页连点版本号 7 次开启并重启，模块页会出现仓库与接口/热加载；载入你的配置地址后站源模块才显示，未载入时只有红果':
+      'Tap the version number 7 times on the About page to enable and restart; Repository & sources / Hot-load then appear. Source modules show only after your config address is loaded; until then only Hongguo shows',
+  '导入方式': 'Import methods',
+  '把 .json 配置、.py/.js 爬虫或 .zip 模块包拖进窗口即可导入；也可在模块管理里粘贴地址或选择文件':
+      'Drag a .json config, .py/.js spider or .zip module package into the window to import; or paste an address / pick a file in module management',
+  '在模块管理里粘贴配置地址、选择文件导入；电视可用手机扫码推送配置与 py/js 脚本':
+      'Paste a config address or pick a file in module management; on TV, push configs and py/js scripts by phone scan',
+  '模块目录': 'Module folders',
+  '模块包目录：{0}': 'Module package folder: {0}',
+  '扫描目录（py/js 放对应子文件夹）：{0}':
+      'Scanned folders (put py/js in matching subfolders): {0}',
+  '安装、启用/停用、删除站源模块': 'Install, enable/disable, delete source modules',
+  '还没有已安装的站源模块。模块功能未开启：在设置「关于」页连点版本号 7 次开启并重启后，这里会出现仓库与接口/热加载可安装。':
+      'No source modules installed yet. Module features are off: tap the version number 7 times on Settings > About to enable and restart, then Repository & sources / Hot-load appear here for installing.',
   '打开模块': 'Open modules',
   '这个分类里还没有站源': 'No sources in this category yet',
   '在线': 'Online',
@@ -2692,7 +2746,8 @@ const englishTexts = <String, String>{
   '二维码 {0}:{1} 后过期，成功发送后立即失效':
       'QR code expires in {0}:{1}; it expires right after a successful send',
   '扫码推送': 'Scan to Push',
-  '当前用户不是管理员，不能同步记录与设置；可只推接口，或切到管理员再一键同步。': 'The current user is not an admin and cannot sync records/settings. Push source only, or switch to admin.',
+  '当前用户不是管理员，不能同步记录与设置；可只推接口，或切到管理员再一键同步。':
+      'The current user is not an admin and cannot sync records/settings. Push source only, or switch to admin.',
   '脚本文件为空，已拒绝': 'Script file is empty; rejected.',
   '脚本文件超过 16MB，已拒绝': 'Script file is over 16 MB; rejected.',
   '{0} 是保留文件名，不会生成站点，已拒绝；请改名后重试':

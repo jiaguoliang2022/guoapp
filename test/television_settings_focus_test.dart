@@ -208,7 +208,7 @@ void main() {
   testWidgets('真实设置页：保存中 ValueTile 不掉焦，下键不被送搜索框', (tester) async {
     final repository = _GatedSaveRepository();
     await _openSettings(tester, repository: repository);
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < 7; i++) { // 307 设置新增模块组，proxy 下移一格
       await _key(tester, LogicalKeyboardKey.arrowDown);
     }
     expect(_groupFocused(tester, 'proxy'), isTrue);
@@ -239,7 +239,7 @@ void main() {
 
   testWidgets('真实设置页：mihomo 子页初始落点，BACK 一次直退设置', (tester) async {
     await _openSettings(tester);
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < 7; i++) { // 307 设置新增模块组，proxy 下移一格
       await _key(tester, LogicalKeyboardKey.arrowDown);
     }
     await _key(tester, LogicalKeyboardKey.arrowRight); // 连接方式

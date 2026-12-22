@@ -14,7 +14,6 @@ import '../../stats/watch_stats_page.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../downloads/downloads_page.dart';
-import '../follow/follow_page.dart';
 import '../history/history_page.dart';
 import '../modules/modules_page.dart';
 import '../music/music_page.dart';
@@ -23,7 +22,6 @@ import '../settings/settings_page.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../settings/settings_sections.dart';
 import '../widgets/bar_button.dart';
-import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/page_header.dart';
@@ -77,13 +75,6 @@ class MinePage extends StatelessWidget {
   void _openHistory(BuildContext context) =>
       openPage<void>(context, (_) => HistoryPage(store: store));
 
-  /// TV 追剧不再是 tab，入口收进「我的」瓷砖 push 打开
-  /// （下载/设置已在侧栏，瓷砖不再重复一份）。
-  void _openFollow(BuildContext context) => openPage<void>(
-    context,
-    (_) => FollowPage(store: store, updater: followUpdater),
-  );
-
   /// 最近观看自动换源标注（与历史页同文案），未换源不显示。
   Widget? _historyNote({EdgeInsetsGeometry? padding}) {
     final note = store.historyAutoSwitchNote;
@@ -117,6 +108,10 @@ class MinePage extends StatelessWidget {
     switch (destination) {
       case TvSideDestination.explore:
         AppShellState.of(context)?.selectTab(AppTab.explore);
+      case TvSideDestination.follow:
+        AppShellState.of(context)?.selectTab(AppTab.follow);
+      case TvSideDestination.history:
+        AppShellState.of(context)?.selectTab(AppTab.history);
       case TvSideDestination.mine:
         AppShellState.of(context)?.selectTab(AppTab.mine);
       case TvSideDestination.recommend:
@@ -525,12 +520,12 @@ class MinePage extends StatelessWidget {
   }
 }
 
-/// TV「我的」显式分区（糖葫芦版式自写）：最近观看行
-/// （≤6 海报 + 全部）/ 瓷砖行一（用户/[模块]/追剧/听歌）/
-/// 瓷砖行二（扫码推送/听剧/预约/观看统计）三段节点表，
-/// 方向键只走表：行内逐格、上下按列比例落相邻行、上边缘
-/// 交壳层回顶栏、左边缘交壳层回侧栏、右/下边缘停住。
-/// 无最近观看时首段为空、入口落用户瓷砖（壳层 entryFocus）。
+/// TV/PC「我的」显式分区（307 去重）：历史/追剧已独立
+/// 侧栏入口，我的页不再挤最近观看行与追剧瓷砖；只剩
+/// 瓷砖行一（用户/[模块]/听歌）/行二（扫码推送/听剧/
+/// 预约/观看统计）两段节点表，方向键只走表：行内逐格、
+/// 上下按列比例落相邻行、上边缘交壳层回顶栏、左边缘
+/// 交壳层回侧栏、右/下边缘停住。入口落用户瓷砖。
 class _TelevisionMine extends StatefulWidget {
   const _TelevisionMine({required this.page});
   final MinePage page;
@@ -540,24 +535,16 @@ class _TelevisionMine extends StatefulWidget {
 }
 
 class _TelevisionMineState extends State<_TelevisionMine> {
-  final _posterNodes = <String, FocusNode>{};
-  final _allHistory = FocusNode(debugLabel: 'mine-all-history');
   final _entryNodes = <String, FocusNode>{};
 
-  FocusNode _posterNode(String id) =>
-      _posterNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'mine-$id'));
   FocusNode _entryNode(String id) =>
       _entryNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'mine-$id'));
 
   @override
   void dispose() {
-    for (final node in _posterNodes.values) {
-      node.dispose();
-    }
     for (final node in _entryNodes.values) {
       node.dispose();
     }
-    _allHistory.dispose();
     super.dispose();
   }
 
@@ -565,37 +552,13 @@ class _TelevisionMineState extends State<_TelevisionMine> {
   Widget build(BuildContext context) {
     final page = widget.page;
     final store = page.store;
-    // 最近观看列数按内容宽算（卡宽目标 ~160，钳 5–10）：
-    // 侧栏变窄后 1280 逻辑宽 6 列、1920 逻辑宽 9 列，
-    // 不写死 7 列在宽屏留大卡/窄屏挤小卡。
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final contentWidth =
-        screenWidth - televisionSideBarWidth(screenWidth) - 116;
-    // PC 列数按内容宽断点、边距无 overscan；真 TV 原口径。
     final pcTv = AppScope.pcTvLayoutOf(context);
-    final columns = pcTv
-        ? pcTvGridColumns(contentWidth)
-        : ((contentWidth + 20) / 175).floor().clamp(5, 10);
-    const gap = 20.0;
     final inset = pcTv ? V3.pageInset(FormFactor.television) : televisionInset;
     final padding = EdgeInsets.fromLTRB(inset, 14, inset, 27);
-    final history = store.history;
-    final recent = history.take(columns - 1).toList();
     final admin = store.profile.admin;
     // 段表与版式同序登记，handler 只认表不猜几何。
     final sections = <List<FocusNode?>>[
-      if (recent.isNotEmpty)
-        [
-          for (final (index, entry) in recent.indexed)
-            index == 0 ? page.entryFocus : _posterNode(entry.drama.id),
-          _allHistory,
-        ],
-      [
-        recent.isEmpty ? page.entryFocus : _entryNode('user'),
-        if (admin) _entryNode('modules'),
-        _entryNode('follow'),
-        _entryNode('music'),
-      ],
+      [page.entryFocus, if (admin) _entryNode('modules'), _entryNode('music')],
       [
         _entryNode('remote'),
         _entryNode('listen'),
@@ -605,9 +568,6 @@ class _TelevisionMineState extends State<_TelevisionMine> {
     ];
     return LayoutBuilder(
       builder: (context, constraints) {
-        final tile =
-            (constraints.maxWidth - padding.horizontal - gap * (columns - 1)) /
-            columns;
         final body = SingleChildScrollView(
           padding: padding,
           child: ConstrainedBox(
@@ -619,48 +579,12 @@ class _TelevisionMineState extends State<_TelevisionMine> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               spacing: 22,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 14,
-                  children: [
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        tr('最近观看'),
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    ?page._historyNote(),
-                    if (recent.isEmpty)
-                      const _EmptyHistory(height: 200)
-                    else
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: gap,
-                        children: [
-                          for (final (index, entry) in recent.indexed)
-                            page._poster(
-                              context,
-                              entry,
-                              tile,
-                              focusNode: index == 0
-                                  ? page.entryFocus
-                                  : _posterNode(entry.drama.id),
-                            ),
-                          SizedBox(
-                            width: tile,
-                            child: _AllHistoryTile(
-                              count: history.length,
-                              focusNode: _allHistory,
-                              onTap: () => page._openHistory(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                  ],
+                Semantics(
+                  header: true,
+                  child: Text(
+                    tr('我的'),
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                  ),
                 ),
                 Row(
                   spacing: 20,
@@ -670,9 +594,7 @@ class _TelevisionMineState extends State<_TelevisionMine> {
                         icon: Icons.person_rounded,
                         primary: true,
                         v3: page._v3,
-                        focusNode: recent.isEmpty
-                            ? page.entryFocus
-                            : _entryNode('user'),
+                        focusNode: page.entryFocus,
                         title: store.profile.name,
                         subtitle: tr('{0} · 切换用户', [
                           store.profile.admin ? tr('管理员') : tr('普通用户'),
@@ -692,17 +614,6 @@ class _TelevisionMineState extends State<_TelevisionMine> {
                           onTap: () => page._openModules(context),
                         ),
                       ),
-                    Expanded(
-                      child: _TelevisionEntry(
-                        icon: Icons.bookmark_rounded,
-                        v3: page._v3,
-                        color: const Color(0xFFF97316),
-                        focusNode: _entryNode('follow'),
-                        title: tr('追剧'),
-                        subtitle: tr('收藏的剧 · 有更新提醒'),
-                        onTap: () => page._openFollow(context),
-                      ),
-                    ),
                     Expanded(
                       child: _TelevisionEntry(
                         icon: Icons.music_note_outlined,
@@ -1063,67 +974,6 @@ class _Entry extends StatelessWidget {
                   ),
                 ],
               ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AllHistoryTile extends StatelessWidget {
-  const _AllHistoryTile({
-    required this.count,
-    required this.onTap,
-    this.focusNode,
-  });
-  final int count;
-  final VoidCallback onTap;
-  final FocusNode? focusNode;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return FocusRing(
-      radius: 16,
-      child: Material(
-        color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          focusNode: focusNode,
-          onTap: onTap,
-          child: AspectRatio(
-            aspectRatio: 2 / 3,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: colors.secondaryContainer,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.chevron_right_rounded,
-                    color: colors.onSecondaryContainer,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  tr('全部'),
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  tr('{0} 部', [count]),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
             ),
           ),
         ),

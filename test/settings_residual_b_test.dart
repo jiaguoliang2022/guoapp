@@ -113,7 +113,7 @@ void main() {
 
   testWidgets('TV 设置：子页开着切组，描述符存入口，切回落回入口 tile', (tester) async {
     await _openSettings(tester);
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < 7; i++) { // 307 设置新增模块组，proxy 下移一格
       await _key(tester, LogicalKeyboardKey.arrowDown);
     }
     expect(_groupFocused('proxy'), isTrue);

@@ -86,7 +86,7 @@ Future<void> _open(
 }
 
 void main() {
-  testWidgets('我的 TV：三段表逐边（海报行/瓷砖两行/边缘出口）', (tester) async {
+  testWidgets('我的 TV：两段瓷砖逐边+历史追剧不重复（307 独立侧栏）', (tester) async {
     final store = await openStore();
     for (var i = 1; i <= 3; i++) {
       await tester.runAsync(
@@ -119,29 +119,29 @@ void main() {
       ),
       repository: repository,
     );
+    // 307 去重：有历史也不在我的页挤最近观看/追剧瓷砖，
+    // 入口落用户瓷砖。
+    expect(find.text('最近观看'), findsNothing);
+    expect(find.text('我的剧1'), findsNothing);
+    expect(find.text('收藏的剧 · 有更新提醒'), findsNothing);
     entry.requestFocus();
     await _pump(tester);
-    _expectOn(tester, '我的剧1', '入口落首张海报');
-    // 海报行右 3 下到「全部」，再右停住不绕行。
-    await _keys(tester, LogicalKeyboardKey.arrowRight, 3);
-    _expectOn(tester, '全部', '右3下到全部瓷砖');
+    expect(_label, 'shell-entry', reason: '入口落用户瓷砖');
+    // 行一右 2 下到听歌（用户/模块/听歌），再右停住。
+    await _keys(tester, LogicalKeyboardKey.arrowRight, 2);
+    expect(_label, 'mine-music', reason: '右2下到听歌');
     await _key(tester, LogicalKeyboardKey.arrowRight);
-    _expectOn(tester, '全部', '右边缘停住');
-    // 下到瓷砖行一末格（听歌），左 3 下回用户瓷砖。
+    expect(_label, 'mine-music', reason: '右边缘停住');
+    // 下到行二末格（观看统计），左 3 下回扫码推送，下停住。
     await _key(tester, LogicalKeyboardKey.arrowDown);
-    expect(_label, 'mine-music', reason: '下1下按列落听歌');
+    expect(_label, 'mine-stats', reason: '下1下按列落观看统计');
     await _keys(tester, LogicalKeyboardKey.arrowLeft, 3);
-    expect(_label, 'mine-user', reason: '左3下回用户瓷砖');
-    // 下到行二首格（扫码推送），右 3 下到观看统计，下停住。
+    expect(_label, 'mine-remote', reason: '左3下回扫码推送');
     await _key(tester, LogicalKeyboardKey.arrowDown);
-    expect(_label, 'mine-remote');
-    await _keys(tester, LogicalKeyboardKey.arrowRight, 3);
-    expect(_label, 'mine-stats', reason: '右3下到观看统计');
-    await _key(tester, LogicalKeyboardKey.arrowDown);
-    expect(_label, 'mine-stats', reason: '下边缘停住');
-    // 上上回海报行末列（全部），上边缘交壳层出口。
-    await _keys(tester, LogicalKeyboardKey.arrowUp, 2);
-    _expectOn(tester, '全部', '上2下回全部瓷砖');
+    expect(_label, 'mine-remote', reason: '下边缘停住');
+    // 上回用户瓷砖，上边缘交壳层出口。
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(_label, 'shell-entry', reason: '上1下回用户瓷砖');
     await _key(tester, LogicalKeyboardKey.arrowUp);
     expect(exits, 1, reason: '上边缘交壳层回顶栏');
   }, timeout: const Timeout(Duration(seconds: 90)));
@@ -431,7 +431,7 @@ void main() {
   // （非裸 home），两档分辨率 36 条滚中段后头行钉住、
   // 上键回搜索、右链到清空，弹窗取消还焦、确认后落空态。
   for (final size in [const Size(960, 540), const Size(1280, 720)]) {
-    testWidgets('历史 TV push ${size.width.toInt()}x${size.height.toInt()}：'
+    testWidgets('历史 TV 侧栏根页 ${size.width.toInt()}x${size.height.toInt()}：'
         '滚中段上到清空+弹窗还焦', (tester) async {
       final store = await openStore();
       final today = DateTime.now();
@@ -450,41 +450,37 @@ void main() {
       );
       final entry = FocusNode(debugLabel: 'shell-entry-history');
       addTearDown(entry.dispose);
-      final repository = FakeRepository();
-      final overview = DownloadOverview(
-        repository,
-        store,
-        interval: const Duration(hours: 1),
-      );
-      addTearDown(overview.dispose);
-      final converter = DownloadConverter(repository, overview);
-      addTearDown(converter.dispose);
-      final merges = MergeQueue(repository);
-      addTearDown(merges.dispose);
+      final sidebar = FocusNode(debugLabel: 'fake-sidebar-history');
+      addTearDown(sidebar.dispose);
+      // 307 历史独立侧栏根页（不再经我的页全部瓷砖 push）；
+      // 外层 Focus 仿壳层 _onContentKey：页内左边缘 ignored
+      // 冒泡上来回侧栏当前钮。
       await _open(
         tester,
-        MinePage(
-          store: store,
-          downloads: overview,
-          converter: converter,
-          merges: merges,
-          entryFocus: entry,
-          onExitUp: () {},
+        Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: (_, event) {
+            if (event is KeyUpEvent ||
+                event.logicalKey != LogicalKeyboardKey.arrowLeft) {
+              return KeyEventResult.ignored;
+            }
+            sidebar.requestFocus();
+            return KeyEventResult.handled;
+          },
+          child: Stack(
+            children: [
+              HistoryPage(store: store, root: true, entryFocus: entry),
+              Focus(focusNode: sidebar, child: const SizedBox.shrink()),
+            ],
+          ),
         ),
-        repository: repository,
         size: size,
       );
       entry.requestFocus();
       await _pump(tester);
-      _expectOn(tester, '历史剧1', '我的页入口落首张海报');
-      await _keys(tester, LogicalKeyboardKey.arrowRight, 6);
-      _expectOn(tester, '全部', '右6下到全部瓷砖');
-      await _key(tester, LogicalKeyboardKey.enter);
-      await _pump(tester);
-      await tester.pump(const Duration(milliseconds: 400));
-      await _pump(tester);
-      expect(find.byType(HistoryPage), findsOneWidget, reason: 'push 进历史页');
-      _expectOn(tester, '历史剧1', 'push 首焦落首项不悬空');
+      expect(find.byType(HistoryPage), findsOneWidget, reason: '历史根页');
+      _expectOn(tester, '历史剧1', '根页首焦落首项不悬空');
       // 下滚三行到中段：头行钉住，清空恒在屏内。
       await _keys(tester, LogicalKeyboardKey.arrowDown, 3);
       expect(_primary, isNot(isA<FocusScopeNode>()), reason: '滚中段焦点不掉');
@@ -502,7 +498,12 @@ void main() {
       }
       expect(atSearch, isTrue, reason: '上键最终落搜索框');
       await _key(tester, LogicalKeyboardKey.arrowLeft);
-      expect(_label, 'history-search', reason: 'push 页搜索左边缘停住不斜跳');
+      expect(_label, 'fake-sidebar-history', reason: '搜索左边缘回侧栏不斜跳');
+      // 回内容首项再上到搜索，继续头行右链。
+      entry.requestFocus();
+      await _pump(tester);
+      await _key(tester, LogicalKeyboardKey.arrowUp);
+      expect(_label, 'history-search');
       await _keys(tester, LogicalKeyboardKey.arrowRight, 2);
       expect(_label, 'history-clear', reason: '右2下逐格到清空');
       await _key(tester, LogicalKeyboardKey.arrowRight);

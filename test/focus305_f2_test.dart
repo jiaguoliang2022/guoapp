@@ -177,9 +177,9 @@ void main() {
       final repo = FakeRepository()
         ..jobs = [downloadJob(drama('a', title: '甲剧'), 1)];
       await _pumpPc(tester, repository: repo);
-      await _ctrl(tester, LogicalKeyboardKey.digit4);
+      await _ctrl(tester, LogicalKeyboardKey.digit6);
       await _pump(tester);
-      expect(find.byType(DownloadsPage), findsOneWidget, reason: 'Ctrl+4 开下载');
+      expect(find.byType(DownloadsPage), findsOneWidget, reason: 'Ctrl+6 开下载');
       await tester.tap(
         find.text('甲剧').hitTestable().first,
         kind: PointerDeviceKind.mouse,

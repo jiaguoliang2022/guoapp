@@ -124,8 +124,8 @@ class PlayerBindingsSettings extends StatelessWidget {
                 subtitle: tr('播放时先关面板/退全屏，再退页'),
               ),
               SettingsTile(title: tr('展开 / 收起侧栏'), value: 'Ctrl+B'),
-              // 快捷键表按形态口径（305 P3）：新版五入口
-              // Ctrl+1~5，旧 PC 形态 Ctrl+1~4 切 tab
+              // 快捷键表按形态口径：新版七入口 Ctrl+1~7，
+              // 旧 PC 形态 Ctrl+1~4 切 tab
               // （历史 tab 关时只有 3 个）。
               if (store.pcLegacyLayout)
                 SettingsTile(
@@ -137,8 +137,8 @@ class PlayerBindingsSettings extends StatelessWidget {
               else
                 SettingsTile(
                   title: tr('切换页面'),
-                  value: 'Ctrl+1~5',
-                  subtitle: tr('发现 / 推荐 / 我的 / 下载 / 设置（详情/播放中不抢键）'),
+                  value: 'Ctrl+1~7',
+                  subtitle: tr('发现 / 推荐 / 追剧 / 历史 / 我的 / 下载 / 设置（详情/播放中不抢键）'),
                 ),
             ],
           ),
@@ -204,7 +204,7 @@ class _InputDialogState extends State<_InputDialog> {
   }
 
   void _record(PlayerInputBinding input) {
-    // 系统快捷键（Ctrl+1~5/K/F/B）已被壳层占用：绑给播放
+    // 系统快捷键（Ctrl+1~7/K/F/B）已被壳层占用：绑给播放
     // 功能会在非播放页被壳层抢走、成半死键，录入时直接
     // 拒绝并说明（老存档已绑的在播放页仍可用，壳层在
     // 详情/播放层不抢键，见 app_shell 门控）。

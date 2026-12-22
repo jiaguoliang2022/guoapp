@@ -175,8 +175,8 @@ void main() {
       if (Platform.isWindows) {
         expect(find.text('小窗贴边隐藏'), findsOneWidget);
       }
-      expect(find.text('Ctrl+1~5'), findsOneWidget, reason: '快捷键说明已更新');
-      expect(find.text('Ctrl+1~4'), findsNothing);
+      expect(find.text('Ctrl+1~7'), findsOneWidget, reason: '快捷键说明已更新');
+      expect(find.text('Ctrl+1~5'), findsNothing);
 
       // 真 TV：控制组仍藏（遥控无老板键/贴边）。
       await tester.pumpWidget(
@@ -402,7 +402,7 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
       await _pumpPc(tester);
-      await _ctrl(tester, LogicalKeyboardKey.digit5);
+      await _ctrl(tester, LogicalKeyboardKey.digit7);
       await _pump(tester);
       expect(find.byType(SettingsPage), findsOneWidget);
       // 进备份组开 WebDAV 子页改地址（未保存）。

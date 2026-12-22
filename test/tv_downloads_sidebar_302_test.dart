@@ -127,17 +127,21 @@ void main() {
       await _key(tester, LogicalKeyboardKey.enter);
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump();
-      // 五入口齐（发现/推荐/我的/下载/设置），首焦内容页签。
-      for (final text in ['发现', '推荐', '我的', '下载', '设置']) {
+      // 七入口齐（发现/推荐/追剧/历史/我的/下载/设置），首焦内容页签。
+      for (final text in ['发现', '推荐', '追剧', '历史', '我的', '下载', '设置']) {
         expect(find.text(text), findsWidgets, reason: text);
       }
       expect(_label(), 'tv-downloads-tab-all');
       // 内容左边缘回侧栏下载项。
       await _key(tester, LogicalKeyboardKey.arrowLeft);
       expect(_label(), 'push-side-downloads');
-      // 上下只移焦不切页：下载→我的→推荐→发现→推荐。
+      // 上下只移焦不切页：下载→我的→历史→追剧→推荐→发现。
       await _key(tester, LogicalKeyboardKey.arrowUp);
       expect(_label(), 'push-nav-mine');
+      await _key(tester, LogicalKeyboardKey.arrowUp);
+      expect(_label(), 'push-nav-history');
+      await _key(tester, LogicalKeyboardKey.arrowUp);
+      expect(_label(), 'push-nav-follow');
       await _key(tester, LogicalKeyboardKey.arrowUp);
       expect(_label(), 'push-side-recommend');
       await _key(tester, LogicalKeyboardKey.arrowUp);
@@ -146,7 +150,7 @@ void main() {
       // 左边缘停住；下回下载，右键进内容页签。
       await _key(tester, LogicalKeyboardKey.arrowLeft);
       expect(_label(), 'push-nav-explore');
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < 5; i++) {
         await _key(tester, LogicalKeyboardKey.arrowDown);
       }
       expect(_label(), 'push-side-downloads');
@@ -160,7 +164,7 @@ void main() {
       expect(popped, isFalse);
       // 回栏上到发现 OK：以 result 切页，不叠栈。
       await _key(tester, LogicalKeyboardKey.arrowLeft);
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < 5; i++) {
         await _key(tester, LogicalKeyboardKey.arrowUp);
       }
       expect(_label(), 'push-nav-explore');

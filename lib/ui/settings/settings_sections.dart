@@ -8,6 +8,7 @@ import '../../announcement.dart';
 import '../../app_build.dart';
 import '../../app_device.dart';
 import '../../app_language.dart';
+import '../../app_restart.dart';
 import '../../app_update.dart';
 import '../../app_updater.dart';
 import '../../content_translation.dart';
@@ -21,13 +22,17 @@ import '../../media_controls.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_skip.dart';
+import '../../python_spider_host.dart';
 import '../../resource_settings.dart';
 import '../../resource_settings_editor.dart';
 import '../../window_on_top.dart';
 import '../app_scope.dart';
 import '../player/custom_speed_slider.dart';
 import '../player/danmaku_settings.dart';
+import '../modules/module_hotload.dart';
+import '../modules/modules_page.dart';
 import '../player/direct_play_page.dart';
+import '../shell/app_shell.dart' show openPage;
 import '../update_prompt.dart';
 import '../users/users_view.dart';
 import '../widgets/focus_ring.dart';
@@ -53,6 +58,10 @@ enum SettingsGroup {
   download('下载', Icons.download_rounded, Color(0xFF0A84FF)),
   backup('备份', Icons.backup_rounded, Color(0xFFBF5AF2)),
   storage('存储', Icons.folder_rounded, Color(0xFFFFD60A)),
+  // 307：模块入口进设置侧栏（此前只在「我的」管理员瓷砖，
+  // PC 用户在设置里找不到）。入口常显，内容显隐仍按定版：
+  // 未开启模块功能时只露已安装，开启方法在组内明示。
+  modules('模块', Icons.extension_rounded, Color(0xFF6366F1)),
   proxy('网络与代理', Icons.language_rounded, Color(0xFF64D2FF)),
   bindings('控制', Icons.keyboard_rounded, Color(0xFF5E5CE6)),
   users('用户', Icons.manage_accounts_rounded, Color(0xFFFF6482)),
@@ -297,6 +306,11 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (title: tr('启动时检查更新'), keywords: '更新 启动 提示 版本', group: SettingsGroup.about),
   (title: tr('忽略此版本'), keywords: '忽略 更新 版本 不再提醒', group: SettingsGroup.about),
   (title: tr('红果模块自动更新'), keywords: '红果 模块 更新 热更新', group: SettingsGroup.about),
+  (
+    title: tr('模块管理'),
+    keywords: '模块 站源 接口 仓库 热加载 py js 爬虫 安装 卸载',
+    group: SettingsGroup.modules,
+  ),
   (title: tr('崩溃上报'), keywords: '崩溃 上报 闪退 堆栈', group: SettingsGroup.about),
   (
     title: tr('兼容渲染模式'),
@@ -367,7 +381,7 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
 bool settingsSearchEntryVisible(
   SettingsSearchEntry entry, {
   required bool television,
-  // PC 照 TV 版式：五入口无历史 tab、播放走 TV 骨架，
+  // PC 照 TV 版式：七入口历史独立侧栏、播放走 TV 骨架，
   // 历史导航/竖屏样式/直达播放三项不渲染也不搜出。
   bool pcTvLayout = false,
   // 测试注入：englishActive 是全局语言态、翻译可用性走
@@ -523,6 +537,7 @@ class SettingsSection extends StatelessWidget {
               SettingsGroup.bindings => [PlayerBindingsSettings(store: store)],
               SettingsGroup.download => _download(context),
               SettingsGroup.storage => _storage(),
+              SettingsGroup.modules => _modules(context),
               SettingsGroup.backup => _backup(context),
               SettingsGroup.proxy => _proxy(context),
               SettingsGroup.users => [UsersView(store: store, open: open)],
@@ -542,6 +557,72 @@ class SettingsSection extends StatelessWidget {
     ),
     null => null,
   };
+
+  /// 模块组（307 闭环）：入口常显找得到，安装/列表/启用/
+  /// 停用/删除都在模块管理页；这里明示开启方法、导入方式
+  /// 与目录完整磁盘路径。内容显隐定版不变：未开启模块
+  /// 功能（变身）时模块页只有「已安装」，站源只露红果，
+  /// 加载用户配置后才显示其他站源模块。
+  List<Widget> _modules(BuildContext context) {
+    final admin = store.profile.admin;
+    final transformed = store.transformed;
+    return [
+      SettingsCard(
+        children: [
+          SettingsTile(
+            title: tr('打开模块管理'),
+            subtitle: !admin
+                ? tr('需要管理员：请切换到管理员用户再安装/卸载模块')
+                : transformed
+                ? tr('已安装/仓库与接口/热加载：安装、启用/停用、删除都在里面')
+                : tr('当前只有「已安装」；开启模块功能后出现仓库与接口/热加载'),
+            icon: Icons.extension_rounded,
+            trailing: admin ? const Icon(Icons.chevron_right_rounded) : null,
+            onTap: admin
+                ? () =>
+                      openPage<void>(context, (_) => ModulesPage(store: store))
+                : null,
+          ),
+          if (!transformed)
+            SettingsTile(
+              title: tr('怎么开启模块功能'),
+              subtitle: tr(
+                '在「关于」页连点版本号 7 次开启并重启，模块页会出现仓库与接口/热加载；载入你的配置地址后站源模块才显示，未载入时只有红果',
+              ),
+              icon: Icons.key_rounded,
+            ),
+          SettingsTile(
+            title: tr('导入方式'),
+            subtitle: Platform.isWindows || Platform.isMacOS || Platform.isLinux
+                ? tr(
+                    '把 .json 配置、.py/.js 爬虫或 .zip 模块包拖进窗口即可导入；也可在模块管理里粘贴地址或选择文件',
+                  )
+                : tr('在模块管理里粘贴配置地址、选择文件导入；电视可用手机扫码推送配置与 py/js 脚本'),
+            icon: Icons.file_download_outlined,
+          ),
+          FutureBuilder<ModuleDirectories>(
+            future: moduleDirectories(),
+            builder: (context, snapshot) {
+              final directories = snapshot.data;
+              return SettingsTile(
+                title: tr('模块目录'),
+                subtitle: directories == null
+                    ? tr('读取中…')
+                    : [
+                        tr('模块包目录：{0}', [directories.archivePath]),
+                        if (directories.scanPaths.isNotEmpty)
+                          tr('扫描目录（py/js 放对应子文件夹）：{0}', [
+                            directories.scanPaths.join(tr('；')),
+                          ]),
+                      ].join('\n'),
+                icon: Icons.folder_outlined,
+              );
+            },
+          ),
+        ],
+      ),
+    ];
+  }
 
   List<Widget> _danmaku(BuildContext context) {
     final preferences = store.playbackPreferences;
@@ -1984,21 +2065,66 @@ class _VersionTile extends StatefulWidget {
   State<_VersionTile> createState() => _VersionTileState();
 }
 
-class _VersionTileState extends State<_VersionTile> {
+/// 版本号连点计数（纯逻辑可单测）：2 秒窗口内连点，
+/// 满 7 次触发变身/变回并清零；超时重新计数。三端
+/// 同口径：手机触摸、TV 遥控 OK、PC 鼠标点击都走
+/// SettingsTile onTap 进这里。
+class VersionTapCounter {
+  VersionTapCounter({
+    this.threshold = 7,
+    this.window = const Duration(seconds: 2),
+  });
+
+  final int threshold;
+  final Duration window;
   var _taps = 0;
   DateTime? _lastTap;
+
+  int get taps => _taps;
+
+  /// 记一次点击，返回当前连点数；达到阈值返回
+  /// [threshold] 并清零（下一次从 1 重新计）。
+  int registerTap(DateTime now) {
+    if (_lastTap == null || now.difference(_lastTap!) > window) {
+      _taps = 0;
+    }
+    _lastTap = now;
+    _taps++;
+    if (_taps >= threshold) {
+      _taps = 0;
+      _lastTap = null;
+      return threshold;
+    }
+    return _taps;
+  }
+}
+
+class _VersionTileState extends State<_VersionTile> {
+  final _counter = VersionTapCounter();
   var _switching = false;
 
   Future<void> _tap() async {
     if (_switching) return;
-    final now = DateTime.now();
-    if (_lastTap == null ||
-        now.difference(_lastTap!) > const Duration(seconds: 2)) {
-      _taps = 0;
+    final taps = _counter.registerTap(DateTime.now());
+    if (taps < _counter.threshold) {
+      // 连点进度反馈（第 3 次起）：PC 鼠标连点此前无任何
+      // 反馈，用户不知道计数有没有生效。
+      if (taps >= 3 && mounted) {
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 1),
+            content: Text(
+              widget.store.transformed
+                  ? tr('再点 {0} 次变回普通模式', [_counter.threshold - taps])
+                  : tr('再点 {0} 次开启模块功能', [_counter.threshold - taps]),
+            ),
+          ),
+        );
+      }
+      return;
     }
-    _lastTap = now;
-    if (++_taps < 7) return;
-    _taps = 0;
     _switching = true;
     try {
       final transformed = await widget.store.toggleTransformed();
@@ -2025,7 +2151,15 @@ class _VersionTileState extends State<_VersionTile> {
         if (Platform.isAndroid) {
           await AppUpdater.restart();
         } else {
-          await Process.start(Platform.resolvedExecutable, const []);
+          // 重启前优雅关 Python 子进程，不留孤儿锁运行时文件；
+          // 助手等本进程退出再拉新实例（Windows 单实例互斥，
+          // 直接拉新 exe 会被旧进程挡掉，变身重启失效）。
+          try {
+            await DesktopPythonSpiderHost.disposeAll().timeout(
+              const Duration(seconds: 3),
+            );
+          } catch (_) {}
+          await spawnRestartHelper();
           exit(0);
         }
       } catch (_) {

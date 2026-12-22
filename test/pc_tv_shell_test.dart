@@ -2,6 +2,7 @@ import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/ui/app.dart';
 import 'package:duanju_app/ui/downloads/downloads_page.dart';
 import 'package:duanju_app/ui/follow/follow_page.dart';
+import 'package:duanju_app/ui/history/history_page.dart';
 import 'package:duanju_app/ui/mine/mine_page.dart';
 import 'package:duanju_app/ui/search/search_page.dart';
 import 'package:duanju_app/ui/settings/settings_page.dart';
@@ -14,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 
-/// PC A 方案批1壳层：window 默认 TV 窄侧栏五入口+顶功能区，
+/// PC A 方案批1壳层：window 默认 TV 窄侧栏七入口+顶功能区，
 /// 鼠标点击/hover 与键盘（方向段表/Ctrl+B/K/F/1~5/Esc）双模；
 /// 旧形态保险开关回原宽侧栏。真实 DuanjuApp 页面验证。
 String? _label() => FocusManager.instance.primaryFocus?.debugLabel;
@@ -80,16 +81,18 @@ Future<LocalStore> _pumpPc(
 
 void main() {
   testWidgets(
-    'PC 五入口鼠标点击切页/打开，动作页 Ctrl+数字替换/同项关闭不叠栈，Esc 退页还焦',
+    'PC 七入口鼠标点击切页/打开，动作页 Ctrl+数字替换/同项关闭不叠栈，Esc 退页还焦',
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
       await _pumpPc(tester);
-      // TV 窄侧栏：1600 宽钳到 120，五入口齐、无追剧 tab。
+      // TV 窄侧栏：1600 宽钳到 120，七入口齐（307 历史/
+      // 追剧独立侧栏，不挤「我的」）。
       expect(_sideWidth(tester), 120);
-      for (final text in ['发现', '推荐', '我的', '下载', '设置']) {
+      for (final text in ['发现', '推荐', '追剧', '历史', '我的', '下载', '设置']) {
         expect(_sideText(text), findsOneWidget, reason: text);
       }
-      expect(find.byKey(const ValueKey('nav-follow')), findsNothing);
+      expect(find.byKey(const ValueKey('nav-follow')), findsOneWidget);
+      expect(find.byKey(const ValueKey('nav-history')), findsOneWidget);
       expect(find.text('推荐剧一'), findsWidgets);
 
       // 我的 <-> 发现点击切 tab。
@@ -109,16 +112,16 @@ void main() {
       expect(find.byType(SwipeFeedPage), findsNothing);
       expect(_label(), 'side-recommend');
 
-      // 下载页根路由全屏（自带侧栏）；Ctrl+5 替换成设置
-      // 不叠栈，Ctrl+5 再按同项关闭回发现。
+      // 下载页根路由全屏（自带侧栏）；Ctrl+7 替换成设置
+      // 不叠栈，Ctrl+7 再按同项关闭回发现。
       await _tapSettle(tester, find.byKey(const ValueKey('side-downloads')));
       expect(find.byType(DownloadsPage), findsOneWidget);
-      await _ctrl(tester, LogicalKeyboardKey.digit5);
+      await _ctrl(tester, LogicalKeyboardKey.digit7);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 800));
       expect(find.byType(SettingsPage), findsOneWidget);
       expect(find.byType(DownloadsPage), findsNothing);
-      await _ctrl(tester, LogicalKeyboardKey.digit5);
+      await _ctrl(tester, LogicalKeyboardKey.digit7);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 800));
       expect(find.byType(SettingsPage), findsNothing);
@@ -237,8 +240,8 @@ void main() {
       expect(_sideWidth(tester), 120);
       await _tapSettle(tester, find.byKey(const ValueKey('side-toggle')));
       expect(_sideWidth(tester), 208);
-      // 键盘下键逐格到展开钮（五入口之后），再验缩放保焦。
-      for (var i = 0; i < 5; i++) {
+      // 键盘下键逐格到展开钮（七入口之后），再验缩放保焦。
+      for (var i = 0; i < 7; i++) {
         await _key(tester, LogicalKeyboardKey.arrowDown);
       }
       expect(_label(), 'side-menu');
@@ -254,24 +257,28 @@ void main() {
   );
 
   testWidgets(
-    'PC Ctrl+1~5 五入口、Ctrl+K/F 搜索，Esc 逐层退回',
+    'PC Ctrl+1~7 七入口、Ctrl+K/F 搜索，Esc 逐层退回',
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
       await _pumpPc(tester);
       await _ctrl(tester, LogicalKeyboardKey.digit3);
+      expect(find.byType(FollowPage), findsOneWidget);
+      await _ctrl(tester, LogicalKeyboardKey.digit4);
+      expect(find.byType(HistoryPage), findsOneWidget);
+      await _ctrl(tester, LogicalKeyboardKey.digit5);
       expect(find.byType(MinePage), findsOneWidget);
       await _ctrl(tester, LogicalKeyboardKey.digit1);
       expect(find.text('推荐剧一'), findsWidgets);
       expect(_label(), 'nav-explore');
 
-      await _ctrl(tester, LogicalKeyboardKey.digit5);
+      await _ctrl(tester, LogicalKeyboardKey.digit7);
       expect(find.byType(SettingsPage), findsOneWidget);
       await _key(tester, LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byType(SettingsPage), findsNothing);
       expect(_label(), 'side-settings');
 
-      await _ctrl(tester, LogicalKeyboardKey.digit4);
+      await _ctrl(tester, LogicalKeyboardKey.digit6);
       expect(find.byType(DownloadsPage), findsOneWidget);
       await _key(tester, LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 600));
@@ -301,7 +308,7 @@ void main() {
   );
 
   testWidgets(
-    'PC 旧形态保险开关：开启回原宽侧栏四 tab，关闭重启恢复 TV 五入口',
+    'PC 旧形态保险开关：开启回原宽侧栏四 tab，关闭重启恢复 TV 七入口',
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
       final store = await _pumpPc(tester, legacy: true);
@@ -316,7 +323,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(FollowPage), findsOneWidget);
 
-      // 开关文案明示重启生效：关掉后重泵应用恢复五入口窄栏。
+      // 开关文案明示重启生效：关掉后重泵应用恢复七入口窄栏。
       await tester.runAsync(() => store.setPcLegacyLayout(false));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -326,10 +333,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(_sideWidth(tester), 120);
-      for (final text in ['发现', '推荐', '我的', '下载', '设置']) {
+      for (final text in ['发现', '推荐', '追剧', '历史', '我的', '下载', '设置']) {
         expect(_sideText(text), findsOneWidget, reason: text);
       }
-      expect(find.byKey(const ValueKey('nav-follow')), findsNothing);
+      expect(find.byKey(const ValueKey('nav-follow')), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
     },
     timeout: const Timeout(Duration(seconds: 90)),

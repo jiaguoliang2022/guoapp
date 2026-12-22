@@ -452,8 +452,8 @@ void main() {
           discoverCols,
           reason: '${width}x$height@$dpr 发现列数',
         );
-        // 五入口都在且焦点可达：下键到推荐。
-        for (final text in ['发现', '推荐', '我的', '下载', '设置']) {
+        // 七入口都在且焦点可达：下键到推荐。
+        for (final text in ['发现', '推荐', '追剧', '历史', '我的', '下载', '设置']) {
           expect(
             find.descendant(
               of: find.byKey(const ValueKey('side-bar')),
@@ -616,7 +616,7 @@ void main() {
   );
 
   testWidgets(
-    'TV 形态启动即左侧栏五项，下键移焦不切页、确认键分发',
+    'TV 形态启动即左侧栏七项，下键移焦不切页、确认键分发',
     variant: TargetPlatformVariant.only(TargetPlatform.android),
     (tester) async {
       tester.view.physicalSize = const Size(1920, 1080);
@@ -640,7 +640,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       String? label() => FocusManager.instance.primaryFocus?.debugLabel;
-      // 窄侧栏五项竖排：发现/推荐/我的/下载/设置，
+      // 窄侧栏七项竖排：发现/推荐/追剧/历史/我的/下载/设置，
       // 无菜单钮；初始焦点侧栏发现钮（可见落点）。
       // 1920 逻辑宽侧栏钳上限 120。
       expect(find.byKey(const ValueKey('side-bar')), findsOneWidget);
@@ -663,13 +663,15 @@ void main() {
       for (final key in [
         'nav-explore',
         'side-recommend',
+        'nav-follow',
+        'nav-history',
         'nav-mine',
         'side-downloads',
         'side-settings',
       ]) {
         expect(find.byKey(ValueKey(key)), findsOneWidget, reason: key);
       }
-      for (final text in ['发现', '推荐', '我的', '下载', '设置']) {
+      for (final text in ['发现', '推荐', '追剧', '历史', '我的', '下载', '设置']) {
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('side-bar')),
@@ -682,26 +684,28 @@ void main() {
       expect(find.byIcon(Icons.menu_rounded), findsNothing);
       expect(label(), 'nav-explore');
 
-      // 下键只移焦不切页：发现→推荐→我的，页面仍是发现。
+      // 下键只移焦不切页：发现→推荐→追剧→历史→我的，
+      // 页面仍是发现（307 历史追剧独立侧栏）。
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
       expect(label(), 'side-recommend');
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pump();
-      expect(label(), 'nav-mine');
-      expect(find.text('收藏的剧 · 有更新提醒'), findsNothing);
-      // OK 才切到我的：追剧瓷砖在、下载/设置瓷砖已删
-      // （与侧栏重复），焦点停在侧栏我的钮。
+      for (final expected in ['nav-follow', 'nav-history', 'nav-mine']) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        expect(label(), expected);
+      }
+      // OK 才切到我的：追剧/最近观看已独立侧栏、我的页
+      // 不再重复，焦点停在侧栏我的钮。
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await pumpUntil(
         tester,
-        () =>
-            find.text('收藏的剧 · 有更新提醒').evaluate().isNotEmpty &&
-            label() == 'nav-mine',
+        () => find.text('扫码推送').evaluate().isNotEmpty && label() == 'nav-mine',
         stableFrames: 3,
-        reason: 'OK 切我的页见追剧瓷砖且焦点落稳侧栏我的钮',
+        reason: 'OK 切我的页且焦点落稳侧栏我的钮',
       );
       expect(label(), 'nav-mine');
+      expect(find.text('收藏的剧 · 有更新提醒'), findsNothing);
+      expect(find.text('最近观看'), findsNothing);
       expect(find.text('我的下载'), findsNothing);
       expect(find.text('外观、播放、站源与网络'), findsNothing);
 
@@ -768,9 +772,11 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await tester.pump();
       expect(label(), 'nav-mine');
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-      await tester.pump();
-      expect(label(), 'side-recommend');
+      for (final expected in ['nav-history', 'nav-follow', 'side-recommend']) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        expect(label(), expected);
+      }
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await pumpUntil(
         tester,
@@ -1048,68 +1054,50 @@ void main() {
       await tester.pump();
       expect(label(), 'nav-explore', reason: '栅格首列左键回侧栏发现钮');
 
-      // 我的页追剧瓷砖遥控可达：侧栏下下 OK 进我的，
-      // 右键进顶功能区、下键进内容，右移落追剧瓷砖，
-      // OK push 追剧页（空态落点 follow-entry），返回不丢焦。
+      // 307 追剧/历史独立侧栏：发现下下到追剧 OK 切页，
+      // 右进顶栏、下进内容空态落点，左回侧栏追剧钮；
+      // 再下下到我的 OK，我的页不再重复追剧/最近观看。
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(label(), 'nav-follow');
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await pumpUntil(
+        tester,
+        () =>
+            find.byType(FollowPage).evaluate().isNotEmpty &&
+            label() == 'nav-follow',
+        stableFrames: 3,
+        reason: 'OK 切追剧页且焦点落稳侧栏追剧钮',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(label(), 'top-source');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await pumpUntil(
+        tester,
+        () => label() == 'follow-entry',
+        reason: '追剧页空态初始落点',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(label(), 'nav-follow', reason: '追剧内容左边缘回侧栏追剧钮');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(label(), 'nav-history');
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
       expect(label(), 'nav-mine');
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await pumpUntil(
         tester,
-        () =>
-            find.text('收藏的剧 · 有更新提醒').evaluate().isNotEmpty &&
-            label() == 'nav-mine',
+        () => find.text('扫码推送').evaluate().isNotEmpty && label() == 'nav-mine',
         stableFrames: 3,
         reason: 'OK 切我的页且焦点落稳侧栏我的钮',
       );
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pump();
-      expect(label(), 'top-source');
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pump();
-      bool focusedHasText(String text) {
-        final context = FocusManager.instance.primaryFocus?.context;
-        if (context == null) return false;
-        var found = false;
-        void visit(Element element) {
-          if (found) return;
-          final widget = element.widget;
-          if (widget is Text && widget.data == text) {
-            found = true;
-            return;
-          }
-          element.visitChildElements(visit);
-        }
-
-        context.visitChildElements(visit);
-        return found;
-      }
-
-      for (var i = 0; i < 6 && !focusedHasText('追剧'); i++) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-        await tester.pump();
-      }
-      expect(focusedHasText('追剧'), isTrue, reason: '追剧瓷砖遥控可达');
-      await tester.sendKeyEvent(LogicalKeyboardKey.select);
-      await pumpUntil(
-        tester,
-        () => find.byType(FollowPage).evaluate().isNotEmpty,
-        reason: '追剧瓷砖 OK push 追剧页',
-      );
-      await pumpUntil(
-        tester,
-        () => label() == 'follow-entry',
-        reason: '追剧页空态初始落点',
-      );
-      Navigator.of(tester.element(find.byType(FollowPage))).pop();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.byType(FollowPage), findsNothing);
-      expect(FocusManager.instance.primaryFocus, isNotNull);
-      expect(FocusManager.instance.primaryFocus, isNot(isA<FocusScopeNode>()));
+      expect(find.text('收藏的剧 · 有更新提醒'), findsNothing);
+      expect(find.text('最近观看'), findsNothing);
       await tester.pump(const Duration(seconds: 3));
       await tester.pump(const Duration(seconds: 1));
     },
