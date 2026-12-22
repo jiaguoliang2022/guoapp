@@ -14,6 +14,26 @@ import '../v3/squircle.dart';
 import '../v3/v3_tokens.dart';
 import 'group_card.dart';
 
+/// 封面解码宽分桶（308 流畅度）：未显式指定 decodeWidth
+/// 时按实际显示宽×DPR 选不小于需求的最小桶，上限仍是
+/// 历史默认 380 不放大。旧口径所有封面一律按 380 解码：
+/// 42–54 宽的列表缩略图、84–96 宽的榜单/日历行、TV
+/// 约 150 宽的栅格卡都在解 2.5–9 倍宽的图，解码耗时与
+/// 解码缓存占用按像素面积放大（380² 对 128² 约 8.8 倍）。
+/// 分桶而非精确宽：同尺寸卡共用同一缓存键，滚动回看
+/// 仍同步命中；窗口微调不跨桶不重解码。
+@visibleForTesting
+int coverDecodeWidthFor(double displayWidth, double devicePixelRatio) {
+  if (!displayWidth.isFinite || displayWidth <= 0) {
+    return CoverImage.defaultDecodeWidth;
+  }
+  final need = (displayWidth * devicePixelRatio).ceil();
+  for (final bucket in const [64, 96, 128, 160, 192, 256, 320]) {
+    if (need <= bucket) return bucket;
+  }
+  return CoverImage.defaultDecodeWidth;
+}
+
 const vipGold = Color(0xFFF6C86B);
 const onVipGold = Color(0xFF40300D);
 
@@ -48,7 +68,7 @@ class DramaCover extends StatelessWidget {
     this.rank,
     this.showScore = false,
     this.exploreBlur = false,
-    this.decodeWidth = CoverImage.defaultDecodeWidth,
+    this.decodeWidth,
   });
   final Drama drama;
   final double radius;
@@ -56,7 +76,10 @@ class DramaCover extends StatelessWidget {
   final bool exploreBlur;
   final bool showScore;
   final int? rank;
-  final int decodeWidth;
+
+  /// 显式解码宽（大海报/hero 用）；null 按显示宽分桶
+  /// 自适应，见 [coverDecodeWidthFor]。
+  final int? decodeWidth;
   static const imagesDisabled = bool.fromEnvironment('DISABLE_REMOTE_IMAGES');
 
   @override
@@ -219,7 +242,7 @@ class CoverImage extends StatefulWidget {
     required this.repository,
     required this.placeholder,
     this.retryable = true,
-    this.decodeWidth = defaultDecodeWidth,
+    this.decodeWidth,
     this.alignment = Alignment.center,
   });
   static const defaultDecodeWidth = 380;
@@ -227,7 +250,10 @@ class CoverImage extends StatefulWidget {
   final AppRepository repository;
   final Widget placeholder;
   final bool retryable;
-  final int decodeWidth;
+
+  /// 显式解码宽；null 按显示宽分桶自适应（上限
+  /// [defaultDecodeWidth]），见 [coverDecodeWidthFor]。
+  final int? decodeWidth;
 
   /// 裁切焦点；竖版封面放进横版卡时上移，避免切掉人脸。
   final Alignment alignment;
@@ -254,6 +280,13 @@ class _CoverImageState extends State<CoverImage>
   bool _retrying = false;
   bool _cacheRecovered = false;
   CoverAsset? _failedAsset;
+
+  /// 自适应解码桶（显式 decodeWidth 时不用）：只升不降，
+  /// 窗口缩小时不换缓存键重解码闪占位；换剧时清零重选。
+  int? _decodeBucket;
+
+  int get _effectiveDecodeWidth =>
+      widget.decodeWidth ?? _decodeBucket ?? CoverImage.defaultDecodeWidth;
 
   @override
   void initState() {
@@ -292,6 +325,7 @@ class _CoverImageState extends State<CoverImage>
         oldWidget.drama.cover != widget.drama.cover) {
       _failed = _retryOnFailure = _cacheRecovered = false;
       _failedAsset = null;
+      _decodeBucket = null;
       _revision = widget.repository.catalogUpdates.coverRevision(
         widget.drama.id,
       );
@@ -402,13 +436,13 @@ class _CoverImageState extends State<CoverImage>
     try {
       if (asset?.path case final filePath?) {
         await ResizeImage.resizeIfNeeded(
-          widget.decodeWidth,
+          _effectiveDecodeWidth,
           null,
           FileImage(File(filePath)),
         ).evict();
       } else if (asset?.bytes case final bytes?) {
         await ResizeImage.resizeIfNeeded(
-          widget.decodeWidth,
+          _effectiveDecodeWidth,
           null,
           MemoryImage(bytes),
         ).evict();
@@ -493,6 +527,26 @@ class _CoverImageState extends State<CoverImage>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.decodeWidth != null) return _content();
+    // 自适应分桶要知道实际显示宽：LayoutBuilder 拿到
+    // 约束后选桶（只升不降，见 _decodeBucket）。无界宽
+    // （极少数内在尺寸场景）保持历史默认 380 不猜。
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        if (width.isFinite && width > 0) {
+          final bucket = coverDecodeWidthFor(width, dpr);
+          if (_decodeBucket == null || bucket > _decodeBucket!) {
+            _decodeBucket = bucket;
+          }
+        }
+        return _content();
+      },
+    );
+  }
+
+  Widget _content() {
     if (_direct case final direct?) return _image(direct);
     return FutureBuilder<CoverAsset>(
       future: _asset,
@@ -513,7 +567,7 @@ class _CoverImageState extends State<CoverImage>
         bytes,
         fit: BoxFit.cover,
         alignment: widget.alignment,
-        cacheWidth: widget.decodeWidth,
+        cacheWidth: _effectiveDecodeWidth,
         opacity: opacity,
         excludeFromSemantics: true,
         frameBuilder: _frameBuilder,
@@ -524,7 +578,7 @@ class _CoverImageState extends State<CoverImage>
       File(asset.path!),
       fit: BoxFit.cover,
       alignment: widget.alignment,
-      cacheWidth: widget.decodeWidth,
+      cacheWidth: _effectiveDecodeWidth,
       opacity: opacity,
       excludeFromSemantics: true,
       frameBuilder: _frameBuilder,

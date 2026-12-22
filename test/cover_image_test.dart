@@ -199,8 +199,10 @@ void main() {
     final context = tester.element(find.byType(SizedBox));
     await tester.runAsync(
       () => precacheImage(
+        // 308 自适应分桶：120 宽×DPR1 选 128 桶，预缓存
+        // 按同一桶宽才同步命中（旧口径一律 380）。
         ResizeImage.resizeIfNeeded(
-          CoverImage.defaultDecodeWidth,
+          coverDecodeWidthFor(120, 1),
           null,
           MemoryImage(_pngBytes),
         ),
