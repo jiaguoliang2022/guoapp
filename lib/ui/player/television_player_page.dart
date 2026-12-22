@@ -213,6 +213,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   final _danmakuButton = FocusNode();
   final _listenButton = FocusNode();
   final _immersiveButton = FocusNode();
+  final _volumeButton = FocusNode();
+  final _fullscreenButton = FocusNode();
   final _miniButton = FocusNode(debugLabel: 'tv-player-mini');
   final _sourceButton = FocusNode();
   final _panelFocus = FocusNode(debugLabel: 'tv-player-episodes');
@@ -470,6 +472,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _danmakuButton,
       _listenButton,
       _immersiveButton,
+      _volumeButton,
+      _fullscreenButton,
       _miniButton,
       _sourceButton,
       _panelFocus,
@@ -1063,6 +1067,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _listenButton,
     if (widget.onMiniWindow != null) _miniButton,
     _settingsButton,
+    // PC 底栏补音量/全屏钮（Jordan 2026-12-22 截图反馈缺失）；
+    // TV 音量在设置卡、全屏本满屏，不摆重复钮。
+    if (_pc) _volumeButton,
+    if (_pc) _fullscreenButton,
     _immersiveButton,
   ];
   List<FocusNode> get _allControls => [
@@ -1094,6 +1102,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       node == _listenButton ||
       node == _miniButton && widget.onMiniWindow != null ||
       node == _immersiveButton ||
+      node == _volumeButton && _pc ||
+      node == _fullscreenButton && _pc ||
       node == _sourceButton && _session.canSwitchSourceManually ||
       node == _settingsButton ||
       node == _episodesButton && _session.detail.episodes.isNotEmpty;
@@ -2825,6 +2835,43 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       () => _settings ? _closeSettings() : _openSettings(),
                       size: 48,
                     ),
+                    if (_pc) ...[
+                      const SizedBox(width: 12),
+                      // 音量钮：点开音量档位菜单（滑杆式逐档+静音），
+                      // 滚轮悬停直接调，M 静音、上下键绑定见键盘层；
+                      // 音量持久化在 session.setVolume，系统音量不动。
+                      Listener(
+                        onPointerSignal: (event) {
+                          if (event is PointerScrollEvent) {
+                            _session.changeVolume(
+                              event.scrollDelta.dy < 0 ? 5 : -5,
+                            );
+                            _reveal();
+                          }
+                        },
+                        child: _round(
+                          _volumeButton,
+                          _session.player.state.volume == 0
+                              ? Icons.volume_off_rounded
+                              : Icons.volume_up_rounded,
+                          tr('音量 {0}%', [
+                            _session.player.state.volume.round(),
+                          ]),
+                          () => _openMenu(_Menu.volume, origin: _volumeButton),
+                          size: 48,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      _round(
+                        _fullscreenButton,
+                        _pcFullscreen
+                            ? Icons.fullscreen_exit_rounded
+                            : Icons.fullscreen_rounded,
+                        _pcFullscreen ? tr('退出全屏') : tr('全屏'),
+                        _togglePcFullscreen,
+                        size: 48,
+                      ),
+                    ],
                     const SizedBox(width: 12),
                     // 名实一致：TV 画面本已满屏且电视模式已 immersiveSticky
                     // 隐藏系统栏，此钮实际只隐藏播控进沉浸观看（糖葫芦
