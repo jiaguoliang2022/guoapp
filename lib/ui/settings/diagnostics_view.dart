@@ -1,8 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import '../../app_updater.dart';
 import '../../crash_evidence.dart';
 import '../../crash_reporter.dart';
 import '../../diagnostics_report.dart';
@@ -90,6 +92,30 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
     if (mounted) setState(() => _crashes = crashes);
   }
 
+  /// 导出 Windows 升级日志（复制脱敏）：升级循环排查不用再去
+  /// %TEMP% 翻文件，诊断页一键复制发维护者。
+  Future<void> _copyUpdateLog() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final String log;
+    try {
+      log = await (await UpdateStateStore.open()).readLog();
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(tr('暂无升级日志'))));
+      }
+      return;
+    }
+    if (!mounted) return;
+    if (log.trim().isEmpty) {
+      messenger.showSnackBar(SnackBar(content: Text(tr('暂无升级日志'))));
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: redactSensitiveText(log)));
+    if (mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(tr('升级日志已复制（已脱敏）'))));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final version = AppScope.of(context).version;
@@ -170,8 +196,9 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
               ],
             ),
             const SizedBox(height: 12),
-            Row(
+            Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
                 FocusRing(
                   radius: 999,
@@ -189,6 +216,15 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
                     label: Text(tr('分享诊断（已脱敏）')),
                   ),
                 ),
+                if (Platform.isWindows)
+                  FocusRing(
+                    radius: 999,
+                    child: TextButton.icon(
+                      onPressed: _copyUpdateLog,
+                      icon: const Icon(Icons.system_update_alt_rounded),
+                      label: Text(tr('导出升级日志（复制，已脱敏）')),
+                    ),
+                  ),
               ],
             ),
             const SizedBox(height: 12),

@@ -245,7 +245,18 @@ func isPortableWindows() bool {
 	if err != nil {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(filepath.Dir(executable), "userdata"))
+	return isPortableWindowsDir(filepath.Dir(executable))
+}
+
+// isPortableWindowsDir：有 Inno 卸载程序 unins000.exe 必是安装版
+// （哪怕旁边有 userdata 也不下 zip 覆盖）；无卸载程序且有
+// userdata 目录才是便携版。306 前只看 userdata，安装目录旁有
+// userdata 会误判便携、便携删了 userdata 会误判安装装错目录。
+func isPortableWindowsDir(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, "unins000.exe")); err == nil {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(dir, "userdata"))
 	return err == nil && info.IsDir()
 }
 

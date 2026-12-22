@@ -30,37 +30,90 @@ class AppUpdater {
   static Future<void> openInstallPermission() =>
       _channel.invokeMethod<void>('openInstallPermission');
 
-  static Future<String> install(String path) async {
-    if (!kIsWeb && Platform.isWindows) return _installWindows(path);
+  static Future<String> install(
+    String path, {
+    String targetVersion = '',
+    String downloadUrl = '',
+  }) async {
+    if (!kIsWeb && Platform.isWindows) {
+      return _installWindows(
+        path,
+        targetVersion: targetVersion,
+        downloadUrl: downloadUrl,
+      );
+    }
     return await _channel.invokeMethod<String>('installApk', {'path': path}) ??
         '';
   }
 
   /// Windows 升级助手：独立 PowerShell 进程，不随本进程退出而死。
   /// 等本进程完全退出（文件解锁）→ 静默运行安装包或解压便携包
-  /// 覆盖（保留 userdata）→ 无论成败都重新拉起糖果，失败也不
-  /// 把用户留在关掉的软件外面。日志写临时目录供排查。
-  static Future<String> _installWindows(String packagePath) async {
+  /// 覆盖（保留 userdata）→ 校验 exe 版本 → 无论成败都重新拉起
+  /// 糖果。拉助手之前主程序先落 pending 状态与第一行日志：助手
+  /// 没跑起来（执行策略/杀毒拦截）时，下次启动也能检测到升级
+  /// 未完成并弹窗明示，不再静默循环提示更新（306 修复）。
+  static Future<String> _installWindows(
+    String packagePath, {
+    required String targetVersion,
+    required String downloadUrl,
+  }) async {
     final exe = Platform.resolvedExecutable;
+    final state = await UpdateStateStore.open();
+    await state.beginPending(
+      targetVersion: targetVersion,
+      packagePath: packagePath,
+      exePath: exe,
+      downloadUrl: downloadUrl,
+    );
     final script = File('${Directory.systemTemp.path}/candy-update-helper.ps1');
     await script.writeAsString(windowsUpdateHelperScript());
-    await Process.start('powershell.exe', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-WindowStyle',
-      'Hidden',
-      '-File',
-      script.path,
-      '-WaitPid',
-      '$pid',
-      '-Package',
-      packagePath,
-      '-Exe',
-      exe,
-    ], mode: ProcessStartMode.detached);
-    return 'restarting';
+    var helperStarted = false;
+    try {
+      await Process.start('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-WindowStyle',
+        'Hidden',
+        '-File',
+        script.path,
+        '-WaitPid',
+        '$pid',
+        '-Package',
+        packagePath,
+        '-Exe',
+        exe,
+        '-TargetVersion',
+        targetVersion,
+        '-LogPath',
+        state.logFile.path,
+        '-ResultPath',
+        state.resultFile.path,
+      ], mode: ProcessStartMode.detached);
+      // 助手第一行日志落盘才算真跑起来；等不到就走兜底，
+      // 不把用户留在“关了软件、什么都没装”的状态。
+      for (var i = 0; i < 15 && !helperStarted; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        helperStarted = await state.helperAlive();
+      }
+    } catch (failure) {
+      await state.appendLog('powershell launch failed: $failure');
+    }
+    if (helperStarted) return 'restarting';
+    await state.appendLog('helper not started, fallback direct install');
+    if (packagePath.toLowerCase().endsWith('.exe')) {
+      // 兜底：主程序直接拉起安装包非静默安装，指定装回运行
+      // 目录，用户点几下下一步即可；本进程随后退出解锁文件。
+      final appDir = File(exe).parent.path;
+      await Process.start(packagePath, [
+        '/DIR=$appDir',
+        '/CLOSEAPPLICATIONS',
+        '/NORESTART',
+      ], mode: ProcessStartMode.detached);
+      return 'restarting';
+    }
+    throw AppFailure(tr('升级助手未能启动，请手动下载安装包覆盖安装'));
   }
 
   /// 升级助手已拉起后关闭本进程，助手等它退出再装。
@@ -346,46 +399,300 @@ Future<File> _downloadInto(
   }
 }
 
+/// 一次未完成的 Windows 升级（下次启动弹窗明示用）。
+class PendingUpdateFailure {
+  const PendingUpdateFailure({
+    required this.targetVersion,
+    required this.reason,
+    required this.logPath,
+    required this.downloadUrl,
+  });
+  final String targetVersion;
+  final String reason;
+  final String logPath;
+  final String downloadUrl;
+}
+
+/// Windows 升级状态落盘：pending（已发起未确认）、result（助手
+/// 结果）、failedVersion（同版本失败一次不再自动提示）、日志。
+/// 全部放在应用支持目录（便携/安装版都可写），日志同时双写
+/// %TEMP%\candy-update.log 方便用户按旧路径找。
+class UpdateStateStore {
+  UpdateStateStore(this.directory);
+  final Directory directory;
+  final List<File> _extraLogFiles = [];
+
+  File get pendingFile => File('${directory.path}/candy-update-pending.json');
+  File get resultFile => File('${directory.path}/candy-update-result.json');
+  File get failedFile => File('${directory.path}/candy-update-failed.json');
+  File get logFile => File('${directory.path}/candy-update.log');
+  File get tempLogFile =>
+      File('${Directory.systemTemp.path}/candy-update.log');
+
+  static Future<UpdateStateStore> open() async {
+    final support = await getApplicationSupportDirectory();
+    final directory = Directory('${support.path}/updates');
+    await directory.create(recursive: true);
+    return UpdateStateStore(directory);
+  }
+
+  Future<void> appendLog(String message) async {
+    final line =
+        '${DateTime.now().toIso8601String()} $message\n';
+    for (final file in [logFile, tempLogFile, ..._extraLogFiles]) {
+      try {
+        await file.writeAsString(line, mode: FileMode.append);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> beginPending({
+    required String targetVersion,
+    required String packagePath,
+    required String exePath,
+    required String downloadUrl,
+  }) async {
+    // 新一轮尝试先清旧结果/失败标记，手动重试不受上次失败压制。
+    for (final file in [resultFile, failedFile]) {
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    }
+    await pendingFile.writeAsString(
+      jsonEncode({
+        'targetVersion': targetVersion,
+        'package': packagePath,
+        'exe': exePath,
+        'downloadUrl': downloadUrl,
+        'startedAt': DateTime.now().toIso8601String(),
+      }),
+    );
+    // 日志再双写 exe 同目录与文档 Candy：%TEMP% 被清/助手没跑
+    // 时用户也能在熟悉位置找到（Jordan 实测 %TEMP% 无日志）。
+    _extraLogFiles.add(File('${File(exePath).parent.path}/candy-update.log'));
+    try {
+      final documents = await getApplicationDocumentsDirectory();
+      final candy = Directory('${documents.path}/Candy');
+      await candy.create(recursive: true);
+      _extraLogFiles.add(File('${candy.path}/candy-update.log'));
+    } catch (_) {}
+    await appendLog(
+      'main start update target=$targetVersion package=$packagePath exe=$exePath',
+    );
+  }
+
+  /// 助手第一行日志是否已落盘（主程序写的行不算）。
+  Future<bool> helperAlive() async {
+    try {
+      if (!await logFile.exists()) return false;
+      final log = await logFile.readAsString();
+      final marker = log.lastIndexOf('main start update');
+      return (marker < 0 ? log : log.substring(marker))
+          .contains('helper start');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String> failedVersion() async {
+    try {
+      if (!await failedFile.exists()) return '';
+      final decoded = jsonDecode(await failedFile.readAsString());
+      return decoded is Map ? '${decoded['targetVersion'] ?? ''}' : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// 启动时结算上次升级：已升到目标版清状态返回 null；没升上去
+  /// 返回失败信息并记 failedVersion（同版本不再自动提示）。
+  Future<PendingUpdateFailure?> consumePending(String currentVersion) async {
+    try {
+      if (!await pendingFile.exists()) return null;
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(await pendingFile.readAsString());
+      } catch (_) {
+        await pendingFile.delete().catchError((_) => pendingFile);
+        return PendingUpdateFailure(
+          targetVersion: '',
+          reason: tr('升级状态文件损坏'),
+          logPath: logFile.path,
+          downloadUrl: '',
+        );
+      }
+      if (decoded is! Map) return null;
+      final target = '${decoded['targetVersion'] ?? ''}';
+      final downloadUrl = '${decoded['downloadUrl'] ?? ''}';
+      await pendingFile.delete().catchError((_) => pendingFile);
+      if (target.isEmpty ||
+          compareUpdateBuilds(currentVersion, target) >= 0) {
+        for (final file in [resultFile, failedFile]) {
+          try {
+            if (await file.exists()) await file.delete();
+          } catch (_) {}
+        }
+        await appendLog('update confirmed current=$currentVersion');
+        return null;
+      }
+      var reason = tr('升级助手未完成安装');
+      try {
+        if (await resultFile.exists()) {
+          final result = jsonDecode(await resultFile.readAsString());
+          if (result is Map && '${result['reason'] ?? ''}'.isNotEmpty) {
+            reason = '${result['reason']}';
+            final exit = result['exitCode'];
+            if (exit != null) reason = '$reason（退出码 $exit）';
+          }
+        }
+      } catch (_) {}
+      await failedFile.writeAsString(
+        jsonEncode({'targetVersion': target, 'reason': reason}),
+      );
+      await appendLog('update failed target=$target reason=$reason');
+      return PendingUpdateFailure(
+        targetVersion: target,
+        reason: reason,
+        logPath: logFile.path,
+        downloadUrl: downloadUrl,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String> readLog() async {
+    try {
+      if (await logFile.exists()) return await logFile.readAsString();
+      if (await tempLogFile.exists()) return await tempLogFile.readAsString();
+    } catch (_) {}
+    return '';
+  }
+}
+
+/// 按 +build 号比较版本（与 Go 清单判定同口径）；无 build 号
+/// 时退回字符串比较。返回负/0/正。
+int compareUpdateBuilds(String a, String b) {
+  int? buildOf(String version) =>
+      int.tryParse(version.split('+').lastOrNull ?? '');
+  final buildA = buildOf(a);
+  final buildB = buildOf(b);
+  if (buildA != null && buildB != null) return buildA.compareTo(buildB);
+  return a.compareTo(b);
+}
+
 /// Windows 升级助手脚本（纯文本，可单测）：参数由 Process.start
-/// 逐个传入，路径含空格/中文也不拼命令字符串。
+/// 逐个传入，路径含空格/中文也不拼命令字符串。第一行就双写
+/// 日志；setup 传 /DIR= 装回运行目录；装完校验 exe 文件版本
+/// 升到目标版才算成功；结果写 result 文件供下次启动明示。
 String windowsUpdateHelperScript() => r'''
 param(
   [int]$WaitPid,
   [string]$Package,
-  [string]$Exe
+  [string]$Exe,
+  [string]$TargetVersion,
+  [string]$LogPath,
+  [string]$ResultPath
 )
 $ErrorActionPreference = 'Continue'
-$log = Join-Path $env:TEMP 'candy-update.log'
+$tempLog = Join-Path $env:TEMP 'candy-update.log'
 function Log($msg) {
-  Add-Content -Path $log -Value ("{0} {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg)
+  $line = "{0} {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg
+  foreach ($path in @($LogPath, $tempLog)) {
+    if ($path) { try { Add-Content -Path $path -Value $line } catch {} }
+  }
 }
+function Write-Result($status, $exitCode, $reason, $versionAfter) {
+  if (-not $ResultPath) { return }
+  try {
+    @{ status = $status; exitCode = $exitCode; reason = $reason;
+       targetVersion = $TargetVersion; versionAfter = $versionAfter } |
+      ConvertTo-Json | Set-Content -Path $ResultPath -Encoding UTF8
+  } catch {}
+}
+function Exe-Build($path) {
+  try {
+    $info = (Get-Item -LiteralPath $path).VersionInfo
+    foreach ($v in @($info.ProductVersion, $info.FileVersion)) {
+      if ($v -match '\+(\d+)') { return [int]$Matches[1] }
+      if ($v -match '^\d+\.\d+\.\d+\.(\d+)$') { return [int]$Matches[1] }
+    }
+  } catch {}
+  return -1
+}
+$exitCode = $null
+$reason = ''
 try {
-  Log "helper start pid=$WaitPid package=$Package exe=$Exe"
+  Log "helper start pid=$WaitPid package=$Package exe=$Exe target=$TargetVersion"
   try { Wait-Process -Id $WaitPid -Timeout 60 -ErrorAction Stop } catch {}
   Start-Sleep -Milliseconds 800
+  $appDir = Split-Path -Parent $Exe
+  # 清理没随主进程退出的子进程（Python/播放内核锁 DLL 会让
+  # 覆盖失败）：只杀运行目录下的进程，不碰安装包本身。
+  try {
+    $appPrefix = $appDir.TrimEnd('\') + '\'
+    if (($appDir -split '\\').Count -ge 3) {
+      Get-CimInstance Win32_Process | Where-Object {
+        $_.ExecutablePath -and
+        $_.ExecutablePath.StartsWith($appPrefix, [StringComparison]::OrdinalIgnoreCase) -and
+        $_.ExecutablePath -ne $Package -and $_.ProcessId -ne $PID
+      } | ForEach-Object {
+      Log "kill leftover $($_.Name) pid=$($_.ProcessId)"
+        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+      }
+    }
+  } catch {}
   if ($Package -like '*.zip') {
-    $appDir = Split-Path -Parent $Exe
     $staging = Join-Path $env:TEMP ('candy-update-' + [guid]::NewGuid().ToString('N'))
     Expand-Archive -LiteralPath $Package -DestinationPath $staging -Force
     Get-ChildItem -LiteralPath $staging -Force |
       Where-Object { $_.Name -ne 'userdata' } |
-      ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force }
+      ForEach-Object {
+        $src = $_.FullName
+        $done = $false
+        for ($i = 0; $i -lt 10 -and -not $done; $i++) {
+          try {
+            Copy-Item -LiteralPath $src -Destination $appDir -Recurse -Force -ErrorAction Stop
+            $done = $true
+          } catch {
+            Log "copy retry $src : $_"
+            Start-Sleep -Milliseconds 500
+          }
+        }
+        if (-not $done) { throw "copy failed: $src" }
+      }
     Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+    $exitCode = 0
     Log 'portable zip applied'
   } else {
     $p = Start-Process -FilePath $Package -ArgumentList @(
       '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
-      '/CLOSEAPPLICATIONS', '/NOCANCEL'
+      '/CLOSEAPPLICATIONS', '/NOCANCEL', "/DIR=`"$appDir`""
     ) -Wait -PassThru
-    Log "installer exit=$($p.ExitCode)"
+    $exitCode = $p.ExitCode
+    Log "installer exit=$exitCode dir=$appDir"
+    if ($exitCode -ne 0) { $reason = "installer failed" }
   }
 } catch {
-  Log "helper error: $_"
-} finally {
-  if (Test-Path -LiteralPath $Exe) {
-    Start-Process -FilePath $Exe
-    Log 'relaunched'
-  }
+  $reason = "helper error: $_"
+  Log $reason
+}
+$versionAfter = Exe-Build $Exe
+$targetBuild = -1
+if ($TargetVersion -match '\+(\d+)') { $targetBuild = [int]$Matches[1] }
+if (-not $reason -and $targetBuild -ge 0 -and $versionAfter -ge 0 -and $versionAfter -lt $targetBuild) {
+  $reason = "version not upgraded (exe build $versionAfter, target $targetBuild)"
+}
+if ($reason) {
+  Write-Result 'failed' $exitCode $reason $versionAfter
+  Log "update failed: $reason"
+} else {
+  Write-Result 'success' $exitCode '' $versionAfter
+  Log "update success exe build=$versionAfter"
+}
+if (Test-Path -LiteralPath $Exe) {
+  Start-Process -FilePath $Exe
+  Log 'relaunched'
 }
 ''';
 

@@ -345,3 +345,22 @@ func TestCheckUpdateDefaultManifestSourceTimeout(t *testing.T) {
 		t.Fatalf("checkUpdate took %v, hanging source was not cut off", elapsed)
 	}
 }
+
+func TestIsPortableWindowsDir(t *testing.T) {
+	dir := t.TempDir()
+	if isPortableWindowsDir(dir) {
+		t.Fatal("empty dir must not be portable")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "userdata"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !isPortableWindowsDir(dir) {
+		t.Fatal("userdata without uninstaller must be portable")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "unins000.exe"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if isPortableWindowsDir(dir) {
+		t.Fatal("unins000.exe present must be installed, not portable")
+	}
+}

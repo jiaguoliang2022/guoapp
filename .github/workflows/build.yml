@@ -538,6 +538,27 @@ jobs:
         shell: pwsh
         run: if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup --no-progress -y }
       - run: python scripts/build_windows.py
+      - name: Windows update helper smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist/windows/*-windows-x64-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'setup.exe not found' }
+          $installDir = Join-Path $env:RUNNER_TEMP 'candy-smoke-install'
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/NOCANCEL',"/DIR=`"$installDir`"") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "silent install exit=$($p.ExitCode)" }
+          $exe = Get-ChildItem -Path $installDir -Filter *.exe | Where-Object { $_.Name -notlike 'unins*' } | Select-Object -First 1
+          if (-not $exe) { throw 'installed exe not found' }
+          # 从 Dart 源码抽助手脚本原文跑一遍：模拟在线升级装回运行目录。
+          python -c "import re,pathlib; s=pathlib.Path('lib/app_updater.dart').read_text(encoding='utf-8'); m=re.search(r\"windowsUpdateHelperScript\(\) => r'''(.*?)''';\", s, re.S); pathlib.Path(r'$env:RUNNER_TEMP\candy-update-helper.ps1').write_text(m.group(1), encoding='utf-8')"
+          $version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value
+          $log = Join-Path $env:RUNNER_TEMP 'candy-smoke.log'
+          $result = Join-Path $env:RUNNER_TEMP 'candy-smoke-result.json'
+          & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\candy-update-helper.ps1" -WaitPid 999999 -Package $setup.FullName -Exe $exe.FullName -TargetVersion $version -LogPath $log -ResultPath $result
+          Get-Content $log
+          $r = Get-Content $result -Raw | ConvertFrom-Json
+          if ($r.status -ne 'success') { throw "helper smoke failed: $($r.reason) exit=$($r.exitCode)" }
+          Get-Process | Where-Object { $_.Path -eq $exe.FullName } | Stop-Process -Force -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         with:
           name: windows

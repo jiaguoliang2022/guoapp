@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -78,8 +79,24 @@ Future<void> _checkAppUpdateAtStartup(
   final repository = AppScope.of(context).repository;
   final String current;
   final AppUpdate update;
+  var failedVersion = '';
   try {
     current = await currentAppVersion();
+    // 先结算上次 Windows 升级：没升上去弹窗明示原因+手动下载，
+    // 同版本失败过不再自动提示，断更新循环（手动检查可重试）。
+    if (Platform.isWindows) {
+      try {
+        final state = await UpdateStateStore.open();
+        final failure = await state.consumePending(current);
+        failedVersion = await state.failedVersion();
+        if (failure != null && context.mounted) {
+          await _showUpdateFailure(context, current, failure);
+          if (!context.mounted) return;
+        }
+      } catch (_) {
+        // 结算失败不挡正常更新检查。
+      }
+    }
     if (!store.checkUpdates) return;
     final latest = await repository.checkUpdate(current);
     if (latest == null) return;
@@ -87,7 +104,11 @@ Future<void> _checkAppUpdateAtStartup(
   } catch (_) {
     return;
   }
-  if (update.version == store.ignoredUpdate || !context.mounted) return;
+  if (update.version == store.ignoredUpdate ||
+      update.version == failedVersion ||
+      !context.mounted) {
+    return;
+  }
   // 非阻塞横幅：不抢焦点、不挡操作，用户点「查看更新」才弹
   // 完整更新窗（只有稍后/立即更新，忽略此版本在设置 › 关于）；点「忽略」只
   // 收横幅，下次启动再提醒。横幅挂在壳层 ScaffoldMessenger，
@@ -131,6 +152,67 @@ Future<void> _handleStartupUpdateChoice(
       if (context.mounted) await _runInAppUpdate(context, update);
     case _UpdateChoice.dismiss || null:
       return;
+  }
+}
+
+/// 上次升级没装上：明示原因，给打开日志/手动下载，不静默循环。
+Future<void> _showUpdateFailure(
+  BuildContext context,
+  String current,
+  PendingUpdateFailure failure,
+) async {
+  final choice = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(tr('上次升级未完成')),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 420),
+        child: SingleChildScrollView(
+          child: Text(
+            tr('升级到 {0} 没有成功，当前仍是 {1}。原因：{2}\n\n同一版本不会再自动提示更新，可在设置 › 关于手动检查重试，或手动下载安装包覆盖安装（数据不丢）。', [
+              failure.targetVersion,
+              current,
+              failure.reason,
+            ]),
+          ),
+        ),
+      ),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'log'),
+            child: Text(tr('复制日志路径')),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'download'),
+            child: Text(tr('手动下载')),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(dialogContext, 'ok'),
+            child: Text(tr('知道了')),
+          ),
+        ),
+      ],
+    ),
+  );
+  if (!context.mounted) return;
+  if (choice == 'log') {
+    await Clipboard.setData(ClipboardData(text: failure.logPath));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('日志路径已复制'))),
+      );
+    }
+  } else if (choice == 'download' && failure.downloadUrl.isNotEmpty) {
+    await _openRelease(context, failure.downloadUrl);
   }
 }
 
@@ -389,7 +471,11 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
     if (navigator.canPop()) navigator.pop();
     if (!context.mounted) return;
     if (!await _ensureInstallPermission(context)) return;
-    final outcome = await AppUpdater.install(file.path);
+    final outcome = await AppUpdater.install(
+      file.path,
+      targetVersion: update.version,
+      downloadUrl: update.url,
+    );
     if (outcome == 'restarting') {
       // Windows：升级助手已拉起，关闭本进程让它静默安装，
       // 装完自动重新启动，不走浏览器、不用手动关软件。
