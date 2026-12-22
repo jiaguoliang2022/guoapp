@@ -137,8 +137,7 @@ class _ImageFadeOnceState extends State<_ImageFadeOnce>
     if (!oldWidget.ready && widget.ready && !_done && _controller == null) {
       final duration = Motion.of(context, Motion.medium);
       if (duration == Duration.zero) {
-        _done = true;
-        return;
+          return;
       }
       final controller = _controller = AnimationController(
         vsync: this,
@@ -151,7 +150,7 @@ class _ImageFadeOnceState extends State<_ImageFadeOnce>
         _opacity = null;
         _controller?.dispose();
         _controller = null;
-        if (mounted) setState(() => _done = true);
+        if (mounted) setState(() {});
       });
       controller.forward();
     }
@@ -191,7 +190,6 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
   AnimationController? _controller;
   CurvedAnimation? _opacity;
   var _started = false;
-  var _done = false;
 
   @override
   void didChangeDependencies() {
@@ -202,7 +200,6 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
         ? Motion.of(context, Motion.medium)
         : Duration.zero;
     if (duration == Duration.zero) {
-      _done = true;
       return;
     }
     final controller = _controller = AnimationController(
@@ -212,11 +209,9 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
     _opacity = CurvedAnimation(parent: controller, curve: Motion.enter);
     controller.addStatusListener((status) {
       if (status != AnimationStatus.completed) return;
-      _opacity?.dispose();
-      _opacity = null;
-      _controller?.dispose();
-      _controller = null;
-      if (mounted) setState(() => _done = true);
+      // 包装常驻不撤：撤包装会让子树换父重挂，焦点状态
+      // 归零白边消失（历史页首卡首帧无白边残留同因）。
+      if (mounted) setState(() {});
     });
     controller.forward();
   }
@@ -230,7 +225,6 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    if (_done) return widget.child;
     final opacity = _opacity;
     if (opacity == null) return widget.child;
     return FadeTransition(opacity: opacity, child: widget.child);
@@ -285,10 +279,9 @@ class _EnterOnceState extends State<EnterOnce>
     );
     controller.addStatusListener((status) {
       if (status != AnimationStatus.completed) return;
-      _curve?.dispose();
-      _curve = null;
-      _controller?.dispose();
-      _controller = null;
+      // 包装常驻不撤（同 FadeIn）：动画完成撤 Fade/Slide
+      // 会重挂子树，首卡焦点状态归零、白边不显，按方向键
+      // 移焦才恢复。控制器随 dispose 释放。
       if (mounted) setState(() {});
     });
     controller.forward();

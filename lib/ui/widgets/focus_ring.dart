@@ -1571,11 +1571,23 @@ class _FocusOutlineState extends State<FocusOutline> {
       if (_outline case final outline? when mounted) {
         shown.value = outline;
         _focusedOutline.value = this;
+        // 首帧 leader 尺寸可能还没就绪、描边画了个空：
+        // 强制再出一帧重画，不等用户按方向键才显形
+        // （进历史页首帧白边不显、右键才显残留）。
+        WidgetsBinding.instance.ensureVisualUpdate();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _outline == outline) {
+            shown.value = null;
+            shown.value = outline;
+            WidgetsBinding.instance.ensureVisualUpdate();
+          }
+        });
       } else {
         if (shown.value?.link == link) shown.value = null;
         if (_focusedOutline.value == this) _focusedOutline.value = null;
       }
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   _Ring? _ring(RenderBox root) {
