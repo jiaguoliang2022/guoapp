@@ -406,7 +406,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return switch (group) {
       SettingsGroup.appearance =>
         displayModes[platformDisplayMode(store.displayMode)] ?? '',
-      SettingsGroup.playback => tr('倍速、清晰度、解码与手势'),
+      SettingsGroup.playback => tr('听歌、听剧、倍速、清晰度与解码'),
       SettingsGroup.danmaku => tr('字号、颜色、显示区域与屏蔽词'),
       SettingsGroup.bindings =>
         Platform.isWindows
@@ -418,10 +418,10 @@ class _SettingsPageState extends State<SettingsPage> {
         Platform.isAndroid ? tr('默认画质、同时下载数量、自动导出') : tr('默认画质、VIP 集、同时下载数量'),
       SettingsGroup.storage => tr('下载目录、清理缓存、删除全部数据'),
       SettingsGroup.modules => tr('安装、启用/停用、删除站源模块'),
-      SettingsGroup.backup => tr('备份、WebDAV 同步与换机迁移'),
+      SettingsGroup.backup => tr('扫码推送、备份、WebDAV 同步与换机迁移'),
       SettingsGroup.proxy => tr('连接方式、代理地址'),
       SettingsGroup.users => tr('当前：{0}', [store.profile.name]),
-      SettingsGroup.advanced => tr('重置播放设置、重置全部设置'),
+      SettingsGroup.advanced => tr('观看统计、重置播放设置、重置全部设置'),
       SettingsGroup.about =>
         scope.version.isEmpty
             ? tr('版本未知')
@@ -986,9 +986,9 @@ class _SettingsPageState extends State<SettingsPage> {
   /// - 用户：当前用户行（不是第一个用户）；
   /// - mihomo 子页：开启/停止代理开关（不是刷新图标钮）。
   /// 其余分组/子页遍历首项本身即当前值或首个有意义动作
-  /// （外观语言、弹幕显示开关、下载默认画质、备份导出、
-  /// 代理连接方式、控制老板键、高级重置播放设置（有确认
-  /// 弹窗）、WebDAV 地址框、换机发送、诊断导出、本地
+  /// （外观语言、弹幕显示开关、下载默认画质、备份扫码
+  /// 推送、代理连接方式、控制老板键、高级观看统计
+  /// （308 并入）、WebDAV 地址框、换机发送、诊断导出、本地
   /// 播放、用户编辑用户名），不另设偏好。
   FocusNode? _preferredDetailFocus() {
     if (_subpage != null) {
@@ -1103,7 +1103,9 @@ class _SettingsPageState extends State<SettingsPage> {
     bool matches(String source) => title == tr(source);
     if (matches('模糊封面')) return [tr('在主页显示模糊封面按钮')];
     if (matches('代理地址')) return [tr('代理地址'), tr('连接方式')];
-    if (matches('用户与密码')) return [widget.store.profile.name];
+    if (matches('用户与密码') || matches('切换用户')) {
+      return [widget.store.profile.name];
+    }
     if (matches('锁定当前用户')) {
       return [tr('锁定当前用户'), widget.store.profile.name];
     }

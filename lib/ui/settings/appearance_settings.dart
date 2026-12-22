@@ -100,7 +100,7 @@ class AppearanceSettings extends StatelessWidget {
             ),
             const Divider(indent: 64, endIndent: 16),
             if (!AppScope.of(context).television) ...[
-              // PC 照 TV 七入口历史独立侧栏，此开关在该形态
+              // PC 照 TV 六入口历史独立侧栏，此开关在该形态
               // 不生效，藏掉不留死开关；
               // 手机/平板/旧 PC 形态照常。
               if (!AppScope.pcTvLayoutOf(context)) ...[

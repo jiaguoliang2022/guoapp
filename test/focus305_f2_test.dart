@@ -177,9 +177,9 @@ void main() {
       final repo = FakeRepository()
         ..jobs = [downloadJob(drama('a', title: '甲剧'), 1)];
       await _pumpPc(tester, repository: repo);
-      await _ctrl(tester, LogicalKeyboardKey.digit6);
+      await _ctrl(tester, LogicalKeyboardKey.digit5);
       await _pump(tester);
-      expect(find.byType(DownloadsPage), findsOneWidget, reason: 'Ctrl+6 开下载');
+      expect(find.byType(DownloadsPage), findsOneWidget, reason: 'Ctrl+5 开下载');
       await tester.tap(
         find.text('甲剧').hitTestable().first,
         kind: PointerDeviceKind.mouse,
@@ -226,14 +226,30 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.windows),
       (tester) async {
         await _pumpPc(tester, legacy: legacy);
-        // 我的 tab → 模块子页（tab 路由内子页，带输入框）。
-        await tester.tap(
-          find.byKey(const ValueKey('nav-mine')).hitTestable().first,
-          kind: PointerDeviceKind.mouse,
-        );
-        await _pump(tester);
+        if (legacy) {
+          // 旧形态：我的 tab → 扫码推送子页（带输入框）。
+          await tester.tap(
+            find.byKey(const ValueKey('nav-mine')).hitTestable().first,
+            kind: PointerDeviceKind.mouse,
+          );
+          await _pump(tester);
+        } else {
+          // 308 照 TV 形态无「我的」：设置侧栏 → 备份组 →
+          // 扫码推送行（入口并入设置不丢）。
+          await tester.tap(
+            find.byKey(const ValueKey('side-settings')).hitTestable().first,
+            kind: PointerDeviceKind.mouse,
+          );
+          await _pump(tester);
+          await _pump(tester);
+          await tester.tap(
+            find.text('备份').hitTestable().first,
+            kind: PointerDeviceKind.mouse,
+          );
+          await _pump(tester);
+        }
         final entry = find.text('扫码推送').hitTestable();
-        expect(entry, findsWidgets, reason: '我的页有扫码推送入口');
+        expect(entry, findsWidgets, reason: '扫码推送入口可达');
         await tester.tap(entry.first, kind: PointerDeviceKind.mouse);
         await _pump(tester);
         await _pump(tester);
@@ -257,7 +273,7 @@ void main() {
           isNull,
           reason: '第一下已 unfocus',
         );
-        // 第二下退子页回我的。
+        // 第二下退子页。
         await _key(tester, LogicalKeyboardKey.escape);
         await _pump(tester);
         expect(find.byType(ScanPushPage), findsNothing, reason: '第二下退子页');

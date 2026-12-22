@@ -44,11 +44,12 @@ Future<void> _open(WidgetTester tester, Widget page) async {
   await _pump(tester);
 }
 
-/// 趋势柱行横跨页宽（页边距 14 + 卡内边距 14）：按柱
-/// 总数算槽宽，由焦点矩形中心反推当前柱下标。
+/// 趋势柱行横跨限宽内容（308 PageContentCap：TV 外层
+/// 边距 42 + 1180 居中余量 8 + 页边距 16 + 卡内边距
+/// 14）：按柱总数算槽宽，由焦点矩形中心反推下标。
 int _barIndex(int total) {
-  const left = 28.0;
-  const width = 1280.0 - 56;
+  const left = 80.0;
+  const width = 1180.0 - 32 - 28;
   final slot = width / total;
   return ((_primaryRect().center.dx - left) / slot).floor().clamp(0, total - 1);
 }
