@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
+
 import 'app_language.dart';
 import 'diary_service.dart';
 
@@ -179,10 +181,18 @@ List<String> pythonRuntimeMissingFiles(PythonRuntimeLocation location) {
     return false;
   }
 
-  // 宿主共享源码与清单（三平台共同）。
+  // 宿主共享源码与清单（三平台共同）。308 补垫片与
+  // base/__init__.py：此前 copy_host 漏拷 cachetools/ujson/
+  // base/htmlParser 且校验清单也没有，PC 包缺文件却报完整，
+  // 社区脚本 import 即挂还查不出。
   check('host/desktop_host.py', 100);
   check('host/spider_runner.py', 100);
+  check('host/jsonpath.py', 100);
+  check('host/cachetools.py', 100);
+  check('host/ujson.py', 100);
   check('host/base/spider.py', 100);
+  check('host/base/htmlParser.py', 100);
+  check('host/base/__init__.py', 0);
   check('runtime-manifest.json', 10);
   final deps = ['requests', 'bs4', 'Crypto', 'pyquery', 'lxml', 'json5'];
   if (location.executable.toLowerCase().endsWith('.exe')) {
@@ -263,6 +273,31 @@ class PythonWorkerExitRecord {
   final String siteName;
   final String stderrTail;
   final DateTime at;
+
+  /// 落盘格式（308）：退出记录只存内存时，用户重启应用后
+  /// 诊断页一片空白，维护者拿不到上次启动即退的退出码与
+  /// stderr。落盘到应用支持目录，重启后诊断/导出可查。
+  Map<String, Object?> toJson() => {
+    'exitCode': exitCode,
+    'phase': phase,
+    'siteName': siteName,
+    'stderrTail': stderrTail,
+    'at': at.toIso8601String(),
+  };
+
+  static PythonWorkerExitRecord? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final at = DateTime.tryParse(raw['at']?.toString() ?? '');
+    if (at == null) return null;
+    final code = raw['exitCode'];
+    return PythonWorkerExitRecord(
+      exitCode: code is num ? code.toInt() : null,
+      phase: raw['phase']?.toString() ?? 'idle',
+      siteName: raw['siteName']?.toString() ?? '',
+      stderrTail: raw['stderrTail']?.toString() ?? '',
+      at: at,
+    );
+  }
 }
 
 /// 诊断页 Python 运行时状态快照。
@@ -287,6 +322,39 @@ class PythonRuntimeDiagnostics {
   final PythonWorkerExitRecord? lastExit;
 
   bool get intact => found && missingFiles.isEmpty;
+}
+
+/// 子进程环境净化（308）：用户机器上若装过系统 Python 并设了
+/// PYTHONHOME/PYTHONPATH/PYTHONSTARTUP/PYTHONEXECUTABLE，
+/// 内置解释器会被带偏到系统标准库/用户脚本，启动即退且
+/// 覆盖重装也修不好（环境变量不在安装目录里）。拉起 worker
+/// 前剔除这四项（Windows 环境变量名大小写不敏感，按大写比），
+/// 并 PYTHONNOUSERSITE=1 不读用户 site-packages，配合
+/// `python -s` 双保险。PYTHONUTF8 保留（不用 -I 隔离模式，
+/// -I 隐含 -E 会把 PYTHONUTF8 一并忽略，协议中文乱码）。
+Map<String, String> pythonWorkerEnvironment(Map<String, String> base) {
+  const banned = {
+    'PYTHONHOME',
+    'PYTHONPATH',
+    'PYTHONSTARTUP',
+    'PYTHONEXECUTABLE',
+  };
+  return {
+    for (final entry in base.entries)
+      if (!banned.contains(entry.key.toUpperCase())) entry.key: entry.value,
+    'PYTHONUTF8': '1',
+    'PYTHONDONTWRITEBYTECODE': '1',
+    'PYTHONNOUSERSITE': '1',
+  };
+}
+
+/// 诊断页自检结果：真拉起 worker 走 ping 往返，不是只看
+/// 文件在不在。message 已分型（缺文件/文件完整但启动失败/
+/// 正常），UI 直接展示。
+class PythonSelfTestResult {
+  const PythonSelfTestResult({required this.ok, required this.message});
+  final bool ok;
+  final String message;
 }
 
 /// 同站连续超时熔断状态机（与安卓 SpiderCircuitBreaker 同口径）：
@@ -483,6 +551,107 @@ class DesktopPythonSpiderHost {
   static final _liveHosts = <DesktopPythonSpiderHost>{};
   static PythonWorkerExitRecord? _lastExit;
 
+  /// 测试注入的退出记录文件（生产走应用支持目录）。
+  static File? exitRecordFileOverride;
+
+  static Future<File?> _exitRecordFile() async {
+    if (exitRecordFileOverride case final file?) return file;
+    try {
+      final support = await getApplicationSupportDirectory();
+      return File('${support.path}/python-last-exit.json');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 退出记录落盘（308）：fire-and-forget，写失败不影响
+  /// 业务；stderr 尾巴限长后存，展示/导出层再脱敏。
+  static void _persistLastExit(PythonWorkerExitRecord record) {
+    unawaited(() async {
+      try {
+        final file = await _exitRecordFile();
+        if (file == null) return;
+        await file.parent.create(recursive: true);
+        await file.writeAsString(jsonEncode(record.toJson()), flush: true);
+      } catch (_) {}
+    }());
+  }
+
+  /// 读回上次会话的退出记录（重启后诊断可查）。本会话已有
+  /// 更新的记录时不覆盖。文件不存在/损坏返回现有值。
+  static Future<PythonWorkerExitRecord?> loadPersistedLastExit() async {
+    if (_lastExit != null) return _lastExit;
+    try {
+      final file = await _exitRecordFile();
+      if (file == null || !await file.exists()) return null;
+      final record = PythonWorkerExitRecord.fromJson(
+        jsonDecode(await file.readAsString()),
+      );
+      if (record != null) _lastExit ??= record;
+      return _lastExit;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 诊断页自检（308）：真 ping——复用活着的宿主，没有就
+  /// 临时拉一个 worker 走 ping 往返后关掉。结果文案分型：
+  /// 缺文件明示缺什么；文件完整但 ping 失败明示不是缺文件
+  /// （杀毒隔离/系统环境嫌疑），不再一律「运行时损坏」。
+  static Future<PythonSelfTestResult> selfTest() async {
+    await loadPersistedLastExit();
+    final diag = diagnostics();
+    if (!diag.found) {
+      return PythonSelfTestResult(
+        ok: false,
+        message: tr('自检失败：未找到内置 Python 运行时，请重装应用恢复'),
+      );
+    }
+    if (diag.missingFiles.isNotEmpty) {
+      return PythonSelfTestResult(
+        ok: false,
+        message: tr('自检失败：运行时文件缺失（缺 {0}），请重装应用恢复', [
+          diag.missingFiles.take(5).join(tr('、')),
+        ]),
+      );
+    }
+    // 始终临时宿主真测启动：复用活宿主时 ping 会排在长脚本
+    // 后面，队列超时误报「启动失败」。临时进程与业务 worker
+    // 互不干扰，测完即关。
+    // 定位沿用活宿主的（开发兜底注入时 diagnostics 认它），
+    // 没有活宿主则临时宿主自行 locate 内置运行时。
+    final temporary = DesktopPythonSpiderHost(
+      location: _liveHosts.isEmpty ? null : _liveHosts.first._location,
+      workerCount: 1,
+    );
+    final host = temporary;
+    try {
+      await host.request('ping', timeout: const Duration(seconds: 30));
+      return PythonSelfTestResult(
+        ok: true,
+        message: tr('自检通过：Python 运行时可正常启动并响应'),
+      );
+    } on PythonSpiderHostFailure catch (_) {
+      final exit = diagnostics().lastExit;
+      return PythonSelfTestResult(
+        ok: false,
+        message: tr(
+          '自检失败：运行时文件完整但启动失败{0}，可能是杀毒软件隔离了运行时文件或系统环境问题，请把诊断报告发给维护者，或干净重装（卸载时不勾清数据，删残留安装文件夹后重装）',
+          [
+            exit?.exitCode == null ? '' : tr('（退出码 {0}）', [exit!.exitCode]),
+          ],
+        ),
+      );
+    } catch (_) {
+      return PythonSelfTestResult(
+        ok: false,
+        message: tr('自检失败：运行时文件完整但启动失败，请导出诊断报告发给维护者'),
+      );
+    } finally {
+      await temporary.dispose();
+    }
+  }
+
   /// 升级/退出前优雅关闭全部 Python worker（关 stdin 等
   /// 进程自己退，超时强杀），不留孤儿锁文件。
   static Future<void> disposeAll() async {
@@ -555,18 +724,22 @@ class DesktopPythonSpiderHost {
     }
     final Process process;
     try {
+      // 308 环境净化 + cwd 固定运行时根：系统 PYTHONHOME/
+      // PYTHONPATH 等不再带偏内置解释器；脚本相对路径读写
+      // 不再随 App 启动目录漂移。-s 不读用户 site-packages
+      // （与 PYTHONNOUSERSITE 双保险），不用 -I（会忽略
+      // PYTHONUTF8）。开发兜底无运行时根，cwd 落宿主目录。
       process = await Process.start(
         location.executable,
-        ['-u', location.hostScript],
-        environment: {
-          ...Platform.environment,
-          'PYTHONUTF8': '1',
-          'PYTHONDONTWRITEBYTECODE': '1',
-        },
+        ['-s', '-u', location.hostScript],
+        environment: pythonWorkerEnvironment(Platform.environment),
+        workingDirectory: location.root.isNotEmpty
+            ? location.root
+            : File(location.hostScript).parent.path,
       );
     } catch (_) {
       throw PythonSpiderHostFailure(
-        tr('内置 Python 运行时启动失败，请重装应用后重试'),
+        tr('内置 Python 运行时文件完整但启动失败，可能是杀毒软件隔离了运行时文件，请查看设置诊断后重装应用'),
         kind: PythonHostFailureKind.runtimeBroken,
         processExited: true,
       );
@@ -596,7 +769,7 @@ class DesktopPythonSpiderHost {
                 } else {
                   ping.completeError(
                     PythonSpiderHostFailure(
-                      tr('内置 Python 运行时自检失败，请重装应用后重试'),
+                      tr('内置 Python 运行时文件完整但自检失败，可能是杀毒软件隔离了运行时文件，请查看设置诊断后重装应用'),
                       kind: PythonHostFailureKind.runtimeBroken,
                       processExited: true,
                     ),
@@ -645,7 +818,7 @@ class DesktopPythonSpiderHost {
         onTimeout: () {
           _kill(worker, process);
           throw PythonSpiderHostFailure(
-            tr('内置 Python 运行时启动超时，请重装应用后重试'),
+            tr('内置 Python 运行时文件完整但启动超时，可能是杀毒软件隔离了运行时文件，请查看设置诊断后重装应用'),
             kind: PythonHostFailureKind.runtimeBroken,
             processExited: true,
           );
@@ -663,7 +836,7 @@ class DesktopPythonSpiderHost {
         onTimeout: () {
           _kill(worker, process);
           throw PythonSpiderHostFailure(
-            tr('内置 Python 运行时自检超时，请重装应用后重试'),
+            tr('内置 Python 运行时文件完整但自检超时，可能是杀毒软件隔离了运行时文件，请查看设置诊断后重装应用'),
             kind: PythonHostFailureKind.runtimeBroken,
             processExited: true,
           );
@@ -728,6 +901,8 @@ class DesktopPythonSpiderHost {
         stderrTail: worker.stderrTail,
         at: DateTime.now(),
       );
+      // 308 落盘：重启后诊断/导出仍能查到这次退出。
+      _persistLastExit(_lastExit!);
       DiaryService.add(
         '[Python] worker 退出 phase=$phase exitCode=${exitCode ?? '?'}'
         '${pending != null && pending.siteName.isNotEmpty ? ' site=${pending.siteName}' : ''}'
@@ -737,7 +912,9 @@ class DesktopPythonSpiderHost {
     if (ready != null && !ready.isCompleted) {
       ready.completeError(
         PythonSpiderHostFailure(
-          tr('内置 Python 运行时启动即退出（退出码 {0}），运行时可能损坏，请重装应用后重试', [exitCode ?? '?']),
+          tr('内置 Python 运行时文件完整但启动即退出（退出码 {0}），可能是杀毒软件隔离了运行时文件，请查看设置诊断后重装应用', [
+            exitCode ?? '?',
+          ]),
           kind: PythonHostFailureKind.runtimeBroken,
           exitCode: exitCode,
           processExited: true,
@@ -747,7 +924,9 @@ class DesktopPythonSpiderHost {
     if (ping != null && !ping.isCompleted) {
       ping.completeError(
         PythonSpiderHostFailure(
-          tr('内置 Python 运行时启动即退出（退出码 {0}），运行时可能损坏，请重装应用后重试', [exitCode ?? '?']),
+          tr('内置 Python 运行时文件完整但启动即退出（退出码 {0}），可能是杀毒软件隔离了运行时文件，请查看设置诊断后重装应用', [
+            exitCode ?? '?',
+          ]),
           kind: PythonHostFailureKind.runtimeBroken,
           exitCode: exitCode,
           processExited: true,
@@ -763,9 +942,10 @@ class DesktopPythonSpiderHost {
       pending.completer.completeError(
         starting
             ? PythonSpiderHostFailure(
-                tr('内置 Python 运行时启动即退出（退出码 {0}），运行时可能损坏，请重装应用后重试', [
-                  exitCode ?? '?',
-                ]),
+                tr(
+                  '内置 Python 运行时文件完整但启动即退出（退出码 {0}），可能是杀毒软件隔离了运行时文件，请查看设置诊断后重装应用',
+                  [exitCode ?? '?'],
+                ),
                 kind: PythonHostFailureKind.runtimeBroken,
                 exitCode: exitCode,
                 processExited: true,
@@ -822,7 +1002,7 @@ class DesktopPythonSpiderHost {
           failure is PythonSpiderHostFailure
               ? failure
               : PythonSpiderHostFailure(
-                  tr('内置 Python 运行时启动失败，请重装应用后重试'),
+                  tr('内置 Python 运行时文件完整但启动失败，可能是杀毒软件隔离了运行时文件，请查看设置诊断后重装应用'),
                   kind: PythonHostFailureKind.runtimeBroken,
                   processExited: true,
                 ),
@@ -843,7 +1023,7 @@ class DesktopPythonSpiderHost {
       if (!pending.completer.isCompleted) {
         pending.completer.completeError(
           PythonSpiderHostFailure(
-            tr('内置 Python 运行时启动即退出，运行时可能损坏，请重装应用后重试'),
+            tr('内置 Python 运行时文件完整但启动即退出，可能是杀毒软件隔离了运行时文件，请查看设置诊断后重装应用'),
             kind: PythonHostFailureKind.runtimeBroken,
             processExited: true,
           ),
@@ -864,7 +1044,7 @@ class DesktopPythonSpiderHost {
       if (!pending.completer.isCompleted) {
         pending.completer.completeError(
           PythonSpiderHostFailure(
-            tr('内置 Python 运行时启动即退出，运行时可能损坏，请重装应用后重试'),
+            tr('内置 Python 运行时文件完整但启动即退出，可能是杀毒软件隔离了运行时文件，请查看设置诊断后重装应用'),
             kind: PythonHostFailureKind.runtimeBroken,
             processExited: true,
           ),

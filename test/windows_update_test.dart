@@ -34,6 +34,8 @@ void main() {
     expect(script, contains(r'Lib\site-packages\requests\__init__.py'));
     expect(script, contains('python3xx.dll'));
     expect(script, contains('runtime check ok'));
+    expect(script, contains(r'host\cachetools.py'));
+    expect(script, contains(r'host\base\htmlParser.py'));
   });
 
   test('307 setup.iss 静态校验：注释配平/禁用标识符/类型陷阱', () {
@@ -59,6 +61,35 @@ void main() {
     expect(code, contains('StartsWith('));
     expect(code, contains('Stop-Process'));
     expect(code, contains('PrepareToInstall'));
+    // 308 A: [InstallDelete] 整删旧 python-runtime（残留/
+    // 混版清理），PrepareToInstall 先杀子进程顺序成立。
+    final installDelete = iss
+        .split('[InstallDelete]')
+        .last
+        .split('[Files]')
+        .first;
+    expect(
+      installDelete,
+      contains(r'Type: filesandordirs; Name: "{app}\python-runtime"'),
+    );
+    // 只删运行时目录，不误删用户数据目录。
+    expect(installDelete, isNot(contains('userdata')));
+    expect(installDelete, isNot(contains('{localappdata}')));
+    expect(installDelete, isNot(contains('{userappdata}')));
+  });
+
+  test('308 CI windows 真 ping 阻塞：静默装后 host ping+import', () {
+    final workflow = File('.github/workflows/build.yml').readAsStringSync();
+    final step = workflow.split('Python runtime installed smoke').last;
+    final body = step.split('- uses: actions/upload-artifact').first;
+    // 阻塞发版：本步不许 continue-on-error。
+    expect(body, isNot(contains('continue-on-error: true')));
+    expect(body, contains('stale-marker-308'));
+    expect(body, contains('desktop_host.py'));
+    expect(body, contains('"op": "ping"'));
+    expect(body, contains('import requests, Crypto, lxml, pyquery'));
+    expect(body, contains('cachetools, ujson, jsonpath'));
+    expect(body, contains('base.htmlParser'));
   });
 
   test('版本 build 比较与 Go 清单同口径', () {

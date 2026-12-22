@@ -734,6 +734,8 @@ if (-not $reason) {
   $runtimeChecks = @(
     'python.exe', 'runtime-manifest.json',
     'host\desktop_host.py', 'host\spider_runner.py', 'host\base\spider.py',
+    'host\jsonpath.py', 'host\cachetools.py', 'host\ujson.py',
+    'host\base\htmlParser.py', 'host\base\__init__.py',
     'Lib\os.py', 'Lib\encodings\__init__.py',
     'Lib\site-packages\requests\__init__.py',
     'Lib\site-packages\bs4\__init__.py',

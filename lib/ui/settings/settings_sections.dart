@@ -30,7 +30,12 @@ import '../app_scope.dart';
 import '../player/custom_speed_slider.dart';
 import '../player/danmaku_settings.dart';
 import '../modules/module_hotload.dart';
+import '../../listen/listen_page.dart';
+import '../../remote/scan_push_page.dart';
+import '../../reserve/reserve_page.dart';
+import '../../stats/watch_stats_page.dart';
 import '../modules/modules_page.dart';
+import '../music/music_page.dart';
 import '../player/direct_play_page.dart';
 import '../shell/app_shell.dart' show openPage;
 import '../update_prompt.dart';
@@ -311,6 +316,29 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     keywords: '模块 站源 接口 仓库 热加载 py js 爬虫 安装 卸载',
     group: SettingsGroup.modules,
   ),
+  // 308「我的」并入设置：原瓷砖入口逐项进索引，搜得到直达组内行。
+  (
+    title: tr('听歌'),
+    keywords: '听歌 音乐 落雪 音源 歌单 歌词',
+    group: SettingsGroup.playback,
+  ),
+  (title: tr('听剧'), keywords: '听剧 只留声音 后台继续', group: SettingsGroup.playback),
+  (
+    title: tr('扫码推送'),
+    keywords: '扫码 推送 二维码 配置 记录 脚本 同步',
+    group: SettingsGroup.backup,
+  ),
+  (title: tr('预约'), keywords: '预约 下一季 更新提醒 新季', group: SettingsGroup.about),
+  (
+    title: tr('观看统计'),
+    keywords: '观看统计 时长 统计 偏爱 日历',
+    group: SettingsGroup.advanced,
+  ),
+  (
+    title: tr('切换用户'),
+    keywords: '我的 切换用户 管理员 普通用户 访客 账号',
+    group: SettingsGroup.users,
+  ),
   (title: tr('崩溃上报'), keywords: '崩溃 上报 闪退 堆栈', group: SettingsGroup.about),
   (
     title: tr('兼容渲染模式'),
@@ -381,7 +409,7 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
 bool settingsSearchEntryVisible(
   SettingsSearchEntry entry, {
   required bool television,
-  // PC 照 TV 版式：七入口历史独立侧栏、播放走 TV 骨架，
+  // PC 照 TV 版式：六入口历史独立侧栏、播放走 TV 骨架，
   // 历史导航/竖屏样式/直达播放三项不渲染也不搜出。
   bool pcTvLayout = false,
   // 测试注入：englishActive 是全局语言态、翻译可用性走
@@ -750,6 +778,32 @@ class SettingsSection extends StatelessWidget {
             icon: Icons.folder_open_rounded,
             onTap: () =>
                 open(tr('本地 / 网址播放'), (_) => DirectPlayView(store: store)),
+          ),
+        ],
+      ),
+      // 308 原「我的」听歌/听剧并入播放组（手机「我的」
+      // 娱乐组同入口，打开同一批页面）。
+      SectionHeader(
+        title: tr('听歌与听剧'),
+        padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+      ),
+      SettingsCard(
+        children: [
+          SettingsTile(
+            title: tr('听歌'),
+            subtitle: tr('落雪音源 · 歌单与歌词'),
+            icon: Icons.music_note_outlined,
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () =>
+                openPage<void>(context, (_) => MusicPage(store: store)),
+          ),
+          SettingsTile(
+            title: tr('听剧'),
+            subtitle: tr('只留声音 · 后台继续'),
+            icon: Icons.headphones_outlined,
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () =>
+                openPage<void>(context, (_) => ListenPage(store: store)),
           ),
         ],
       ),
@@ -1329,6 +1383,19 @@ class SettingsSection extends StatelessWidget {
   ];
 
   List<Widget> _backup(BuildContext context) => [
+    // 308 原「我的」扫码推送并入备份同步组首卡。
+    SettingsCard(
+      children: [
+        SettingsTile(
+          title: tr('扫码推送'),
+          subtitle: tr('收配置/记录/脚本 · 推配置/记录'),
+          icon: Icons.qr_code_2_rounded,
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () =>
+              openPage<void>(context, (_) => ScanPushPage(store: store)),
+        ),
+      ],
+    ),
     _BackupCard(store: store),
     SyncSettingsCard(store: store, open: open),
   ];
@@ -1506,6 +1573,19 @@ class SettingsSection extends StatelessWidget {
   }
 
   List<Widget> _advanced(BuildContext context) => [
+    // 308 原「我的」观看统计并入高级组首卡。
+    SettingsCard(
+      children: [
+        SettingsTile(
+          title: tr('观看统计'),
+          subtitle: tr('时长 · 偏爱 · 日历'),
+          icon: Icons.bar_chart_rounded,
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () =>
+              openPage<void>(context, (_) => WatchStatsPage(store: store)),
+        ),
+      ],
+    ),
     SettingsCard(
       children: [
         SettingsTile(
@@ -1679,6 +1759,16 @@ class SettingsSection extends StatelessWidget {
       ),
       SettingsCard(
         children: [
+          // 308 原「我的」预约并入关于组通知段，与追剧
+          // 更新提醒同段（预约下一季、更新时提醒）。
+          SettingsTile(
+            title: tr('预约'),
+            subtitle: tr('下一季 · 更新提醒'),
+            icon: Icons.notifications_active_outlined,
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () =>
+                openPage<void>(context, (_) => ReservePage(store: store)),
+          ),
           SwitchTile(
             title: tr('追剧更新提醒'),
             subtitle: tr('追的剧更新新集或上线新季时发系统通知提醒，同一集只提醒一次'),

@@ -53,6 +53,11 @@ abstract final class AppTheme {
     Brightness brightness, {
     required bool television,
     bool pureBlack = false,
+
+    /// 宽屏（TV/PC/平板）SnackBar 限宽居中：浮动条此前
+    /// 拉满整屏宽（1080p 近 1900 长条贴底，与触发控件
+    /// 脱节）。手机不传，仍满宽减边距。
+    bool wideSnackBar = false,
   }) {
     final white = seed == Colors.white;
     var seeded = ColorScheme.fromSeed(
@@ -214,6 +219,7 @@ abstract final class AppTheme {
           borderRadius: BorderRadius.circular(AppSkin.radiusControl),
         ),
         behavior: SnackBarBehavior.floating,
+        width: wideSnackBar ? 640 : null,
       ),
       sliderTheme: SliderThemeData(
         trackHeight: 4,
@@ -443,11 +449,12 @@ abstract final class AppTheme {
 
   /// V3（新版界面）固定深色主题：背景/表面/描边全部取设计 Token，
   /// 不参与浅色、色板、纯黑开关；浅色切 V3 时由 app.dart 强制 dark。
-  static ThemeData buildV3(bool television) {
+  static ThemeData buildV3(bool television, {bool wideSnackBar = false}) {
     final base = build(
       const Color(0xFF8B5CF6),
       Brightness.dark,
       television: television,
+      wideSnackBar: wideSnackBar,
     );
     final radius = BorderRadius.circular(V3.radiusCard);
     return base.copyWith(
@@ -573,6 +580,7 @@ abstract final class AppTheme {
       final tv = sized ? button : overlay;
       return base == null ? tv : tv.merge(base);
     }
+
     return theme.copyWith(
       chipTheme: theme.chipTheme.copyWith(
         labelStyle: theme.chipTheme.labelStyle?.copyWith(

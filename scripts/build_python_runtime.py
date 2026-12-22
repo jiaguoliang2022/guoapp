@@ -17,7 +17,11 @@ json5（pyquery 连带 lxml/cssselect）。
     host/desktop_host.py           子进程宿主
     host/spider_runner.py          与安卓共享同一份
     host/base/spider.py            与安卓共享同一份
-    host/jsonpath.py
+    host/base/htmlParser.py        旧版 base.htmlParser 兼容面
+    host/base/__init__.py
+    host/jsonpath.py               垫片（社区脚本高频 import）
+    host/cachetools.py             垫片
+    host/ujson.py                  垫片
     runtime-manifest.json          版本/平台/依赖清单
 
 用法：
@@ -87,15 +91,19 @@ def download(url, dest):
 def copy_host(runtime_dir):
     host_dir = os.path.join(runtime_dir, "host")
     os.makedirs(os.path.join(host_dir, "base"), exist_ok=True)
-    for name in ("desktop_host.py", "spider_runner.py", "jsonpath.py"):
+    # 308: cachetools/ujson 垫片此前漏拷，PC 上社区脚本
+    # `from cachetools import TTLCache` / `import ujson` 整站
+    # 加载失败（安卓共享源码里有、PC 包里没有）。与安卓同一份。
+    for name in ("desktop_host.py", "spider_runner.py", "jsonpath.py",
+                 "cachetools.py", "ujson.py"):
         shutil.copy2(os.path.join(SHARED, name), os.path.join(host_dir, name))
-    shutil.copy2(
-        os.path.join(SHARED, "base", "spider.py"),
-        os.path.join(host_dir, "base", "spider.py"),
-    )
-    init = os.path.join(host_dir, "base", "__init__.py")
-    if not os.path.exists(init):
-        open(init, "w").close()
+    # base/htmlParser.py 同理漏拷：旧版 `from base.htmlParser
+    # import jsoup` 在 PC 必挂。__init__.py 拷真实文件不造空的。
+    for name in ("spider.py", "htmlParser.py", "__init__.py"):
+        shutil.copy2(
+            os.path.join(SHARED, "base", name),
+            os.path.join(host_dir, "base", name),
+        )
 
 
 def interpreter_in(runtime_dir):

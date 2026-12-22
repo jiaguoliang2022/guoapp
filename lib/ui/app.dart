@@ -236,7 +236,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         view.physicalSize.width / view.devicePixelRatio >= 600;
   }
 
-  (Color, bool, bool, bool)? _themeKey;
+  (Color, bool, bool, bool, bool)? _themeKey;
   CoverBlur? _coverBlur;
   (bool, int)? _coverBlurKey;
   late (ThemeData, ThemeData) _themes;
@@ -1000,17 +1000,34 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         ? V3.accentSolid
         : systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
     final pureBlack = store?.pureBlack ?? false;
-    if ((seed, television, pureBlack, v3) != _themeKey) {
-      _themeKey = (seed, television, pureBlack, v3);
+    // 宽屏 SnackBar 限宽居中（308 审计）；auto 形态按
+    // 实际尺寸判，窗口缩放跨档时主题键变化自动重建。
+    final viewSize = MediaQuery.sizeOf(context);
+    final wideSnackBar =
+        television ||
+        formFactor == FormFactor.pad ||
+        formFactor == FormFactor.window ||
+        (formFactor == null &&
+            (desktopPlatform
+                ? viewSize.width >= 900
+                : viewSize.shortestSide >= 600));
+    if ((seed, television, pureBlack, v3, wideSnackBar) != _themeKey) {
+      _themeKey = (seed, television, pureBlack, v3, wideSnackBar);
       _themes = (
-        AppTheme.build(seed, Brightness.light, television: television),
+        AppTheme.build(
+          seed,
+          Brightness.light,
+          television: television,
+          wideSnackBar: wideSnackBar,
+        ),
         v3
-            ? AppTheme.buildV3(television)
+            ? AppTheme.buildV3(television, wideSnackBar: wideSnackBar)
             : AppTheme.build(
                 seed,
                 Brightness.dark,
                 television: television,
                 pureBlack: pureBlack,
+                wideSnackBar: wideSnackBar,
               ),
       );
     }

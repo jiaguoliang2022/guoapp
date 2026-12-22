@@ -53,13 +53,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 800));
       expect(_label(), 'nav-explore');
 
-      // 侧栏下键逐格七入口：发现→推荐→追剧→历史→我的→
-      // 下载→设置（各 1 键，307 历史追剧独立）。
+      // 侧栏下键逐格六入口：发现→推荐→追剧→历史→下载→
+      // 设置（各 1 键，308「我的」并入设置）。
       for (final expected in [
         'side-recommend',
         'nav-follow',
         'nav-history',
-        'nav-mine',
         'side-downloads',
         'side-settings',
       ]) {
@@ -73,7 +72,7 @@ void main() {
       await _key(tester, LogicalKeyboardKey.arrowLeft);
       expect(_label(), 'side-settings');
       // 上键逐格回发现，右进顶功能区、下进分类胶囊。
-      for (var i = 0; i < 6; i++) {
+      for (var i = 0; i < 5; i++) {
         await _key(tester, LogicalKeyboardKey.arrowUp);
       }
       expect(_label(), 'nav-explore');

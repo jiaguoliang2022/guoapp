@@ -8,7 +8,10 @@ import 'package:duanju_app/ui/downloads/downloads_page.dart';
 import 'package:duanju_app/ui/follow/follow_page.dart';
 import 'package:duanju_app/ui/history/history_page.dart';
 import 'package:duanju_app/ui/mine/mine_page.dart';
+import 'package:duanju_app/remote/scan_push_page.dart';
 import 'package:duanju_app/ui/music/music_page.dart';
+import 'package:duanju_app/ui/settings/settings_page.dart';
+import 'package:duanju_app/ui/users/users_view.dart';
 import 'package:duanju_app/ui/settings/diary_view.dart';
 import 'package:duanju_app/diary_service.dart';
 import 'package:flutter/material.dart';
@@ -86,16 +89,60 @@ Future<void> _open(
 }
 
 void main() {
-  testWidgets('我的 TV：两段瓷砖逐边+历史追剧不重复（307 独立侧栏）', (tester) async {
+  testWidgets('308 我的并入设置 TV：六入口分组可达+扫码推送 OK 打开', (tester) async {
     final store = await openStore();
-    for (var i = 1; i <= 3; i++) {
-      await tester.runAsync(
-        () => store.saveWatch(watching(drama('m$i', title: '我的剧$i'))),
-      );
+    await _open(tester, SettingsPage(store: store));
+    // 分组列逐组点开，详情里原「我的」入口齐全不丢：
+    // 播放=听歌/听剧、备份=扫码推送、高级=观看统计、
+    // 关于=预约、用户=当前管理员、模块=打开模块管理。
+    const expected = <String, List<String>>{
+      '播放': ['听歌', '听剧'],
+      '备份': ['扫码推送'],
+      '高级': ['观看统计'],
+      '关于': ['预约'],
+      '用户': ['管理员'],
+      '模块': ['打开模块管理'],
+    };
+    for (final entry in expected.entries) {
+      await tester.tap(find.text(entry.key).first);
+      await _pump(tester);
+      await _pump(tester);
+      for (final title in entry.value) {
+        expect(
+          find.text(title),
+          findsWidgets,
+          reason: '${entry.key}组有「$title」入口',
+        );
+      }
     }
-    final entry = FocusNode(debugLabel: 'shell-entry');
-    addTearDown(entry.dispose);
-    var exits = 0;
+    // 备份组扫码推送行可聚焦、OK 打开扫码页（六键闭环，
+    // 与原我的瓷砖同一页面），返回后仍在设置。
+    await tester.tap(find.text('备份').first);
+    await _pump(tester);
+    final tile = find.text('扫码推送').first;
+    await tester.ensureVisible(tile);
+    await _pump(tester);
+    Focus.of(tester.element(tile)).requestFocus();
+    await _pump(tester);
+    expect(
+      FocusManager.instance.primaryFocus,
+      isNot(isA<FocusScopeNode>()),
+      reason: '扫码推送行落焦不悬空',
+    );
+    await _key(tester, LogicalKeyboardKey.enter);
+    await _pump(tester);
+    await _pump(tester);
+    expect(find.byType(ScanPushPage), findsOneWidget, reason: 'OK 打开扫码推送');
+    Navigator.of(tester.element(find.byType(ScanPushPage))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    await _pump(tester);
+    expect(find.byType(ScanPushPage), findsNothing, reason: '返回退回设置');
+    expect(find.byType(SettingsPage), findsOneWidget);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('308 手机我的保留：顶部用户卡+入口齐全，点用户卡进用户页', (tester) async {
+    final store = await openStore();
     final repository = FakeRepository();
     final overview = DownloadOverview(
       repository,
@@ -107,43 +154,53 @@ void main() {
     addTearDown(converter.dispose);
     final merges = MergeQueue(repository);
     addTearDown(merges.dispose);
-    await _open(
-      tester,
-      MinePage(
-        store: store,
-        downloads: overview,
-        converter: converter,
-        merges: merges,
-        entryFocus: entry,
-        onExitUp: () => exits++,
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      AppScope(
+        repository: repository,
+        formFactor: FormFactor.phone,
+        child: MaterialApp(
+          theme: ThemeData.dark(),
+          home: MinePage(
+            store: store,
+            downloads: overview,
+            converter: converter,
+            merges: merges,
+          ),
+        ),
       ),
-      repository: repository,
     );
-    // 307 去重：有历史也不在我的页挤最近观看/追剧瓷砖，
-    // 入口落用户瓷砖。
-    expect(find.text('最近观看'), findsNothing);
-    expect(find.text('我的剧1'), findsNothing);
-    expect(find.text('收藏的剧 · 有更新提醒'), findsNothing);
-    entry.requestFocus();
     await _pump(tester);
-    expect(_label, 'shell-entry', reason: '入口落用户瓷砖');
-    // 行一右 2 下到听歌（用户/模块/听歌），再右停住。
-    await _keys(tester, LogicalKeyboardKey.arrowRight, 2);
-    expect(_label, 'mine-music', reason: '右2下到听歌');
-    await _key(tester, LogicalKeyboardKey.arrowRight);
-    expect(_label, 'mine-music', reason: '右边缘停住');
-    // 下到行二末格（观看统计），左 3 下回扫码推送，下停住。
-    await _key(tester, LogicalKeyboardKey.arrowDown);
-    expect(_label, 'mine-stats', reason: '下1下按列落观看统计');
-    await _keys(tester, LogicalKeyboardKey.arrowLeft, 3);
-    expect(_label, 'mine-remote', reason: '左3下回扫码推送');
-    await _key(tester, LogicalKeyboardKey.arrowDown);
-    expect(_label, 'mine-remote', reason: '下边缘停住');
-    // 上回用户瓷砖，上边缘交壳层出口。
-    await _key(tester, LogicalKeyboardKey.arrowUp);
-    expect(_label, 'shell-entry', reason: '上1下回用户瓷砖');
-    await _key(tester, LogicalKeyboardKey.arrowUp);
-    expect(exits, 1, reason: '上边缘交壳层回顶栏');
+    // 顶部用户卡（管理员身份明示）在分组入口上方。
+    final userCard = find.text('管理员 · 轻点切换用户');
+    expect(userCard, findsOneWidget, reason: '手机我的顶部用户卡');
+    expect(
+      tester.getTopLeft(userCard).dy,
+      lessThan(tester.getTopLeft(find.text('观看统计').first).dy),
+      reason: '用户卡在入口上方',
+    );
+    // 入口与设置分组等价齐全（滚动逐项核对）。
+    for (final title in ['观看统计', '模块', '预约', '听歌', '听剧', '扫码推送']) {
+      await tester.scrollUntilVisible(
+        find.text(title).first,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await _pump(tester);
+      expect(find.text(title), findsWidgets, reason: '手机我的有「$title」');
+    }
+    await tester.scrollUntilVisible(
+      userCard,
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await _pump(tester);
+    await tester.tap(userCard);
+    await _pump(tester);
+    await _pump(tester);
+    expect(find.byType(UsersView), findsOneWidget, reason: '点用户卡进本机用户');
   }, timeout: const Timeout(Duration(seconds: 90)));
 
   testWidgets('追剧 TV：头行/页签行/网格逐边', (tester) async {

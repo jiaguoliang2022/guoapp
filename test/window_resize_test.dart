@@ -197,7 +197,7 @@ void main() {
       final store = await openStore();
       await store.setAcceptedTerms(termsVersion);
       await store.setHistoryTab(true);
-      // PC A 方案默认 TV 七入口含追剧/历史 tab；本项验
+      // PC A 方案默认 TV 六入口含追剧/历史 tab；本项验
       // 缩放不重建的四 tab 冻结，走旧形态保险开关保原意。
       await store.setPcLegacyLayout(true);
       for (var i = 0; i < 20; i++) {

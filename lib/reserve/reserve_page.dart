@@ -73,9 +73,9 @@ class _ReservePageState extends State<ReservePage> {
     final store = widget.store;
     // 无痕站源不落预约账本，与不新增收藏一致。
     if (store.isIncognito(drama.source)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('无痕模式下不保存预约，关闭无痕后再预约'))),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('无痕模式下不保存预约，关闭无痕后再预约'))));
       return;
     }
     await _book.reserve(
@@ -256,139 +256,143 @@ class _ReservePageState extends State<ReservePage> {
               candidates.add(drama);
               if (candidates.length >= 30) break;
             }
-            return ListView(
-              padding: const EdgeInsets.only(bottom: 32),
-              children: [
-                PageHeader(title: tr('预约')),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 16,
-                    children: [
-                      Text(
-                        tr(
-                          '预约下一季或等更新：预约后自动加入追剧，有新集/新季上线时发通知提醒。提醒开关在设置里与追剧更新共用。',
-                        ),
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      if (reserved.isEmpty)
-                        // TV 且无候选时空态卡是落点；有候选时首焦
-                        // 直接落首个预约钮（见下），空态卡不抢。
-                        television && candidates.isEmpty
-                            ? FocusRing(
-                                radius: 20,
-                                scale: 1,
-                                child: Focus(
-                                  autofocus: true,
-                                  child: GroupCard(
-                                    padding: const EdgeInsets.all(20),
-                                    children: [
-                                      Text(
-                                        tr('还没有预约，从下面挑一部等下一季吧。'),
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              )
-                            : GroupCard(
-                                padding: const EdgeInsets.all(20),
-                                children: [
-                                  Text(
-                                    tr('还没有预约，从下面挑一部等下一季吧。'),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ],
-                              )
-                      else
-                        GroupCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          children: [
-                            for (final (index, item) in reserved.indexed)
-                              _ReservedRow(
-                                store: store,
-                                item: item,
-                                focusNode: television
-                                    ? _nodeFor(_reservedNodes, item.id)
-                                    : null,
-                                autofocus: television && index == 0,
-                                status: _statusOf(item),
-                                onOpen: () => openPage<void>(
-                                  context,
-                                  (_) => DetailPage(
-                                    store: store,
-                                    drama: item.drama,
-                                  ),
-                                ),
-                                onEdit: () => unawaited(_edit(item)),
-                                onCancel: () => unawaited(_cancel(item)),
-                              ),
-                          ],
-                        ),
-                      if (candidates.isNotEmpty) ...[
+            return PageContentCap(
+              child: ListView(
+                padding: const EdgeInsets.only(bottom: 32),
+                children: [
+                  PageHeader(title: tr('预约'), showBack: true),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 16,
+                      children: [
                         Text(
-                          tr('从追剧与观看记录预约'),
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
+                          tr(
+                            '预约下一季或等更新：预约后自动加入追剧，有新集/新季上线时发通知提醒。提醒开关在设置里与追剧更新共用。',
+                          ),
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
                           ),
                         ),
-                        GroupCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
+                        if (reserved.isEmpty)
+                          // TV 且无候选时空态卡是落点；有候选时首焦
+                          // 直接落首个预约钮（见下），空态卡不抢。
+                          television && candidates.isEmpty
+                              ? FocusRing(
+                                  radius: 20,
+                                  scale: 1,
+                                  child: Focus(
+                                    autofocus: true,
+                                    child: GroupCard(
+                                      padding: const EdgeInsets.all(20),
+                                      children: [
+                                        Text(
+                                          tr('还没有预约，从下面挑一部等下一季吧。'),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              : GroupCard(
+                                  padding: const EdgeInsets.all(20),
+                                  children: [
+                                    Text(
+                                      tr('还没有预约，从下面挑一部等下一季吧。'),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ],
+                                )
+                        else
+                          GroupCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            children: [
+                              for (final (index, item) in reserved.indexed)
+                                _ReservedRow(
+                                  store: store,
+                                  item: item,
+                                  focusNode: television
+                                      ? _nodeFor(_reservedNodes, item.id)
+                                      : null,
+                                  autofocus: television && index == 0,
+                                  status: _statusOf(item),
+                                  onOpen: () => openPage<void>(
+                                    context,
+                                    (_) => DetailPage(
+                                      store: store,
+                                      drama: item.drama,
+                                    ),
+                                  ),
+                                  onEdit: () => unawaited(_edit(item)),
+                                  onCancel: () => unawaited(_cancel(item)),
+                                ),
+                            ],
                           ),
-                          children: [
-                            for (final (index, drama) in candidates.indexed)
-                              _CandidateRow(
-                                store: store,
-                                drama: drama,
-                                focusNode: television
-                                    ? _nodeFor(_candidateNodes, drama.id)
-                                    : null,
-                                // 上键显式链：上一候选的预约钮；
-                                // 首个候选去末个已预约行主体
-                                // （不是行尾取消钮）；无已预约
-                                // 时无上项，停住不乱跳。
-                                onArrowUp: !television
-                                    ? null
-                                    : () {
-                                        final target = index > 0
-                                            ? _nodeFor(
-                                                _candidateNodes,
-                                                candidates[index - 1].id,
-                                              )
-                                            : reserved.isEmpty
-                                            ? null
-                                            : _nodeFor(
-                                                _reservedNodes,
-                                                reserved.last.id,
-                                              );
-                                        if (target != null &&
-                                            focusNodeAttached(target)) {
-                                          focusSync(target);
-                                        }
-                                      },
-                                autofocus:
-                                    television &&
-                                    reserved.isEmpty &&
-                                    index == 0,
-                                onReserve: () => unawaited(_reserve(drama)),
-                              ),
-                          ],
-                        ),
+                        if (candidates.isNotEmpty) ...[
+                          Text(
+                            tr('从追剧与观看记录预约'),
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          GroupCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            children: [
+                              for (final (index, drama) in candidates.indexed)
+                                _CandidateRow(
+                                  store: store,
+                                  drama: drama,
+                                  focusNode: television
+                                      ? _nodeFor(_candidateNodes, drama.id)
+                                      : null,
+                                  // 上键显式链：上一候选的预约钮；
+                                  // 首个候选去末个已预约行主体
+                                  // （不是行尾取消钮）；无已预约
+                                  // 时无上项，停住不乱跳。
+                                  onArrowUp: !television
+                                      ? null
+                                      : () {
+                                          final target = index > 0
+                                              ? _nodeFor(
+                                                  _candidateNodes,
+                                                  candidates[index - 1].id,
+                                                )
+                                              : reserved.isEmpty
+                                              ? null
+                                              : _nodeFor(
+                                                  _reservedNodes,
+                                                  reserved.last.id,
+                                                );
+                                          if (target != null &&
+                                              focusNodeAttached(target)) {
+                                            focusSync(target);
+                                          }
+                                        },
+                                  autofocus:
+                                      television &&
+                                      reserved.isEmpty &&
+                                      index == 0,
+                                  onReserve: () => unawaited(_reserve(drama)),
+                                ),
+                            ],
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             );
           },
         ),
@@ -571,10 +575,7 @@ class _CandidateRow extends StatelessWidget {
                 autofocus: autofocus,
                 focusNode: focusNode,
                 onPressed: onReserve,
-                icon: const Icon(
-                  Icons.notifications_active_outlined,
-                  size: 18,
-                ),
+                icon: const Icon(Icons.notifications_active_outlined, size: 18),
                 label: Text(tr('预约')),
               ),
             ),

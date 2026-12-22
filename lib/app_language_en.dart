@@ -1,4 +1,12 @@
 const englishTexts = <String, String>{
+  '发现 / 推荐 / 追剧 / 历史 / 下载 / 设置（详情/播放中不抢键）':
+      'Discover / Recommend / Following / History / Downloads / Settings (not captured in detail/player)',
+  '听歌与听剧': 'Music and audio drama',
+  '切换用户': 'Switch user',
+  '听歌、听剧、倍速、清晰度与解码': 'Music, audio drama, speed, quality and decoding',
+  '扫码推送、备份、WebDAV 同步与换机迁移':
+      'Scan push, backup, WebDAV sync and device migration',
+  '观看统计、重置播放设置、重置全部设置': 'Watch stats, reset playback or all settings',
   '更多功能': 'More actions',
   '队列里还没有歌曲': 'No songs in the queue yet',
   '已追剧「{0}」，再按一次追剧钮可取消':

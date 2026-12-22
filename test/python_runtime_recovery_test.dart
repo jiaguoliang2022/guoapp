@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:duanju_app/python_spider_host.dart';
@@ -29,7 +30,12 @@ void main() {
     await writeSized('$win/python312.dll', 1100 * 1024);
     await writeSized('$win/host/desktop_host.py', 200);
     await writeSized('$win/host/spider_runner.py', 200);
+    await writeSized('$win/host/jsonpath.py', 200);
+    await writeSized('$win/host/cachetools.py', 200);
+    await writeSized('$win/host/ujson.py', 200);
     await writeSized('$win/host/base/spider.py', 200);
+    await writeSized('$win/host/base/htmlParser.py', 200);
+    await writeSized('$win/host/base/__init__.py', 0);
     await writeSized('$win/runtime-manifest.json', 50);
     await writeSized('$win/Lib/os.py', 200);
     await writeSized('$win/Lib/encodings/__init__.py', 50);
@@ -48,13 +54,24 @@ void main() {
     final missing = pythonRuntimeMissingFiles(winLoc);
     expect(missing, contains('python3xx.dll'));
     expect(missing, contains('Lib/site-packages/lxml/__init__.py'));
+    // 308 清单补垫片与 base/__init__.py：删任一必须报缺。
+    await File('$win/host/cachetools.py').delete();
+    await File('$win/host/base/__init__.py').delete();
+    final missing2 = pythonRuntimeMissingFiles(winLoc);
+    expect(missing2, contains('host/cachetools.py'));
+    expect(missing2, contains('host/base/__init__.py'));
 
     final unix = '${temp.path}/unix';
     await writeSized('$unix/bin/python3', 20 * 1024);
     await writeSized('$unix/lib/libpython3.12.so', 1100 * 1024);
     await writeSized('$unix/host/desktop_host.py', 200);
     await writeSized('$unix/host/spider_runner.py', 200);
+    await writeSized('$unix/host/jsonpath.py', 200);
+    await writeSized('$unix/host/cachetools.py', 200);
+    await writeSized('$unix/host/ujson.py', 200);
     await writeSized('$unix/host/base/spider.py', 200);
+    await writeSized('$unix/host/base/htmlParser.py', 200);
+    await writeSized('$unix/host/base/__init__.py', 0);
     await writeSized('$unix/runtime-manifest.json', 50);
     await writeSized('$unix/lib/python3.12/os.py', 200);
     await writeSized('$unix/lib/python3.12/encodings/__init__.py', 50);
@@ -266,5 +283,119 @@ void main() {
       host.call(script.path, ext: '', method: 'homeContent', args: [true]),
       throwsA(isA<PythonSpiderHostFailure>()),
     );
+  });
+
+  test('308 环境净化：剔 PYTHONHOME 等四项，保 UTF8 加 NOUSERSITE', () {
+    final env = pythonWorkerEnvironment({
+      'PATH': '/usr/bin',
+      'PYTHONHOME': '/bogus',
+      'pythonpath': '/bogus2',
+      'PYTHONSTARTUP': '/bogus.py',
+      'PYTHONEXECUTABLE': '/bogus/python',
+      'PYTHONUTF8': '0',
+    });
+    expect(env['PATH'], '/usr/bin');
+    expect(env.containsKey('PYTHONHOME'), isFalse);
+    expect(env.containsKey('pythonpath'), isFalse);
+    expect(env.containsKey('PYTHONSTARTUP'), isFalse);
+    expect(env.containsKey('PYTHONEXECUTABLE'), isFalse);
+    expect(env['PYTHONUTF8'], '1');
+    expect(env['PYTHONNOUSERSITE'], '1');
+    expect(env['PYTHONDONTWRITEBYTECODE'], '1');
+  });
+
+  test('308 回归脚本 import 垫片 + cwd 固定宿主目录', () async {
+    if (!hostScript.existsSync()) {
+      markTestSkipped('共享宿主源码不在工作目录');
+      return;
+    }
+    final temp = await Directory.systemTemp.createTemp('candy-shim-');
+    addTearDown(() => temp.delete(recursive: true));
+    final script = File('${temp.path}/shim.py');
+    await script.writeAsString(
+      'import os\n'
+      'import cachetools, ujson, jsonpath\n'
+      'from base.htmlParser import jsoup\n'
+      'from base.spider import Spider as BaseSpider\n'
+      'class Spider(BaseSpider):\n'
+      '    def homeContent(self, filter):\n'
+      '        return {"class": [{"type_id": os.getcwd(),'
+      ' "type_name": cachetools.TTLCache.__name__ + ujson.dumps([1])'
+      ' + str(jsonpath.jsonpath({"a": 1}, "a")) + jsoup.__name__}]}\n',
+    );
+    final host = DesktopPythonSpiderHost(
+      location: PythonRuntimeLocation(pythonExe, hostScript.path, false),
+      workerCount: 1,
+    );
+    addTearDown(host.dispose);
+    final home = await host.call(
+      script.path,
+      ext: '',
+      method: 'homeContent',
+      args: [true],
+      siteKey: 'shim',
+    );
+    expect(home, contains('TTLCache'));
+    expect(home, contains('jsoup'));
+    // cwd 固定运行时根（开发兜底为宿主目录），不随启动目录漂移。
+    expect(home, contains('python-spider'));
+  });
+
+  test('308 退出记录落盘 + 自检真 ping', () async {
+    if (!hostScript.existsSync()) {
+      markTestSkipped('共享宿主源码不在工作目录');
+      return;
+    }
+    final temp = await Directory.systemTemp.createTemp('candy-exit-');
+    addTearDown(() => temp.delete(recursive: true));
+    final recordFile = File('${temp.path}/python-last-exit.json');
+    DesktopPythonSpiderHost.exitRecordFileOverride = recordFile;
+    addTearDown(() => DesktopPythonSpiderHost.exitRecordFileOverride = null);
+    final script = File('${temp.path}/die.py');
+    await script.writeAsString(
+      'import os\n'
+      'from base.spider import Spider as BaseSpider\n'
+      'class Spider(BaseSpider):\n'
+      '    def playerContent(self, flag, id, vipFlags):\n'
+      '        os._exit(9)\n',
+    );
+    final host = DesktopPythonSpiderHost(
+      location: PythonRuntimeLocation(pythonExe, hostScript.path, false),
+      workerCount: 1,
+    );
+    addTearDown(host.dispose);
+    await expectLater(
+      host.call(
+        script.path,
+        ext: '',
+        method: 'playerContent',
+        args: ['线1', '1', const []],
+        siteName: '落盘站',
+      ),
+      throwsA(isA<PythonSpiderHostFailure>()),
+    );
+    // 落盘异步：有界轮询等文件出现并解码回读。
+    PythonWorkerExitRecord? restored;
+    for (var i = 0; i < 50 && restored == null; i++) {
+      if (await recordFile.exists()) {
+        final text = await recordFile.readAsString();
+        if (text.isNotEmpty) {
+          restored = PythonWorkerExitRecord.fromJson(jsonDecode(text));
+        }
+      }
+      if (restored == null) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+    expect(restored?.exitCode, 9, reason: '退出记录已落盘');
+    expect(restored?.siteName, '落盘站');
+    // toJson/fromJson 往返。
+    final roundTrip = PythonWorkerExitRecord.fromJson(restored!.toJson());
+    expect(roundTrip?.exitCode, 9);
+    expect(roundTrip?.phase, 'running');
+    // 自检真 ping：复用活宿主拉起新 worker 往返成功。
+    final result = await DesktopPythonSpiderHost.selfTest();
+    expect(result.ok, isTrue, reason: result.message);
+    expect(result.message, contains('自检通过'));
   });
 }

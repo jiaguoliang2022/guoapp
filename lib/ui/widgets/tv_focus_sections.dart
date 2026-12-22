@@ -10,8 +10,8 @@ import 'focus_ring.dart';
 /// - [tvSectionKey]：按当前布局把页内可聚焦控件分行成表
 ///   （行内左右逐格、上下落相邻行最近列），动态列表/设置
 ///   详情/模块详情这类节点由子控件自带的页面用；
-/// - [tvNodeTableKey]：调用方显式登记节点段表（我的页瓷砖
-///   矩阵这类固定版式用），列按比例映射。
+/// - [tvNodeTableKey]：调用方显式登记节点段表（固定
+///   瓷砖矩阵这类版式用），列按比例映射。
 /// 边缘口径统一：左边缘可交外层（回侧栏）或停住，上边缘可
 /// 交外层（回顶栏），右/下边缘停住不乱跳；懒列表最后一行
 /// 下键先滚再找（交回 remotePageKey 的滚动重试），不吞键。
@@ -474,45 +474,45 @@ class TvTabRow extends StatelessWidget {
       return Semantics(
         selected: selected,
         child: FocusRing(
-        radius: 12,
-        scale: 1,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            focusNode: focusNodes?[i],
-            borderRadius: BorderRadius.circular(12),
-            onTap: () => onSelect(i),
-            onFocusChange: (focused) {
-              if (focused && i != index) onSelect(i);
-            },
-            child: Container(
-              height: 48,
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: selected
-                        ? (indicatorColor ?? colors.primary)
-                        : Colors.transparent,
-                    width: 2,
+          radius: 12,
+          scale: 1,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              focusNode: focusNodes?[i],
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => onSelect(i),
+              onFocusChange: (focused) {
+                if (focused && i != index) onSelect(i);
+              },
+              child: Container(
+                height: 48,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: selected
+                          ? (indicatorColor ?? colors.primary)
+                          : Colors.transparent,
+                      width: 2,
+                    ),
                   ),
                 ),
-              ),
-              child: Text(
-                labels[i],
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected
-                      ? (labelColor ?? colors.onSurface)
-                      : (unselectedColor ?? colors.onSurfaceVariant),
+                child: Text(
+                  labels[i],
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected
+                        ? (labelColor ?? colors.onSurface)
+                        : (unselectedColor ?? colors.onSurfaceVariant),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
         ),
       );
     }

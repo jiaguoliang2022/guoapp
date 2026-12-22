@@ -9,6 +9,7 @@ import '../../diagnostics_report.dart';
 import '../../diary_service.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../python_spider_host.dart';
 import '../app_scope.dart';
 
 /// 诊断报告共用动作：诊断页、播放失败浮层、报错 SnackBar
@@ -44,6 +45,15 @@ Future<String> buildCurrentDiagnosticsReport(
       : proxyStatus;
   await DiaryService.refreshNativeLogs();
   final crashes = await CrashReporter.recentCrashes();
+  // 308 导出含 Python 段：先读回落盘的最近退出（重启后
+  // 本会话还没拉起过 worker 时内存里没有），桌面端才有段。
+  String? pythonStatus;
+  if (isDesktopPlatform) {
+    await DesktopPythonSpiderHost.loadPersistedLastExit();
+    pythonStatus = pythonRuntimeStatusText(
+      DesktopPythonSpiderHost.diagnostics(),
+    );
+  }
   final sourceId = store.source;
   return buildDiagnosticsReport(
     version: version.isEmpty ? tr('版本未知') : version,
@@ -52,6 +62,7 @@ Future<String> buildCurrentDiagnosticsReport(
     proxyStatus: proxy,
     entries: DiaryService.entries,
     crashes: crashes,
+    pythonStatus: pythonStatus,
   );
 }
 

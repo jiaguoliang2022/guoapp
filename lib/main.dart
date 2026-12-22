@@ -61,6 +61,10 @@ Future<void> main() async {
   final Future<void>? edgeToEdge = Platform.isAndroid
       ? SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge)
       : null;
+  // 设备探测与桌面窗口初始化/恢复并行（308 流畅度）：
+  // 原顺序是窗口全恢复完才开始探测，探测的通道往返
+  // 纯串行叠在启动路径上；两者互不依赖。
+  final deviceFuture = AppDevice.detect();
   if (Platform.isAndroid) {
     SystemChrome.setSystemUIOverlayStyle(AppTheme.systemBars(Brightness.dark));
   }
@@ -90,14 +94,17 @@ Future<void> main() async {
     }
   }
   if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
-    await restoreWindowOnTop();
-    if (Platform.isWindows || Platform.isMacOS) await restoreBossKey();
-    if (Platform.isWindows) await restoreMiniEdgeSnap();
+    // 置顶/老板键/贴边三恢复互不依赖（各读各的偏好键、
+    // 各发各的原生调用），并行等齐，不串行叠通道往返。
+    await Future.wait([
+      restoreWindowOnTop(),
+      if (Platform.isWindows || Platform.isMacOS) restoreBossKey(),
+      if (Platform.isWindows) restoreMiniEdgeSnap(),
+    ]);
   }
   if (!Platform.isAndroid) {
     ensureMediaKitInitialized();
   }
-  final deviceFuture = AppDevice.detect();
   if (edgeToEdge != null) await edgeToEdge;
   final device = await deviceFuture;
   final imageBudget = ImageCacheBudget.forDevice(

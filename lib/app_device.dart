@@ -69,20 +69,27 @@ class AppDevice {
       // 自救已被 desktopPlatform 门控，报 false 无碍。
       final touchscreen = defaultTargetPlatform == TargetPlatform.iOS;
       var memory = fallback.totalMemoryBytes;
-      try {
-        final value = await channel
-            .invokeMethod<int>('deviceMemory')
-            .timeout(const Duration(seconds: 2));
-        if (value != null && value > 0) memory = value;
-      } catch (_) {}
+      // 内存探测与版本读取互不依赖并行发（308 流畅度），
+      // 不串行叠两次通道往返在启动路径上；任一失败各自
+      // 兜底，口径不变。
+      final memoryFuture = () async {
+        try {
+          final value = await channel
+              .invokeMethod<int>('deviceMemory')
+              .timeout(const Duration(seconds: 2));
+          if (value != null && value > 0) memory = value;
+        } catch (_) {}
+      }();
       try {
         final info = await PackageInfo.fromPlatform();
+        await memoryFuture;
         return AppDevice(
           version: info.version,
           touchscreen: touchscreen,
           totalMemoryBytes: memory,
         );
       } catch (_) {
+        await memoryFuture;
         return AppDevice(
           version: fallback.version,
           touchscreen: touchscreen,

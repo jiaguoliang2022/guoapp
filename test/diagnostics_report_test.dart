@@ -1,5 +1,6 @@
 import 'package:duanju_app/diagnostics_report.dart';
 import 'package:duanju_app/diary_service.dart';
+import 'package:duanju_app/python_spider_host.dart';
 import 'package:duanju_app/resource_settings.dart';
 import 'package:duanju_app/ui/app_scope.dart';
 import 'package:duanju_app/ui/settings/diagnostics_view.dart';
@@ -99,10 +100,7 @@ void main() {
       expect(text, contains('2.5.56'));
       expect(text, contains('episodes=80'));
       expect(text, isNot(contains('a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6')));
-      expect(
-        text,
-        isNot(contains('Ab3dEf6hIjKlMnOpQrStUvWxYz0123456789abcd')),
-      );
+      expect(text, isNot(contains('Ab3dEf6hIjKlMnOpQrStUvWxYz0123456789abcd')));
     });
   });
 
@@ -154,6 +152,60 @@ void main() {
       expect(report, isNot(contains('api.example.com')));
       expect(report, isNot(contains('secret1')));
     });
+
+    test('308 导出报告含 Python 段且文案分型', () {
+      // 文件完整但启动即退：明示不是缺文件。
+      final intactButDead = pythonRuntimeStatusText(
+        PythonRuntimeDiagnostics(
+          found: true,
+          bundled: true,
+          missingFiles: const [],
+          runningWorkers: 0,
+          lastExit: PythonWorkerExitRecord(
+            exitCode: 1,
+            phase: 'startup',
+            siteName: '咕噜',
+            stderrTail: 'ModuleNotFoundError https://api.example.com/x',
+            at: DateTime(2026, 12, 22, 17, 0, 0),
+          ),
+        ),
+      );
+      expect(intactButDead, contains('文件完整但启动失败'));
+      expect(intactButDead, contains('退出码 1'));
+      expect(intactButDead, contains('2026-12-22 17:00:00'));
+      expect(intactButDead, isNot(contains('api.example.com')));
+      // 缺文件：明示损坏缺什么，与上分型不同。
+      final missing = pythonRuntimeStatusText(
+        const PythonRuntimeDiagnostics(
+          found: true,
+          bundled: true,
+          missingFiles: ['host/cachetools.py'],
+          runningWorkers: 0,
+          lastExit: null,
+        ),
+      );
+      expect(missing, contains('运行时损坏'));
+      expect(missing, contains('host/cachetools.py'));
+      final report = buildDiagnosticsReport(
+        version: '2.6.14+308',
+        platform: 'windows',
+        sourceName: '咕噜',
+        proxyStatus: proxyStatusText('direct'),
+        entries: const [],
+        pythonStatus: intactButDead,
+      );
+      expect(report, contains('Python 运行时：文件完整但启动失败'));
+      expect(report, contains('退出码 1'));
+      // 不传 pythonStatus（手机/TV）不摆空段。
+      final noPython = buildDiagnosticsReport(
+        version: '2.6.14+308',
+        platform: 'android',
+        sourceName: '',
+        proxyStatus: proxyStatusText('direct'),
+        entries: const [],
+      );
+      expect(noPython, isNot(contains('Python 运行时：')));
+    });
   });
 
   group('复制入口', () {
@@ -176,51 +228,53 @@ void main() {
       await DiaryService.clear();
     });
 
-    testWidgets('诊断导出复制的是脱敏结构化报告', (tester) async {
-      final store = await openStore();
-      final repository = FakeRepository()
-        ..resource = const ResourceSettings(proxyMode: 'manual');
-      await DiaryService.clear();
-      DiaryService.add(
-        '[Source] 接口 https://api.example.com/vod?token=secret9 失败 HTTP 403',
-      );
-      await tester.pumpWidget(
-        AppScope(
-          repository: repository,
-          version: '2.5.56+250',
-          formFactor: FormFactor.phone,
-          child: MaterialApp(
-            home: Scaffold(body: DiagnosticsView(store: store)),
+    testWidgets(
+      '诊断导出复制的是脱敏结构化报告',
+      (tester) async {
+        final store = await openStore();
+        final repository = FakeRepository()
+          ..resource = const ResourceSettings(proxyMode: 'manual');
+        await DiaryService.clear();
+        DiaryService.add(
+          '[Source] 接口 https://api.example.com/vod?token=secret9 失败 HTTP 403',
+        );
+        await tester.pumpWidget(
+          AppScope(
+            repository: repository,
+            version: '2.5.56+250',
+            formFactor: FormFactor.phone,
+            child: MaterialApp(
+              home: Scaffold(body: DiagnosticsView(store: store)),
+            ),
           ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('当前源'), findsOneWidget);
-      expect(find.text('开（手动代理）'), findsOneWidget);
-      // 平台版本串长度随运行环境变，信息卡高度不固定，导出
-      // 按钮可能落在 ListView 缓存区外尚未构建；ensureVisible
-      // 要求元素已存在，必须 scrollUntilVisible 滚到构建为止。
-      await tester.scrollUntilVisible(
-        find.text('导出诊断（复制，已脱敏）'),
-        200,
-      );
-      await tester.pump();
-      await tester.tap(find.text('导出诊断（复制，已脱敏）'));
-      // 导出前现读原生日志与崩溃证据（真实文件 IO），
-      // fake async 区 pump 推不动，必须 runAsync 等真实异步完成。
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 300)),
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(clipboard, isNotNull);
-      expect(clipboard, contains('糖果诊断报告（已脱敏）'));
-      expect(clipboard, contains('最近崩溃'));
-      expect(clipboard, contains('代理出口：开（手动代理）'));
-      expect(clipboard, isNot(contains('api.example.com')));
-      expect(clipboard, isNot(contains('secret9')));
-    },
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('当前源'), findsOneWidget);
+        expect(find.text('开（手动代理）'), findsOneWidget);
+        // 平台版本串长度随运行环境变，信息卡高度不固定，导出
+        // 按钮可能落在 ListView 缓存区外尚未构建；ensureVisible
+        // 要求元素已存在，必须 scrollUntilVisible 滚到构建为止。
+        await tester.scrollUntilVisible(find.text('导出诊断（复制，已脱敏）'), 200);
+        await tester.pump();
+        await tester.tap(find.text('导出诊断（复制，已脱敏）'));
+        // 导出前现读原生日志与崩溃证据（真实文件 IO），
+        // fake async 区 pump 推不动，必须 runAsync 等真实异步完成。
+        // 308 导出多一轮 Python 退出记录读回（平台通道+文件
+        // IO），fake async 每轮只推进一跳：有界轮询等 clipboard。
+        for (var i = 0; i < 30 && clipboard == null; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+          await tester.pump();
+        }
+        expect(clipboard, isNotNull);
+        expect(clipboard, contains('糖果诊断报告（已脱敏）'));
+        expect(clipboard, contains('最近崩溃'));
+        expect(clipboard, contains('代理出口：开（手动代理）'));
+        expect(clipboard, isNot(contains('api.example.com')));
+        expect(clipboard, isNot(contains('secret9')));
+      },
       // 封顶 90 秒防挂死拖整步（此前无封顶挂满 10 分钟）。
       timeout: const Timeout(Duration(seconds: 90)),
     );
@@ -238,8 +292,6 @@ void main() {
       expect(clipboard, isNot(contains('sub.example.net')));
       expect(clipboard, isNot(contains('SECRET99')));
       expect(clipboard, contains('[地址已隐藏]'));
-    },
-      timeout: const Timeout(Duration(seconds: 90)),
-    );
+    }, timeout: const Timeout(Duration(seconds: 90)));
   });
 }

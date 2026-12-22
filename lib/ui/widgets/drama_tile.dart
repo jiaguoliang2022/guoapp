@@ -226,16 +226,21 @@ class _PosterButtonState extends State<_PosterButton> {
 
   bool _syncScheduled = false;
 
+  /// 上次画出的白边可见态（308 流畅度）：全局焦点广播
+  /// 到每张已挂载海报卡，仍聚焦但可见态没变时整卡
+  /// 重建产物不变，跳过；highlightMode 翻转让可见态
+  /// 变了仍重建，白边显形不丢。
+  bool _visibleShown = false;
+
   /// 自愈：子树重挂（入场动画撤包装等）后 _focused 归零但
   /// 焦点节点仍持焦，onFocusChange 不补发——按节点真实
   /// 焦点校正（同 FocusRing 口径），白边不丢。
   void _highlightChanged() {
     if (!mounted) return;
     final focused = _cardNode.hasFocus;
-    if (focused != _focused) {
+    if (focused != _focused ||
+        focusVisible(focused || _followFocused) != _visibleShown) {
       setState(() => _focused = focused);
-    } else if (_focused) {
-      setState(() {});
     }
   }
 
@@ -263,6 +268,7 @@ class _PosterButtonState extends State<_PosterButton> {
       WidgetsBinding.instance.ensureVisualUpdate();
     }
     final visible = focusVisible(_focused || _followFocused);
+    _visibleShown = visible;
     // 胶囊常驻挂载、只切透明度：卡/钮任一聚焦才显形，
     // 卸载重挂会销毁钮节点丢焦（同 FocusRing 常驻口径）。
     final capsuleVisible = showFollow && (visible || (pcTv && _hovered));

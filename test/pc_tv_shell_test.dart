@@ -15,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 
-/// PC A 方案批1壳层：window 默认 TV 窄侧栏七入口+顶功能区，
+/// PC A 方案批1壳层：window 默认 TV 窄侧栏六入口+顶功能区，
 /// 鼠标点击/hover 与键盘（方向段表/Ctrl+B/K/F/1~5/Esc）双模；
 /// 旧形态保险开关回原宽侧栏。真实 DuanjuApp 页面验证。
 String? _label() => FocusManager.instance.primaryFocus?.debugLabel;
@@ -81,24 +81,27 @@ Future<LocalStore> _pumpPc(
 
 void main() {
   testWidgets(
-    'PC 七入口鼠标点击切页/打开，动作页 Ctrl+数字替换/同项关闭不叠栈，Esc 退页还焦',
+    'PC 六入口鼠标点击切页/打开，动作页 Ctrl+数字替换/同项关闭不叠栈，Esc 退页还焦',
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
       await _pumpPc(tester);
-      // TV 窄侧栏：1600 宽钳到 120，七入口齐（307 历史/
-      // 追剧独立侧栏，不挤「我的」）。
+      // TV 窄侧栏：1600 宽钳到 120，六入口齐（308「我的」
+      // 已并入设置，侧栏无「我的」）。
       expect(_sideWidth(tester), 120);
-      for (final text in ['发现', '推荐', '追剧', '历史', '我的', '下载', '设置']) {
+      for (final text in ['发现', '推荐', '追剧', '历史', '下载', '设置']) {
         expect(_sideText(text), findsOneWidget, reason: text);
       }
+      expect(_sideText('我的'), findsNothing);
+      expect(find.byKey(const ValueKey('nav-mine')), findsNothing);
       expect(find.byKey(const ValueKey('nav-follow')), findsOneWidget);
       expect(find.byKey(const ValueKey('nav-history')), findsOneWidget);
       expect(find.text('推荐剧一'), findsWidgets);
 
-      // 我的 <-> 发现点击切 tab。
-      await tester.tap(find.byKey(const ValueKey('nav-mine')));
+      // 历史 <-> 发现点击切 tab（「我的」页 PC 不再达）。
+      await tester.tap(find.byKey(const ValueKey('nav-history')));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.byType(MinePage), findsOneWidget);
+      expect(find.byType(HistoryPage), findsOneWidget);
+      expect(find.byType(MinePage), findsNothing);
       expect(find.text('推荐剧一'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('nav-explore')));
       await tester.pump(const Duration(milliseconds: 400));
@@ -112,16 +115,16 @@ void main() {
       expect(find.byType(SwipeFeedPage), findsNothing);
       expect(_label(), 'side-recommend');
 
-      // 下载页根路由全屏（自带侧栏）；Ctrl+7 替换成设置
-      // 不叠栈，Ctrl+7 再按同项关闭回发现。
+      // 下载页根路由全屏（自带侧栏）；Ctrl+6 替换成设置
+      // 不叠栈，Ctrl+6 再按同项关闭回发现。
       await _tapSettle(tester, find.byKey(const ValueKey('side-downloads')));
       expect(find.byType(DownloadsPage), findsOneWidget);
-      await _ctrl(tester, LogicalKeyboardKey.digit7);
+      await _ctrl(tester, LogicalKeyboardKey.digit6);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 800));
       expect(find.byType(SettingsPage), findsOneWidget);
       expect(find.byType(DownloadsPage), findsNothing);
-      await _ctrl(tester, LogicalKeyboardKey.digit7);
+      await _ctrl(tester, LogicalKeyboardKey.digit6);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 800));
       expect(find.byType(SettingsPage), findsNothing);
@@ -148,7 +151,7 @@ void main() {
       await _pumpPc(tester);
       // 先点发现钮落侧栏焦点（内容页可能 autofocus 抢焦，
       // 壳层段表从侧栏钮起走）：下到推荐、上回发现。
-      await tester.tap(find.byKey(const ValueKey('nav-mine')));
+      await tester.tap(find.byKey(const ValueKey('nav-history')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byKey(const ValueKey('nav-explore')));
       await tester.pump(const Duration(milliseconds: 400));
@@ -178,10 +181,10 @@ void main() {
         FocusHighlightMode.traditional,
       );
 
-      // 鼠标点击切我的：环切 touch 隐藏（我的页自身接管焦点）。
-      await tester.tap(find.byKey(const ValueKey('nav-mine')));
+      // 鼠标点击切历史：环切 touch 隐藏。
+      await tester.tap(find.byKey(const ValueKey('nav-history')));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.byType(MinePage), findsOneWidget);
+      expect(find.byType(HistoryPage), findsOneWidget);
       expect(FocusManager.instance.highlightMode, FocusHighlightMode.touch);
 
       // hover 下载入口：InkWell hover 高亮已接线且不切页。
@@ -190,7 +193,7 @@ void main() {
       final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await gesture.addPointer(location: tester.getCenter(downloads));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(MinePage), findsOneWidget);
+      expect(find.byType(HistoryPage), findsOneWidget);
       await gesture.removePointer();
       await tester.pump(const Duration(seconds: 3));
     },
@@ -204,7 +207,7 @@ void main() {
       await _pumpPc(tester);
       expect(_sideWidth(tester), 120);
       expect(find.byKey(const ValueKey('side-toggle')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('nav-mine')));
+      await tester.tap(find.byKey(const ValueKey('nav-history')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byKey(const ValueKey('nav-explore')));
       await tester.pump(const Duration(milliseconds: 400));
@@ -240,8 +243,8 @@ void main() {
       expect(_sideWidth(tester), 120);
       await _tapSettle(tester, find.byKey(const ValueKey('side-toggle')));
       expect(_sideWidth(tester), 208);
-      // 键盘下键逐格到展开钮（七入口之后），再验缩放保焦。
-      for (var i = 0; i < 7; i++) {
+      // 键盘下键逐格到展开钮（六入口之后），再验缩放保焦。
+      for (var i = 0; i < 6; i++) {
         await _key(tester, LogicalKeyboardKey.arrowDown);
       }
       expect(_label(), 'side-menu');
@@ -257,7 +260,7 @@ void main() {
   );
 
   testWidgets(
-    'PC Ctrl+1~7 七入口、Ctrl+K/F 搜索，Esc 逐层退回',
+    'PC Ctrl+1~6 六入口、Ctrl+K/F 搜索，Esc 逐层退回',
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
       await _pumpPc(tester);
@@ -266,23 +269,20 @@ void main() {
       await _ctrl(tester, LogicalKeyboardKey.digit4);
       expect(find.byType(HistoryPage), findsOneWidget);
       await _ctrl(tester, LogicalKeyboardKey.digit5);
-      expect(find.byType(MinePage), findsOneWidget);
+      expect(find.byType(DownloadsPage), findsOneWidget);
+      await _key(tester, LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(DownloadsPage), findsNothing);
       await _ctrl(tester, LogicalKeyboardKey.digit1);
       expect(find.text('推荐剧一'), findsWidgets);
       expect(_label(), 'nav-explore');
 
-      await _ctrl(tester, LogicalKeyboardKey.digit7);
+      await _ctrl(tester, LogicalKeyboardKey.digit6);
       expect(find.byType(SettingsPage), findsOneWidget);
       await _key(tester, LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byType(SettingsPage), findsNothing);
       expect(_label(), 'side-settings');
-
-      await _ctrl(tester, LogicalKeyboardKey.digit6);
-      expect(find.byType(DownloadsPage), findsOneWidget);
-      await _key(tester, LogicalKeyboardKey.escape);
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(find.byType(DownloadsPage), findsNothing);
 
       await _ctrl(tester, LogicalKeyboardKey.digit2);
       await tester.pump(const Duration(milliseconds: 400));
@@ -308,7 +308,7 @@ void main() {
   );
 
   testWidgets(
-    'PC 旧形态保险开关：开启回原宽侧栏四 tab，关闭重启恢复 TV 七入口',
+    'PC 旧形态保险开关：开启回原宽侧栏四 tab，关闭重启恢复 TV 六入口',
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
       final store = await _pumpPc(tester, legacy: true);
@@ -323,7 +323,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(FollowPage), findsOneWidget);
 
-      // 开关文案明示重启生效：关掉后重泵应用恢复七入口窄栏。
+      // 开关文案明示重启生效：关掉后重泵应用恢复六入口窄栏（无我的）。
       await tester.runAsync(() => store.setPcLegacyLayout(false));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -333,9 +333,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(_sideWidth(tester), 120);
-      for (final text in ['发现', '推荐', '追剧', '历史', '我的', '下载', '设置']) {
+      for (final text in ['发现', '推荐', '追剧', '历史', '下载', '设置']) {
         expect(_sideText(text), findsOneWidget, reason: text);
       }
+      expect(_sideText('我的'), findsNothing);
       expect(find.byKey(const ValueKey('nav-follow')), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
     },
@@ -359,7 +360,7 @@ void main() {
       expect(find.byTooltip('显示封面'), findsOneWidget);
       // 键盘段表可达：侧栏右键进顶栏站源，再右键落眼睛钮，
       // 回车激活同样切换。
-      await tester.tap(find.byKey(const ValueKey('nav-mine')));
+      await tester.tap(find.byKey(const ValueKey('nav-history')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byKey(const ValueKey('nav-explore')));
       await tester.pump(const Duration(milliseconds: 400));

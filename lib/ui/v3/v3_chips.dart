@@ -63,8 +63,14 @@ class _V3ChipState extends State<V3Chip> {
     super.dispose();
   }
 
+  /// 上次画出的焦点可见态：全局广播每次移焦都到每个
+  /// 胶囊，仍聚焦但可见态没变时跳过重建（308 流畅度，
+  /// 同 FocusRing 口径）；highlightMode 翻转仍重建。
+  bool _visibleShown = false;
+
   void _highlightChanged() {
-    if (_focused && mounted) setState(() {});
+    if (!mounted) return;
+    if (focusVisible(_focused) != _visibleShown) setState(() {});
   }
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
@@ -87,7 +93,8 @@ class _V3ChipState extends State<V3Chip> {
   Widget build(BuildContext context) {
     // 焦点环只在遥控/键盘高亮模式下画：手机点按、PC 鼠标
     // 不冒描边，与 FocusRing 的口径一致。
-    final focused = widget.focused || focusVisible(_focused);
+    _visibleShown = focusVisible(_focused);
+    final focused = widget.focused || _visibleShown;
     // PC 全套照 TV：版式尺寸认 tvLayout；hover 只提亮底色，
     // 不抢键盘焦点（双模）。
     final television = widget.television || AppScope.tvLayoutOf(context);

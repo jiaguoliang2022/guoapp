@@ -29,7 +29,7 @@ import 'downloaded_drama_page.dart';
 /// 已保留视频（+糖果自己的合并签，功能不删），搜索框
 /// 剧名/站源/分类，计数「N 部短剧 · M 集」，合集列表，
 /// 筛选弹窗（任务状态×剧集状态），批量底栏五动作，
-/// 更多菜单四项，左侧自带七入口窄侧栏（壳层同款）。
+/// 更多菜单四项，左侧自带六入口窄侧栏（壳层同款）。
 /// television 与 PC A 方案（pcTvLayout）走本页；PC 双模：
 /// 鼠标 hover/单击/右键菜单/滚轮 + 方向键段表，搜索真
 /// 键盘；手机/pad/旧 PC 仍走 downloads_page 原版式不动。
@@ -169,7 +169,7 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
 
   /// 自带窄侧栏（302 对齐糖葫芦，复用壳层 TvSideRail）：
   /// 内容左边缘回侧栏下载项，侧栏右键回当前页签，OK 切
-  /// 其他入口以 result 回壳层/我的页分发不叠栈。
+  /// 其他入口以 result 回壳层分发不叠栈。
   final _railKey = GlobalKey<TvSideRailState>();
   Timer? _entryFocusTimer;
 

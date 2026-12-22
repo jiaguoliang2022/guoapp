@@ -461,7 +461,11 @@ def package_linux(bundle):
         arch = 'x86_64'
     required = [app.slug, 'lib/libduanju_core.so', 'lib/libflutter_linux_gtk.so',
                 'lib/libapp.so', 'lib/libffmpegkit.so', 'lib/libmpv.so.2',
-                'data/icudtl.dat', 'data/app_icon.png']
+                'data/icudtl.dat', 'data/app_icon.png',
+                # PC 离线 Python 运行时（同 windows 出包拦截）。
+                'python-runtime/bin/python3',
+                'python-runtime/host/desktop_host.py',
+                'python-runtime/runtime-manifest.json']
     missing = [name for name in required if not (bundle / name).is_file()]
     if missing:
         raise SystemExit('Linux 构建产物缺少文件：' + ', '.join(missing))
@@ -543,9 +547,15 @@ if options.platform == 'android':
 elif options.platform == 'windows':
     bundle = root / 'build' / 'windows' / 'x64' / 'runner' / 'Release'
     bundle_executable = 'guoapp.exe'
+    # python-runtime 是 PC 独有离线运行时（安卓 Chaquopy 在 APK
+    # 内，两条线不串）：缺了 zip/setup 照样能打出来、装完 Python
+    # 站整片死，出包前必须拦（308 核清补）。
     required = [bundle_executable, 'duanju_core.dll', 'flutter_windows.dll', 'libffmpegkit.dll',
                 'libmpv-2.dll', 'vulkan-1.dll', 'msvcp140.dll', 'vcruntime140.dll',
-                'data/icudtl.dat', 'data/app.so']
+                'data/icudtl.dat', 'data/app.so',
+                'python-runtime/python.exe',
+                'python-runtime/host/desktop_host.py',
+                'python-runtime/runtime-manifest.json']
     missing = [name for name in required if not (bundle / name).is_file()]
     if missing:
         raise SystemExit('Windows 安装包缺少文件：' + ', '.join(missing))

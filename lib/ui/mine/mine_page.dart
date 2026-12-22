@@ -4,7 +4,6 @@ import '../../app_language.dart';
 import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
-import '../../follow_updater.dart';
 import '../../listen/listen_page.dart';
 import '../../local_store.dart';
 import '../../models.dart';
@@ -29,6 +28,11 @@ import '../widgets/tv_focus_sections.dart';
 import '../widgets/group_card.dart';
 import '../v3/v3_tokens.dart';
 
+/// 「我的」页只剩手机/平板/旧 PC 形态（308：TV/PC 已
+/// 全部并入设置，侧栏六入口无「我的」；本页入口与设置
+/// 分组等价、打开同一批页面）。TV 瓷砖版式已删，不留
+/// 死路假入口；形态切到 TV/PC 时壳层 tab 表不含 mine，
+/// 当前 tab 自动落首页，本页不会在 TV 版式下构建。
 class MinePage extends StatelessWidget {
   const MinePage({
     super.key,
@@ -36,20 +40,11 @@ class MinePage extends StatelessWidget {
     required this.downloads,
     required this.converter,
     required this.merges,
-    required this.entryFocus,
-    required this.onExitUp,
-    this.followUpdater,
   });
   final LocalStore store;
   final DownloadOverview downloads;
   final DownloadConverter converter;
   final MergeQueue merges;
-  final FocusNode entryFocus;
-  final VoidCallback onExitUp;
-
-  /// TV「追剧」瓷砖 push 追剧页时透传壳层更新器，
-  /// 手动刷新钮与自动更新都保留（与原追剧 tab 同源）。
-  final FollowUpdater? followUpdater;
 
   bool get _v3 => store.v3Ui;
 
@@ -60,13 +55,13 @@ class MinePage extends StatelessWidget {
       bottom: false,
       child: ListenableBuilder(
         listenable: store,
-        // 版式认 tvLayout：PC A 方案走 TV「我的」版式。
-        builder: (context, _) => switch (AppScope.tvLayoutOf(context)
-            ? FormFactor.television
-            : AppScope.formFactorOf(context)) {
+        builder: (context, _) => switch (AppScope.formFactorOf(context)) {
           FormFactor.phone => _phone(context),
-          FormFactor.pad || FormFactor.window => _wide(context),
-          FormFactor.television => _television(context),
+          // 平板/旧 PC 宽屏；television 不应到达（壳层无此
+          // tab），兜底宽屏版式不白屏。
+          FormFactor.pad ||
+          FormFactor.window ||
+          FormFactor.television => _wide(context),
         },
       ),
     ),
@@ -112,8 +107,6 @@ class MinePage extends StatelessWidget {
         AppShellState.of(context)?.selectTab(AppTab.follow);
       case TvSideDestination.history:
         AppShellState.of(context)?.selectTab(AppTab.history);
-      case TvSideDestination.mine:
-        AppShellState.of(context)?.selectTab(AppTab.mine);
       case TvSideDestination.recommend:
         await openPage<void>(
           context,
@@ -172,7 +165,7 @@ class MinePage extends StatelessWidget {
   /// 影视配置不在这里，统一在模块页「影视配置」页签。
   Widget _entries(BuildContext context) {
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
-    // V3 分组对齐参考图「设置」页：我的（我的下载/观看统计/本机用户）→
+    // V3 分组对齐参考图「设置」页：我的（我的下载/观看统计）→
     // 播放（播放偏好/弹幕）→ 娱乐 → 设置。模块/预约等糖果
     // 独有入口保留在组内，手机与宽屏都有行入口。
     final groups = <(String, List<Widget>)>[
@@ -206,16 +199,8 @@ class MinePage extends StatelessWidget {
             v3: _v3,
             onTap: () => _openStats(context),
           ),
-          // 宽屏顶部已有用户卡（同为打开本机用户），行入口只在手机保留。
-          if (_v3 && phone)
-            _Entry(
-              icon: Icons.people_outline_rounded,
-              title: tr('本机用户'),
-              color: const Color(0xFFF59E0B),
-              v3: _v3,
-              trailing: store.profile.admin ? tr('管理员') : tr('普通用户'),
-              onTap: () => openUsers(context, store),
-            ),
+          // 本机用户入口已上移页顶用户卡（308，TV/PC 在设置用户组），
+          // 组内不再重复行入口；身份在用户卡副题明示。
           if (store.profile.admin)
             _Entry(
               icon: Icons.extension_outlined,
@@ -384,7 +369,8 @@ class MinePage extends StatelessWidget {
 
   Widget _phone(BuildContext context) {
     if (_v3) {
-      // 「我的」页：页顶标题+齿轮（直达设置）+ 分组玻璃卡
+      // 「我的」页：页顶标题+齿轮（直达设置）+ 顶部用户卡
+      // （点开本机用户，与设置用户组等价）+ 分组玻璃卡
       // （最近观看与追剧是独立底栏 tab，预约在「我的」组内）。
       return ListView(
         // 悬浮底栏 64+上下 padding 16+系统安全区，再加间距，
@@ -396,7 +382,10 @@ class MinePage extends StatelessWidget {
           PageHeader(title: tr('我的'), actions: [_settingsGear(context)]),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _entries(context),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [_userCard(context), _entries(context)],
+            ),
           ),
         ],
       );
@@ -488,8 +477,6 @@ class MinePage extends StatelessWidget {
     );
   }
 
-  Widget _television(BuildContext context) => _TelevisionMine(page: this);
-
   Widget _historyGrid(
     BuildContext context,
     int columns, {
@@ -516,185 +503,6 @@ class MinePage extends StatelessWidget {
             ],
           ),
       ],
-    );
-  }
-}
-
-/// TV/PC「我的」显式分区（307 去重）：历史/追剧已独立
-/// 侧栏入口，我的页不再挤最近观看行与追剧瓷砖；只剩
-/// 瓷砖行一（用户/[模块]/听歌）/行二（扫码推送/听剧/
-/// 预约/观看统计）两段节点表，方向键只走表：行内逐格、
-/// 上下按列比例落相邻行、上边缘交壳层回顶栏、左边缘
-/// 交壳层回侧栏、右/下边缘停住。入口落用户瓷砖。
-class _TelevisionMine extends StatefulWidget {
-  const _TelevisionMine({required this.page});
-  final MinePage page;
-
-  @override
-  State<_TelevisionMine> createState() => _TelevisionMineState();
-}
-
-class _TelevisionMineState extends State<_TelevisionMine> {
-  final _entryNodes = <String, FocusNode>{};
-
-  FocusNode _entryNode(String id) =>
-      _entryNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'mine-$id'));
-
-  @override
-  void dispose() {
-    for (final node in _entryNodes.values) {
-      node.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final page = widget.page;
-    final store = page.store;
-    final pcTv = AppScope.pcTvLayoutOf(context);
-    final inset = pcTv ? V3.pageInset(FormFactor.television) : televisionInset;
-    final padding = EdgeInsets.fromLTRB(inset, 14, inset, 27);
-    final admin = store.profile.admin;
-    // 段表与版式同序登记，handler 只认表不猜几何。
-    final sections = <List<FocusNode?>>[
-      [page.entryFocus, if (admin) _entryNode('modules'), _entryNode('music')],
-      [
-        _entryNode('remote'),
-        _entryNode('listen'),
-        _entryNode('reserve'),
-        _entryNode('stats'),
-      ],
-    ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final body = SingleChildScrollView(
-          padding: padding,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: constraints.maxHeight - padding.vertical,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              spacing: 22,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    tr('我的'),
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-                  ),
-                ),
-                Row(
-                  spacing: 20,
-                  children: [
-                    Expanded(
-                      child: _TelevisionEntry(
-                        icon: Icons.person_rounded,
-                        primary: true,
-                        v3: page._v3,
-                        focusNode: page.entryFocus,
-                        title: store.profile.name,
-                        subtitle: tr('{0} · 切换用户', [
-                          store.profile.admin ? tr('管理员') : tr('普通用户'),
-                        ]),
-                        onTap: () => openUsers(context, store),
-                      ),
-                    ),
-                    if (admin)
-                      Expanded(
-                        child: _TelevisionEntry(
-                          icon: Icons.extension_outlined,
-                          v3: page._v3,
-                          color: const Color(0xFF8B5CF6),
-                          focusNode: _entryNode('modules'),
-                          title: tr('模块'),
-                          subtitle: tr('Python / JS 运行时引擎'),
-                          onTap: () => page._openModules(context),
-                        ),
-                      ),
-                    Expanded(
-                      child: _TelevisionEntry(
-                        icon: Icons.music_note_outlined,
-                        v3: page._v3,
-                        color: const Color(0xFF34C759),
-                        focusNode: _entryNode('music'),
-                        title: tr('听歌'),
-                        subtitle: tr('落雪音源 · 歌单与歌词'),
-                        onTap: () => page._openMusic(context),
-                      ),
-                    ),
-                  ],
-                ),
-                Row(
-                  spacing: 20,
-                  children: [
-                    Expanded(
-                      child: _TelevisionEntry(
-                        icon: Icons.qr_code_2_rounded,
-                        v3: page._v3,
-                        color: const Color(0xFF14B8A6),
-                        focusNode: _entryNode('remote'),
-                        title: tr('扫码推送'),
-                        subtitle: tr('收配置/记录/脚本 · 推配置/记录'),
-                        onTap: () => page._openScanPush(context),
-                      ),
-                    ),
-                    Expanded(
-                      child: _TelevisionEntry(
-                        icon: Icons.headphones_outlined,
-                        v3: page._v3,
-                        color: const Color(0xFFEC4899),
-                        focusNode: _entryNode('listen'),
-                        title: tr('听剧'),
-                        subtitle: tr('只留声音 · 后台继续'),
-                        onTap: () => page._openListen(context),
-                      ),
-                    ),
-                    Expanded(
-                      child: _TelevisionEntry(
-                        icon: Icons.notifications_active_outlined,
-                        v3: page._v3,
-                        color: const Color(0xFFF59E0B),
-                        focusNode: _entryNode('reserve'),
-                        title: tr('预约'),
-                        subtitle: tr('下一季 · 更新提醒'),
-                        onTap: () => page._openReserve(context),
-                      ),
-                    ),
-                    Expanded(
-                      child: _TelevisionEntry(
-                        icon: Icons.bar_chart_rounded,
-                        v3: page._v3,
-                        color: const Color(0xFF38BDF8),
-                        focusNode: _entryNode('stats'),
-                        title: tr('观看统计'),
-                        subtitle: tr('时长 · 偏爱 · 日历'),
-                        onTap: () => page._openStats(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-        return Focus(
-          canRequestFocus: false,
-          skipTraversal: true,
-          onKeyEvent: (_, event) {
-            return tvNodeTablePageKey(
-              context,
-              event,
-              sections,
-              onUpEdge: page.onExitUp,
-              leftEdgeIgnored: true,
-            );
-          },
-          child: body,
-        );
-      },
     );
   }
 }
@@ -971,112 +779,6 @@ class _Entry extends StatelessWidget {
                   Icon(
                     Icons.chevron_right_rounded,
                     color: colors.onSurfaceVariant,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TelevisionEntry extends StatelessWidget {
-  const _TelevisionEntry({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-    this.primary = false,
-    this.focusNode,
-    this.v3 = false,
-    this.color,
-  });
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-  final bool primary;
-  final FocusNode? focusNode;
-  final bool v3;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return FocusRing(
-      radius: v3 ? V3.radiusCard : 20,
-      scale: 1,
-      child: Material(
-        color: v3 ? V3.glassCard : colors.surfaceContainer,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(v3 ? V3.radiusCard : 20),
-          side: v3
-              ? const BorderSide(color: V3.glassCardBorder)
-              : BorderSide.none,
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          focusNode: focusNode,
-          focusColor: Colors.transparent,
-          onTap: onTap,
-          child: SizedBox(
-            height: 84,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                spacing: 16,
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: v3
-                          ? (primary ? V3.pillWhite : color ?? V3.bgTertiary)
-                          : primary
-                          ? colors.primaryContainer
-                          : colors.secondaryContainer,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      icon,
-                      size: primary ? 26 : 24,
-                      color: v3
-                          ? (primary ? V3.onPillWhite : Colors.white)
-                          : primary
-                          ? colors.onPrimaryContainer
-                          : colors.onSecondaryContainer,
-                    ),
-                  ),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: 2,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: v3
-                                ? V3.textTertiary
-                                : colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
                 ],
               ),
