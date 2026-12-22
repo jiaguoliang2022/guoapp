@@ -277,7 +277,9 @@ void main() {
     await _openSettings(tester, formFactor: FormFactor.phone);
     await tester.tap(find.text('备份'));
     await _pump(tester);
-    await tester.tap(find.text('WebDAV 云同步'));
+    await tester.ensureVisible(find.byKey(const ValueKey('sync-webdav')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sync-webdav')));
     await _pump(tester);
     expect(find.text('WebDAV 云同步'), findsWidgets, reason: '子页打开');
     // 干净：顶栏返回直接退，不弹窗。
@@ -295,7 +297,10 @@ void main() {
     // 找不到）。2 秒仍无输入框且 tile 仍可点才补点一次。
     for (var i = 0; i < 40 && find.byType(EditableText).evaluate().isEmpty; i++) {
       if (i % 8 == 0) {
-        final tile = find.text('WebDAV 云同步').hitTestable();
+        // 按 key 找 tile：同名文本还有子页标题/搜索索引，
+        // 308 备份组首卡扫码推送后 tile 下移，文本首个
+        // hitTestable 在 CI 会点中转场中的子页标题。
+        final tile = find.byKey(const ValueKey('sync-webdav')).hitTestable();
         if (tile.evaluate().isNotEmpty) {
           await tester.ensureVisible(tile.first);
           await tester.pump();
