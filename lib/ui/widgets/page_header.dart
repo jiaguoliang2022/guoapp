@@ -14,22 +14,41 @@ class PageHeader extends StatelessWidget {
     this.actions = const [],
     this.onTitleTap,
     this.titleTooltip,
+    this.showBack = false,
+    this.onBack,
   });
   final String title;
   final List<Widget> actions;
   final VoidCallback? onTitleTap;
   final String? titleTooltip;
 
+  /// 子页可见返回钮（308 审计：预约/听剧/扫码/听歌此前
+  /// 无返回钮，PC 鼠标只能靠侧栏/Esc、手机只能靠手势）。
+  /// 真 TV 不显示：出口是遥控 BACK，段表不登记此钮，
+  /// 摆了遥控也落不上反而像死钮；根 tab 页不传此项。
+  final bool showBack;
+  final VoidCallback? onBack;
+
   @override
   Widget build(BuildContext context) {
     final dark = glassDarkOf(context);
+    final form = AppScope.formFactorOf(context);
+    final canPop = ModalRoute.of(context)?.canPop ?? false;
+    final back =
+        showBack && form != FormFactor.television && (onBack != null || canPop);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
       child: SizedBox(
-        height: AppScope.formFactorOf(context) == FormFactor.phone ? 56 : 64,
+        height: form == FormFactor.phone ? 56 : 64,
         child: Row(
           spacing: 8,
           children: [
+            if (back)
+              BarButton(
+                icon: Icons.arrow_back_rounded,
+                tooltip: tr('返回'),
+                onPressed: onBack ?? () => Navigator.maybePop(context),
+              ),
             Expanded(
               child: Semantics(
                 header: true,
@@ -128,6 +147,38 @@ class GlassAppBar extends StatelessWidget implements PreferredSizeWidget {
               ...actions,
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 二级页内容限宽居中（308 审计：听歌/听剧/预约/统计/
+/// 扫码此前手机版式拉满 TV/PC，行宽近 1900、开关贴右
+/// 边缘、TV 边距只有 16 有 overscan 裁切风险）。与
+/// 「我的」/设置详情同口径：内容限宽 1180 居中，外层
+/// 按形态补边距使总边距手机 16 / 平板·PC 40 / TV 58
+/// （内层既有 16 边距不变，标题与卡片左缘仍对齐）。
+/// 手机宽度远小于限宽，版式一字不变。
+class PageContentCap extends StatelessWidget {
+  const PageContentCap({super.key, required this.child, this.maxWidth = 1180});
+  final Widget child;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = switch (AppScope.formFactorOf(context)) {
+      FormFactor.phone => 0.0,
+      FormFactor.television => televisionInset - 16,
+      FormFactor.pad || FormFactor.window => 24.0,
+    };
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: inset),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxWidth),
+          child: child,
         ),
       ),
     );

@@ -126,8 +126,9 @@ class _ListenPageState extends State<ListenPage> {
       handle?.dispose();
       if (!mounted) return;
       setState(() => _loadingId = null);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('$error')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$error')));
     }
   }
 
@@ -163,111 +164,115 @@ class _ListenPageState extends State<ListenPage> {
               for (final drama in store.favorites)
                 if (!historyIds.contains(drama.id)) drama,
             ].take(20).toList();
-            return ListView(
-              padding: const EdgeInsets.only(bottom: 32),
-              children: [
-                PageHeader(title: tr('听剧')),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 16,
-                    children: [
-                      Text(
-                        tr(
-                          '只留声音，不占屏幕：锁屏、切后台都能继续听，缩小后在状态栏通知和底部小条控制播放。进度与正常观看共用。',
+            return PageContentCap(
+              child: ListView(
+                padding: const EdgeInsets.only(bottom: 32),
+                children: [
+                  PageHeader(title: tr('听剧'), showBack: true),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 16,
+                      children: [
+                        Text(
+                          tr(
+                            '只留声音，不占屏幕：锁屏、切后台都能继续听，缩小后在状态栏通知和底部小条控制播放。进度与正常观看共用。',
+                          ),
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
+                          ),
                         ),
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      if (history.isEmpty && favorites.isEmpty)
-                        // TV 空态落点：无行可落时焦点停空态卡，
-                        // 不掉 scope 让首键被自救吞；手机/PC 原样。
-                        television
-                            ? FocusRing(
-                                radius: 20,
-                                scale: 1,
-                                child: Focus(
-                                  focusNode: _emptyFocus,
-                                  autofocus: true,
-                                  child: GroupCard(
-                                    padding: const EdgeInsets.all(20),
-                                    children: [
-                                      Text(
-                                        tr('先看一部剧，这里就能接着听。'),
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ],
+                        if (history.isEmpty && favorites.isEmpty)
+                          // TV 空态落点：无行可落时焦点停空态卡，
+                          // 不掉 scope 让首键被自救吞；手机/PC 原样。
+                          television
+                              ? FocusRing(
+                                  radius: 20,
+                                  scale: 1,
+                                  child: Focus(
+                                    focusNode: _emptyFocus,
+                                    autofocus: true,
+                                    child: GroupCard(
+                                      padding: const EdgeInsets.all(20),
+                                      children: [
+                                        Text(
+                                          tr('先看一部剧，这里就能接着听。'),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ],
+                                    ),
                                   ),
+                                )
+                              : GroupCard(
+                                  padding: const EdgeInsets.all(20),
+                                  children: [
+                                    Text(
+                                      tr('先看一部剧，这里就能接着听。'),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ],
                                 ),
-                              )
-                            : GroupCard(
-                                padding: const EdgeInsets.all(20),
-                                children: [
-                                  Text(
-                                    tr('先看一部剧，这里就能接着听。'),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ],
-                              ),
-                      if (history.isNotEmpty) ...[
-                        _title(tr('继续听')),
-                        GroupCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
+                        if (history.isNotEmpty) ...[
+                          _title(tr('继续听')),
+                          GroupCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            children: [
+                              for (final (index, entry) in history.indexed)
+                                _ListenRow(
+                                  store: store,
+                                  drama: entry.drama,
+                                  focusNode: _rowNode(entry.drama.id),
+                                  // TV 首焦落第一行，六键进页即有落点。
+                                  autofocus: television && index == 0,
+                                  subtitle: entry.finished
+                                      ? tr('已看完 · 从头听')
+                                      : tr('听到第 {0} 集', [entry.episode]),
+                                  loading: _loadingId == entry.drama.id,
+                                  onTap: () => unawaited(_listen(entry.drama)),
+                                ),
+                            ],
                           ),
-                          children: [
-                            for (final (index, entry) in history.indexed)
-                              _ListenRow(
-                                store: store,
-                                drama: entry.drama,
-                                focusNode: _rowNode(entry.drama.id),
-                                // TV 首焦落第一行，六键进页即有落点。
-                                autofocus: television && index == 0,
-                                subtitle: entry.finished
-                                    ? tr('已看完 · 从头听')
-                                    : tr('听到第 {0} 集', [entry.episode]),
-                                loading: _loadingId == entry.drama.id,
-                                onTap: () => unawaited(_listen(entry.drama)),
-                              ),
-                          ],
-                        ),
-                      ],
-                      if (favorites.isNotEmpty) ...[
-                        _title(tr('追剧中')),
-                        GroupCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
+                        ],
+                        if (favorites.isNotEmpty) ...[
+                          _title(tr('追剧中')),
+                          GroupCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            children: [
+                              for (final (index, drama) in favorites.indexed)
+                                _ListenRow(
+                                  store: store,
+                                  drama: drama,
+                                  focusNode: _rowNode(drama.id),
+                                  autofocus:
+                                      television &&
+                                      history.isEmpty &&
+                                      index == 0,
+                                  subtitle: [
+                                    SourceSite.byId(drama.source).name,
+                                    if (drama.episodes > 0)
+                                      tr('{0} 集', [drama.episodes]),
+                                  ].join(' · '),
+                                  loading: _loadingId == drama.id,
+                                  onTap: () => unawaited(_listen(drama)),
+                                ),
+                            ],
                           ),
-                          children: [
-                            for (final (index, drama) in favorites.indexed)
-                              _ListenRow(
-                                store: store,
-                                drama: drama,
-                                focusNode: _rowNode(drama.id),
-                                autofocus:
-                                    television &&
-                                    history.isEmpty &&
-                                    index == 0,
-                                subtitle: [
-                                  SourceSite.byId(drama.source).name,
-                                  if (drama.episodes > 0)
-                                    tr('{0} 集', [drama.episodes]),
-                                ].join(' · '),
-                                loading: _loadingId == drama.id,
-                                onTap: () => unawaited(_listen(drama)),
-                              ),
-                          ],
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             );
           },
         ),

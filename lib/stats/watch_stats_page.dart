@@ -249,7 +249,11 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
   Widget _page(BuildContext context) => Theme(
     data: glassOverlayTheme(context),
     child: Scaffold(
-      appBar: GlassAppBar(title: tr('观看统计')),
+      // 顶栏与正文同限宽居中，标题/返回钮与卡片左缘对齐。
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(56),
+        child: PageContentCap(child: GlassAppBar(title: tr('观看统计'))),
+      ),
       body: ListenableBuilder(
         listenable: store,
         builder: (context, _) {
@@ -258,43 +262,49 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
             followingCount: store.favoritesAll.length,
           );
           final log = WatchLog(store.preferences, profileId: store.profile.id);
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 32),
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 14,
-                children: [
-                  _summary(context, log),
-                  _displaySection(context, 'stats-trend', _trend(context, log)),
-                  _displaySection(
-                    context,
-                    'stats-portrait',
-                    _portrait(context, stats, log),
-                    node: _portraitNode,
-                    onKeyEvent: _portraitKey,
-                  ),
-                  if (stats.top.isNotEmpty) _top(context, stats),
-                  _displaySection(
-                    context,
-                    'stats-calendar',
-                    _calendar(context, log),
-                  ),
-                  _displaySection(
-                    context,
-                    'stats-hours',
-                    _hours(context, stats),
-                  ),
-                  Text(
-                    tr('总时长按观看进度估算；每日时长从本功能上线起真实记录，之前的日子不补算。统计只存本机。'),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+          return PageContentCap(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 32),
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 14,
+                  children: [
+                    _summary(context, log),
+                    _displaySection(
+                      context,
+                      'stats-trend',
+                      _trend(context, log),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                    _displaySection(
+                      context,
+                      'stats-portrait',
+                      _portrait(context, stats, log),
+                      node: _portraitNode,
+                      onKeyEvent: _portraitKey,
+                    ),
+                    if (stats.top.isNotEmpty) _top(context, stats),
+                    _displaySection(
+                      context,
+                      'stats-calendar',
+                      _calendar(context, log),
+                    ),
+                    _displaySection(
+                      context,
+                      'stats-hours',
+                      _hours(context, stats),
+                    ),
+                    Text(
+                      tr('总时长按观看进度估算；每日时长从本功能上线起真实记录，之前的日子不补算。统计只存本机。'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           );
         },
       ),

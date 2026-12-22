@@ -714,7 +714,10 @@ class _ModulesPageState extends State<ModulesPage>
 
   EdgeInsets _listPadding(double width) {
     if (AppScope.of(context).television) {
-      final extra = width - 24 - televisionInset - 680;
+      // 308 审计：限宽 680 在 1080p 详情区右侧空近 900，
+      // 与「我的」大面积空白同类；放宽到 980，行尾开关
+      // 仍在一屏视线内，720p 详情区约 900 不受影响。
+      final extra = width - 24 - televisionInset - 980;
       return EdgeInsets.fromLTRB(
         24,
         8,
@@ -722,7 +725,9 @@ class _ModulesPageState extends State<ModulesPage>
         27,
       );
     }
-    final side = ((width - 640) / 2).clamp(16.0, double.infinity);
+    // PC/平板同理：640 窄列居中两侧大片空白，放宽 860；
+    // 手机宽不足时 side 钳 16，版式不变。
+    final side = ((width - 860) / 2).clamp(16.0, double.infinity);
     // 最后一行模块不被虚拟键/手势条遮住。
     return EdgeInsets.fromLTRB(
       side,

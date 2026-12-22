@@ -517,33 +517,35 @@ class _ScanPushPageState extends State<ScanPushPage> {
   Widget _page(BuildContext context) => Scaffold(
     body: SafeArea(
       bottom: false,
-      child: ListView(
-        padding: const EdgeInsets.only(bottom: 32),
-        children: [
-          PageHeader(title: tr('扫码推送')),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 16,
-              children: [
-                // TV/PC 与影视配置扫码入口：本机接收卡最前；
-                // 手机以扫码推送为主，接收卡在后。
-                if (_television || widget.configPush || _window) ...[
-                  _receiverCard(context),
-                  if (_window) _pcImportCard(context),
-                  // TV 发送半边（305 P2-4）：遥控键盘手填
-                  // 手机/电脑推送地址推配置与记录，闭环
-                  // 不再只有接收。
-                  _senderCard(context),
-                ] else ...[
-                  _senderCard(context),
-                  _receiverCard(context),
+      child: PageContentCap(
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 32),
+          children: [
+            PageHeader(title: tr('扫码推送'), showBack: true),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 16,
+                children: [
+                  // TV/PC 与影视配置扫码入口：本机接收卡最前；
+                  // 手机以扫码推送为主，接收卡在后。
+                  if (_television || widget.configPush || _window) ...[
+                    _receiverCard(context),
+                    if (_window) _pcImportCard(context),
+                    // TV 发送半边（305 P2-4）：遥控键盘手填
+                    // 手机/电脑推送地址推配置与记录，闭环
+                    // 不再只有接收。
+                    _senderCard(context),
+                  ] else ...[
+                    _senderCard(context),
+                    _receiverCard(context),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );
