@@ -73,7 +73,12 @@ begin
     for I := 0 to Processes.Count - 1 do
     begin
       Process := Processes.ItemIndex(I);
-      ExePath := Lowercase(VarToStr(Process.ExecutablePath));
+      ExePath := '';
+      try
+        ExePath := Lowercase(Process.ExecutablePath);
+      except
+        ExePath := '';
+      end;
       if Copy(ExePath, 1, Length(Prefix)) = Prefix then
         Process.Terminate(0);
     end;
