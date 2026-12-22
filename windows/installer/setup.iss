@@ -56,36 +56,24 @@ Filename: "{app}\{#ExecutableName}"; Description: "{cm:LaunchProgram,{#StringCha
   app 目录过短不执行），不碰其它 Python。 *)
 procedure KillPythonRuntimeProcesses();
 var
-  Locator, Services, Processes, Process: Variant;
-  I: Integer;
-  AppDir, Prefix, ExePath: String;
+  AppDir, Prefix, Params: String;
+  ResultCode: Integer;
 begin
   AppDir := ExpandConstant('{app}');
   if Length(AppDir) < 4 then
     Exit;
   Prefix := Lowercase(AppDir) + '\python-runtime\';
-  try
-    Locator := CreateOleObject('WbemScripting.SWbemLocator');
-    Services := Locator.ConnectServer('.', 'root\cimv2');
-    Processes := Services.ExecQuery(
-      'SELECT ProcessId, ExecutablePath FROM Win32_Process ' +
-      'WHERE ExecutablePath IS NOT NULL');
-    for I := 0 to Processes.Count - 1 do
-    begin
-      Process := Processes.ItemIndex(I);
-      ExePath := '';
-      try
-        ExePath := Lowercase(Process.ExecutablePath);
-      except
-        ExePath := '';
-      end;
-      if Copy(ExePath, 1, Length(Prefix)) = Prefix then
-        Process.Terminate(0);
-    end;
-  except
-    (* 清理失败不阻断安装：Inno 的 CloseApplications 与
-      升级助手的子进程清理仍是后备。 *)
-  end;
+  StringChange(Prefix, '''', '''''');
+  Params := '-NoProfile -ExecutionPolicy Bypass -Command ' +
+    '"Get-CimInstance Win32_Process | Where-Object { ' +
+    '$_.ExecutablePath -and ' +
+    '$_.ExecutablePath.ToLower().StartsWith(''' + Prefix + ''') } | ' +
+    'ForEach-Object { Stop-Process -Id $_.ProcessId -Force ' +
+    '-ErrorAction SilentlyContinue }"';
+  (* 清理失败不阻断安装：Inno 的 CloseApplications 与
+    升级助手的子进程清理仍是后备。 *)
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
