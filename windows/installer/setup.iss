@@ -35,6 +35,12 @@ Name: "{app}"; Flags: uninsalwaysuninstall
 [InstallDelete]
 Type: files; Name: "{app}\hongguojian.exe"
 Type: files; Name: "{app}\zhenguojian.exe"
+; 308: 覆盖安装先整删旧 python-runtime 再装新版。残留包外文件/
+; 混版 dll/被隔离后剩下的半套运行时是启动即退主因，无条件覆写
+; 清不掉包外残留。PrepareToInstall 已先杀该目录子进程释放锁，
+; InstallDelete 在文件安装前执行，顺序成立。只删运行时目录，
+; 用户数据在 app 目录外不受影响。
+Type: filesandordirs; Name: "{app}\python-runtime"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\{#BundleExecutable}"; Flags: ignoreversion recursesubdirs createallsubdirs

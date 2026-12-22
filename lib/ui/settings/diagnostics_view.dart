@@ -44,6 +44,12 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
     _loadProxyStatus();
     _loadCrashes();
     DiaryService.refreshNativeLogs();
+    // 308 读回落盘的 Python 最近退出，重启后诊断页可查。
+    if (isDesktopPlatform) {
+      DesktopPythonSpiderHost.loadPersistedLastExit().then((_) {
+        if (mounted) setState(() {});
+      });
+    }
   }
 
   Future<void> _loadCrashes() async {
@@ -117,48 +123,27 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
     }
   }
 
-  /// PC Python 运行时状态：完整性/运行中 worker/最近退出
-  /// （退出码+stderr 尾巴脱敏）。运行时损坏时明示缺文件
-  /// 与重装引导，不让用户只看到「已退出」。
-  String _pythonRuntimeStatus() {
-    final diag = DesktopPythonSpiderHost.diagnostics();
-    final lines = <String>[];
-    if (!diag.found) {
-      lines.add(tr('未找到内置运行时，请重装应用恢复'));
-    } else if (diag.missingFiles.isNotEmpty) {
-      lines.add(
-        tr('运行时损坏，缺 {0}，请重装应用恢复', [diag.missingFiles.take(5).join(tr('、'))]),
-      );
-    } else if (diag.runningWorkers > 0) {
-      lines.add(tr('正常（{0} 个进程运行中）', [diag.runningWorkers]));
-    } else {
-      lines.add(tr('文件完整，未启动（打开 Python 站点时自动拉起）'));
-    }
-    final exit = diag.lastExit;
-    if (exit != null) {
-      final phase = switch (exit.phase) {
-        'startup' => tr('启动即退'),
-        'running' => tr('执行中退出'),
-        _ => tr('空闲时退出'),
-      };
-      lines.add(
-        tr('最近退出：{0}，退出码 {1}{2}', [
-          phase,
-          exit.exitCode ?? '?',
-          exit.siteName.isEmpty
-              ? ''
-              : tr('，站点「{0}」', [redactSensitiveText(exit.siteName)]),
-        ]),
-      );
-      final tail = exit.stderrTail.trim();
-      if (tail.isNotEmpty) {
-        final clipped = tail.length > 500
-            ? tail.substring(tail.length - 500)
-            : tail;
-        lines.add(tr('stderr 尾巴（已脱敏）：{0}', [redactSensitiveText(clipped)]));
-      }
-    }
-    return lines.join('\n');
+  /// PC Python 运行时状态：与导出报告共用同一份分型文案
+  /// （diagnostics_report.pythonRuntimeStatusText）。
+  String _pythonRuntimeStatus() =>
+      pythonRuntimeStatusText(DesktopPythonSpiderHost.diagnostics());
+
+  String _pythonSelfTest = '';
+  bool _pythonSelfTesting = false;
+
+  /// 自检按钮真 ping（308）：拉起 worker 往返，不只看文件。
+  Future<void> _runPythonSelfTest() async {
+    if (_pythonSelfTesting) return;
+    setState(() {
+      _pythonSelfTesting = true;
+      _pythonSelfTest = tr('自检中…');
+    });
+    final result = await DesktopPythonSpiderHost.selfTest();
+    if (!mounted) return;
+    setState(() {
+      _pythonSelfTesting = false;
+      _pythonSelfTest = result.message;
+    });
   }
 
   @override
@@ -216,7 +201,10 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
                 if (isDesktopPlatform)
                   SettingsTile(
                     title: tr('Python 运行时'),
-                    subtitle: _pythonRuntimeStatus(),
+                    subtitle: [
+                      _pythonRuntimeStatus(),
+                      if (_pythonSelfTest.isNotEmpty) _pythonSelfTest,
+                    ].join('\n'),
                   ),
                 SettingsTile(
                   title: tr('播放诊断'),
@@ -266,6 +254,15 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
                     label: Text(tr('分享诊断（已脱敏）')),
                   ),
                 ),
+                if (isDesktopPlatform)
+                  FocusRing(
+                    radius: 999,
+                    child: TextButton.icon(
+                      onPressed: _pythonSelfTesting ? null : _runPythonSelfTest,
+                      icon: const Icon(Icons.health_and_safety_outlined),
+                      label: Text(tr('Python 运行时自检')),
+                    ),
+                  ),
                 if (Platform.isWindows)
                   FocusRing(
                     radius: 999,

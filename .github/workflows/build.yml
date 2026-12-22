@@ -565,6 +565,70 @@ jobs:
           $r = Get-Content $result -Raw | ConvertFrom-Json
           if ($r.status -ne 'success') { throw "helper smoke failed: $($r.reason) exit=$($r.exitCode)" }
           Get-Process | Where-Object { $_.Path -eq $exe.FullName } | Stop-Process -Force -ErrorAction SilentlyContinue
+      - name: Python runtime installed smoke (blocking)
+        # 308 D: 静默安装后真跑内置 python.exe host ping +
+        # import 关键依赖，失败阻塞发版（不 continue-on-error）。
+        # 先装一遍植 stale marker 再覆盖装：marker 必须被
+        # setup.iss [InstallDelete] 整删，验残留清理真生效。
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist/windows/*-windows-x64-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'setup.exe not found' }
+          $installDir = Join-Path $env:RUNNER_TEMP 'candy-python-smoke'
+          if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
+          $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/NOCANCEL',"/DIR=`"$installDir`"")
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList $args -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "silent install exit=$($p.ExitCode)" }
+          $runtime = Join-Path $installDir 'python-runtime'
+          $marker = Join-Path $runtime 'stale-marker-308.txt'
+          Set-Content -Path $marker -Value 'stale'
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList $args -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "overwrite install exit=$($p.ExitCode)" }
+          if (Test-Path $marker) { throw 'InstallDelete did not clear stale python-runtime file' }
+          $py = Join-Path $runtime 'python.exe'
+          $hostScript = Join-Path $runtime 'host\desktop_host.py'
+          if (-not (Test-Path $py)) { throw "installed python.exe missing: $py" }
+          if (-not (Test-Path $hostScript)) { throw "installed desktop_host.py missing: $hostScript" }
+          $probe = Join-Path $env:RUNNER_TEMP 'candy-python-probe.py'
+          @'
+          import json, os, subprocess, sys
+          runtime, py, host = sys.argv[1], sys.argv[2], sys.argv[3]
+          env = {k: v for k, v in os.environ.items()
+                 if k.upper() not in ("PYTHONHOME", "PYTHONPATH",
+                                      "PYTHONSTARTUP", "PYTHONEXECUTABLE")}
+          env.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
+                     PYTHONNOUSERSITE="1")
+          proc = subprocess.run(
+              [py, "-s", "-u", host], input='{"id": 1, "op": "ping"}\n',
+              capture_output=True, text=True, timeout=60,
+              cwd=runtime, env=env)
+          print(proc.stdout)
+          print(proc.stderr, file=sys.stderr)
+          if proc.returncode != 0:
+              raise SystemExit(f"host exit={proc.returncode}")
+          lines = [json.loads(x) for x in proc.stdout.splitlines() if x.strip()]
+          if not any(x.get("id") == 0 and x.get("ok") for x in lines):
+              raise SystemExit("host ready line missing")
+          if not any(x.get("id") == 1 and x.get("ok") for x in lines):
+              raise SystemExit("host ping not ok")
+          imports = subprocess.run(
+              [py, "-s", "-u", "-c",
+               "import requests, Crypto, lxml, pyquery, bs4, json5; "
+               "import sys; sys.path.insert(0, 'host'); "
+               "import cachetools, ujson, jsonpath; "
+               "from base.htmlParser import jsoup; print('imports ok')"],
+              capture_output=True, text=True, timeout=60,
+              cwd=runtime, env=env)
+          print(imports.stdout)
+          print(imports.stderr, file=sys.stderr)
+          if imports.returncode != 0 or "imports ok" not in imports.stdout:
+              raise SystemExit(f"imports exit={imports.returncode}")
+          print("python runtime smoke ok")
+          '@ | Set-Content -Path $probe -Encoding utf8
+          python $probe $runtime $py $hostScript
+          if ($LASTEXITCODE -ne 0) { throw "python runtime smoke failed exit=$LASTEXITCODE" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
