@@ -7,14 +7,15 @@ import '../app_scope.dart';
 import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
 
-/// 遥控形态（TV/pad）撤销条：只给不可逆删除（历史单删）
-/// 用——SnackBar 的撤销钮六键够不着是假闭环，删除后焦点
-/// 本就要落新首项，弹窗底部条「撤销」autofocus 白边、
-/// 左右在撤销/关闭间走、BACK/关闭/超时关条还焦
-/// [returnFocus] 是正确口径。可逆切换（追剧）禁用本组件：
-/// autofocus 弹窗会抢走切换后应保住的焦点、barrier 挡
-/// 点按（G 路排行榜回归），那类撤销走原钮再按一次。
-/// 手机/PC 不用本组件，原 SnackBar 口径不变。
+/// 遥控形态（TV/pad）撤销条：给单条删除（历史单删、
+/// 追剧单删）用——SnackBar 的撤销钮六键够不着是假闭环，
+/// 删除后焦点本就要落新首项，弹窗底部条「撤销」
+/// autofocus 白边、左右在撤销/关闭间走、BACK/关闭/超时
+/// 关条还焦 [returnFocus] 是正确口径。可逆切换（排行榜
+/// 追剧开关）禁用本组件：autofocus 弹窗会抢走切换后应
+/// 保住的焦点、barrier 挡点按（G 路排行榜回归），那类
+/// 撤销走原钮再按一次。手机/PC 不用本组件，原
+/// SnackBar 口径不变。
 bool remoteUndoForm(BuildContext context) {
   final form = AppScope.formFactorOf(context);
   return form == FormFactor.television || form == FormFactor.pad;

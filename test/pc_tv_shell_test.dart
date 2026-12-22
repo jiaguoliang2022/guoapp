@@ -334,4 +334,42 @@ void main() {
     },
     timeout: const Timeout(Duration(seconds: 90)),
   );
+
+  testWidgets(
+    'PC 照 TV 顶栏眼睛钮：模糊封面三项有钮可切，关开关钮消失',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    (tester) async {
+      final store = await _pumpPc(tester);
+      // 默认开按钮+开屏仅限制级：发现页顶栏有眼睛钮，
+      // 初始为模糊态（显示封面），点一下恢复、再点模糊。
+      expect(find.byTooltip('显示封面'), findsOneWidget);
+      expect(find.byIcon(Icons.visibility_off_rounded), findsWidgets);
+      await tester.tap(find.byTooltip('显示封面'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byTooltip('模糊封面'), findsOneWidget);
+      await tester.tap(find.byTooltip('模糊封面'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byTooltip('显示封面'), findsOneWidget);
+      // 键盘段表可达：侧栏右键进顶栏站源，再右键落眼睛钮，
+      // 回车激活同样切换。
+      await tester.tap(find.byKey(const ValueKey('nav-mine')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(const ValueKey('nav-explore')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(_label(), 'nav-explore');
+      await _key(tester, LogicalKeyboardKey.arrowRight);
+      expect(_label(), 'top-source');
+      await _key(tester, LogicalKeyboardKey.arrowRight);
+      expect(_label(), 'top-blur');
+      await _key(tester, LogicalKeyboardKey.enter);
+      expect(find.byTooltip('模糊封面'), findsOneWidget);
+      // 设置里关掉按钮开关：顶栏钮消失，不留死钮。
+      await tester.runAsync(() => store.setBlurCoversButton(false));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byTooltip('显示封面'), findsNothing);
+      expect(find.byTooltip('模糊封面'), findsNothing);
+      await tester.pump(const Duration(seconds: 3));
+    },
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 }

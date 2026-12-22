@@ -1532,6 +1532,15 @@ class _FocusOutlineState extends State<FocusOutline> {
   @override
   void deactivate() {
     _active = false;
+    // 移出树（条件插入错位复用/GlobalKey 搬家/懒列表回收）
+    // 即撤下已发布描边，不等 dispose：否则描边层里留着
+    // 旧 link，leader 被新控件复用时残留白边画到别人身上
+    // （305 下载页批量筛选图标残留）。_outline 清空让
+    // reactivate 后 build 重新发布，不丢真焦点描边。
+    if (_published) {
+      _outline = null;
+      _publish();
+    }
     super.deactivate();
   }
 
@@ -1648,26 +1657,56 @@ class FocusRing extends StatefulWidget {
 class _FocusRingState extends State<FocusRing> {
   bool _focused = false;
 
+  /// 包裹层自己的节点（不抢焦、不进遍历）：_focused 以它
+  /// 实际 hasFocus 为准自愈。条件插入/删除让同类型
+  /// FocusRing 按位置错位复用时，state 会带着上一位置的
+  /// _focused=true 套到邻居控件上（305 下载页进批量头部
+  /// 插入全选钮，批量钮的描边残留在筛选图标上、与任务行
+  /// 真焦点双描边），且错位后 onFocusChange 不一定补发。
+  final _node = FocusNode(
+    debugLabel: 'focus-ring',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
+  var _syncScheduled = false;
+
   @override
   void initState() {
     super.initState();
     // highlightMode 翻转（切电视形态/首帧 strategy 落地）不触发
-    // 焦点变化，不监听的话初始焦点要等按一次方向键才显形。
-    FocusManager.instance.addListener(_highlightChanged);
+    // 焦点变化，不监听的话初始焦点要等按一次方向键才显形；
+    // 焦点移动时顺带按实际 hasFocus 校正错位残留。
+    FocusManager.instance.addListener(_syncFocused);
   }
 
   @override
   void dispose() {
-    FocusManager.instance.removeListener(_highlightChanged);
+    FocusManager.instance.removeListener(_syncFocused);
+    _node.dispose();
     super.dispose();
   }
 
-  void _highlightChanged() {
-    if (_focused && mounted) setState(() {});
+  void _syncFocused() {
+    if (!mounted) return;
+    final focused = _node.hasFocus;
+    if (focused != _focused || focused) {
+      setState(() => _focused = focused);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    // 错位复用当帧 build 时子节点还没换完、hasFocus 可能
+    // 仍是旧值；与缓存不一致就排一帧后校正，焦点不移动
+    // 的纯结构变化（插入全选钮）也能消残留/补真描边。
+    if (_node.hasFocus != _focused && !_syncScheduled) {
+      _syncScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _syncScheduled = false;
+        _syncFocused();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
     final visible = focusVisible(_focused);
     // AnimatedScale 必须常驻：pad/模拟器非 TV 形态下按 visible
     // 条件插入包装层会让子树 element 换父重挂，裸 InkWell 的
@@ -1685,6 +1724,7 @@ class _FocusRingState extends State<FocusRing> {
       ),
     );
     return Focus(
+      focusNode: _node,
       canRequestFocus: false,
       skipTraversal: true,
       onFocusChange: (focused) {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -76,6 +78,7 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
   // 网格内横移清记忆（_gridKey），头行横移段表更新。
   final _columnMemory = TvColumnMemory();
   Set<String>? _selection;
+  Timer? _entryFocusTimer;
 
   bool get _v3 => widget.store.v3Ui;
   late Listenable _listenable = Listenable.merge([widget.store, _query]);
@@ -92,14 +95,14 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
   void initState() {
     super.initState();
     // push 进来落首项（空态落搜索框）：上一页残留焦点不在
-    // 本页子树内时不能当「已有焦点」挡住首焦（P1）。
-    if (!widget.root) {
-      _keepFocus(_firstPoster, fallback: _searchField, entry: true);
-    }
+    // 本页子树内时不能当「已有焦点」挡住首焦（P1，江湖
+    // 真机「最近观看遥控没焦点、点不到清空」同类）。
+    if (!widget.root) _startEntryFocusRetry();
   }
 
   @override
   void dispose() {
+    _entryFocusTimer?.cancel();
     _query.dispose();
     if (_ownsFirstPoster) _firstPoster.dispose();
     _editButton.dispose();
@@ -115,53 +118,93 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
     super.dispose();
   }
 
-  /// 遥控形态（TV/pad，与 _wide/_television 接页键口径
-  /// 一致；此前只认 television，pad push 进来无首焦）把
-  /// 焦点保到 [target]（不在树上退 [fallback]）。
-  /// [entry] 为 push 首焦：当前焦点只要不在本页子树内
-  /// （上一页残留/路由 scope）就落首项，不被残留挡住；
-  /// 非 entry（删除/编辑切换）已有真实焦点时不抢。
-  /// 返回上一页还焦走路由 scope 的 focusedChild，不受
-  /// 首焦影响；从详情返回本页不重跑 initState，还焦到
-  /// 原海报的既有逻辑不变。
-  void _keepFocus(
-    FocusNode target, {
-    FocusNode? fallback,
-    bool entry = false,
-    int attempt = 0,
-  }) => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!mounted) return;
-    final form = AppScope.formFactorOf(context);
-    if (!AppScope.tvLayoutOf(context) && form != FormFactor.pad) return;
-    final focused = FocusManager.instance.primaryFocus;
-    if (focused != null && focused is! FocusScopeNode) {
-      if (!entry) return;
-      var inside = false;
-      focused.context?.visitAncestorElements((element) {
-        if (element == context) {
-          inside = true;
-          return false;
-        }
-        return true;
-      });
-      if (inside) return;
-    }
-    for (final node in [target, ?fallback]) {
-      if (node.context?.mounted ?? false) {
-        revealFocus(node);
-        return;
+  bool get _remoteForm =>
+      AppScope.tvLayoutOf(context) ||
+      AppScope.formFactorOf(context) == FormFactor.pad;
+
+  /// 当前焦点是否已在本页真实节点上（上一页残留/路由
+  /// scope 不算进页）。
+  bool get _focusInsidePage {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null || primary is FocusScopeNode) return false;
+    var inside = false;
+    primary.context?.visitAncestorElements((element) {
+      if (element == context) {
+        inside = true;
+        return false;
       }
-    }
-    // 首帧目标还没建出（懒网格/转场）时再等一帧，不静默放弃。
-    if (attempt < 2) {
-      _keepFocus(
-        target,
-        fallback: fallback,
-        entry: entry,
-        attempt: attempt + 1,
-      );
-    }
-  });
+      return true;
+    });
+    return inside;
+  }
+
+  bool get _shownIsEmpty => !widget.store.history.any(
+    (entry) => matchesWatchTitle(entry, _query.text),
+  );
+
+  /// push 首焦限时重试（305 B，与追剧页同口径）：单次
+  /// postFrame 落焦会被路由转场/上一页还焦竞态顶掉，
+  /// 此前只重试 3 帧，真机进页整页无高亮、方向键够不
+  /// 着头行清空。150ms×12 重试到焦点真进本页为止；
+  /// 用户已在本页移焦/点按、弹层盖住时不抢。目标链
+  /// 首项→搜索框兜底，焦点不悬空在路由 scope。
+  void _startEntryFocusRetry() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_remoteForm) return;
+      var attempts = 0;
+      void land() {
+        if (!mounted || pageRouteCovered(context) || _focusInsidePage) {
+          return;
+        }
+        for (final node in [_firstPoster, _searchField]) {
+          if (focusNodeAttached(node) && node.canRequestFocus) {
+            revealFocus(node);
+            return;
+          }
+        }
+      }
+
+      land();
+      _entryFocusTimer = Timer.periodic(const Duration(milliseconds: 150), (
+        timer,
+      ) {
+        if (!mounted || ++attempts > 12 || _focusInsidePage) {
+          timer.cancel();
+          return;
+        }
+        land();
+      });
+    });
+  }
+
+  /// 遥控形态（TV/pad/PC-TV 版式）把焦点保到 [target]
+  /// （不在树上依次退 [fallback]/搜索框/首项，不悬空）。
+  /// 删除/编辑切换/弹窗关闭后调用：已有真实焦点时不抢；
+  /// 目标还没建出（懒网格/转场/弹窗退场）时逐帧重试
+  /// 约 18 帧，不静默放弃。返回上一页还焦走路由 scope
+  /// 的 focusedChild，从详情返回本页不重跑 initState，
+  /// 还焦到原海报的既有逻辑不变。
+  void _keepFocus(FocusNode target, {FocusNode? fallback, int attempt = 0}) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_remoteForm) return;
+        final focused = FocusManager.instance.primaryFocus;
+        if (focused != null && focused is! FocusScopeNode) return;
+        for (final node in <FocusNode>{
+          target,
+          ?fallback,
+          _searchField,
+          _firstPoster,
+        }) {
+          if (focusNodeAttached(node) && node.canRequestFocus) {
+            revealFocus(node);
+            return;
+          }
+        }
+        if (attempt < 17) {
+          _keepFocus(target, fallback: fallback, attempt: attempt + 1);
+          WidgetsBinding.instance.ensureVisualUpdate();
+        }
+      });
 
   /// [entry] 的海报焦点节点：全表首项用壳层入口节点
   /// [_firstPoster]，其余用稳定节点表（跨组显式落焦与
@@ -180,19 +223,34 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
     // ensureVisible(keepVisibleAtEnd) 对屏外上方目标不
     // 滚动（实测组首左键 offset 不动、焦点落屏外卡）；
     // 先按目标实际位置把列表跳到它附近，再走落焦链。
+    // 屏外判定必须拿视口的全局矩形比：305 头行钉住后
+    // 视口顶不在全局 0 处，目标底边落在钉住头行之后
+    // （全局坐标仍 >0）时旧判定 rect.bottom<0 漏判，
+    // 左键回上一组不滚动、焦点落屏外卡（矮屏实证）。
     final targetContext = node.context;
     if (targetContext != null &&
         targetContext.mounted &&
         _scrollController.hasClients) {
       final box = targetContext.findRenderObject();
-      if (box is RenderBox && box.attached && box.hasSize) {
+      final viewportBox = Scrollable.maybeOf(
+        targetContext,
+      )?.context.findRenderObject();
+      if (box is RenderBox &&
+          box.attached &&
+          box.hasSize &&
+          viewportBox is RenderBox &&
+          viewportBox.attached &&
+          viewportBox.hasSize) {
         final rect = box.localToGlobal(Offset.zero) & box.size;
+        final viewport =
+            viewportBox.localToGlobal(Offset.zero) & viewportBox.size;
         final position = _scrollController.position;
-        if (rect.bottom < 0 || rect.top > position.viewportDimension) {
-          final next = (position.pixels + rect.top - 80).clamp(
-            position.minScrollExtent,
-            position.maxScrollExtent,
-          );
+        if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) {
+          // 跳到目标顶边距视口顶 80（时段标题露得出来、
+          // 焦点卡不被钉住头行压住）；下行目标卡底超出
+          // 视口的部分由 revealFocus 再补滚带入。
+          final next = (position.pixels + rect.top - viewport.top - 80)
+              .clamp(position.minScrollExtent, position.maxScrollExtent);
           if (next != position.pixels) _scrollController.jumpTo(next);
         }
       }
@@ -252,6 +310,29 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
           return KeyEventResult.ignored;
         }
         return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowUp:
+        // 首行海报上键显式落头行首钮（浏览落搜索、编辑
+        // 落全选），不靠收集式段表几何猜头行落点（305 B：
+        // 头行已钉住，深滚回首行后上键恒到搜索，右链逐格
+        // 到清空）。出发列记入列记忆，头行下键回原列。
+        if (!_remoteForm || periodIndex != 0 || index >= _gridColumns.value) {
+          return KeyEventResult.ignored;
+        }
+        final node = _nodeFor(entries[index], first);
+        final box = node.context?.findRenderObject();
+        if (box is RenderBox && box.attached && box.hasSize) {
+          _columnMemory.remember(
+            (box.localToGlobal(Offset.zero) & box.size).center.dx,
+          );
+        }
+        final target = _selection == null
+            ? (_shownIsEmpty ? _firstPoster : _searchField)
+            : _selectAllFocus;
+        if (focusNodeAttached(target) && target.canRequestFocus) {
+          revealFocus(target);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
       default:
         return KeyEventResult.ignored;
     }
@@ -361,7 +442,13 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (!mounted) return;
+    if (confirmed != true) {
+      // 取消后还焦触发钮（清空/删除）：路由 scope 还焦
+      // 失效时不悬空，方向键仍够得着头行。
+      _keepFocus(clear ? _clearButton : _deleteFocus, fallback: _firstPoster);
+      return;
+    }
     await saveSetting(context, () => widget.store.removeHistory(ids));
     if (!mounted) return;
     setState(() => _selection = null);
@@ -392,11 +479,9 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
         },
         // 版式认 tvLayout：PC A 方案走 TV 历史版式，
         // 搜索框真键盘（内置键盘只真 TV）。
-        child: switch (
-          AppScope.tvLayoutOf(context)
-              ? FormFactor.television
-              : AppScope.formFactorOf(context)
-        ) {
+        child: switch (AppScope.tvLayoutOf(context)
+            ? FormFactor.television
+            : AppScope.formFactorOf(context)) {
           FormFactor.phone => _phone(context, view),
           FormFactor.pad || FormFactor.window => _wide(context, view),
           FormFactor.television => _television(context, view),
@@ -765,6 +850,7 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
         // 不随内容滚动移位/消失；搜索/胶囊等次级行仍随内容
         // 滚动。非根页已有 appBar 固定，不再叠顶栏行。
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (root)
               if (_v3 && selection == null)
@@ -834,18 +920,85 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
     );
   }
 
-  // 显式分区：头行（搜索/编辑/清空或编辑动作）→ 时段
-  // 网格逐行；海报左右内层 _gridKey 显式逐格/跨组先接，
-  // 上下与头行走分区表，左边缘交壳层回侧栏。
+  /// 头行显式节点段表（305 B，仿我的页 tvNodeTablePageKey
+  /// 口径）：浏览 搜索→编辑→清空、编辑 全选→删除→完成
+  /// 逐格登记，禁用/未挂载钮（空态编辑清空、未选删除、
+  /// 宽屏无完成）跳过。头行左右/上键只走本表，不再靠
+  /// 收集式几何段表猜落点；下键交分区表按列记忆回网格
+  /// 原列。返回 null 表示本表不接（焦点不在头行/下键）。
+  KeyEventResult? _headerKey(KeyEvent event) {
+    if (event is KeyUpEvent) return null;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowLeft &&
+        key != LogicalKeyboardKey.arrowRight &&
+        key != LogicalKeyboardKey.arrowUp &&
+        key != LogicalKeyboardKey.arrowDown) {
+      return null;
+    }
+    if (pageRouteCovered(context) || textFieldKeepsKey(key)) return null;
+    final nodes = [
+      for (final node
+          in _selection == null
+              ? [
+                  // TV 空态搜索框挂首项节点，宽屏恒挂搜索节点。
+                  AppScope.tvLayoutOf(context) && _shownIsEmpty
+                      ? _firstPoster
+                      : _searchField,
+                  _editButton,
+                  _clearButton,
+                ]
+              : [_selectAllFocus, _deleteFocus, _doneFocus])
+        if (focusNodeAttached(node) && node.canRequestFocus) node,
+    ];
+    final primary = FocusManager.instance.primaryFocus;
+    final at = primary == null ? -1 : nodes.indexOf(primary);
+    if (at < 0) return null;
+    switch (key) {
+      case LogicalKeyboardKey.arrowUp:
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowDown:
+        return null;
+      case LogicalKeyboardKey.arrowLeft:
+        if (at == 0) {
+          // 左边缘：壳层根页交外层回侧栏，push 页停住
+          // 不斜跳（与 tvSectionPageKey 左边缘口径一致）。
+          return ModalRoute.of(context)?.isFirst == false
+              ? KeyEventResult.handled
+              : KeyEventResult.ignored;
+        }
+        _landHeader(nodes[at - 1]);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowRight:
+        if (at < nodes.length - 1) _landHeader(nodes[at + 1]);
+        return KeyEventResult.handled;
+      default:
+        return null;
+    }
+  }
+
+  void _landHeader(FocusNode node) {
+    final box = node.context?.findRenderObject();
+    if (box is RenderBox && box.attached && box.hasSize) {
+      _columnMemory.remember(
+        (box.localToGlobal(Offset.zero) & box.size).center.dx,
+      );
+    }
+    revealFocus(node);
+  }
+
+  // 网格逐行走收集式行分区（行内左右内层 _gridKey 显式
+  // 逐格/跨组先接，首行上键显式落头行）；头行走显式
+  // 节点表（_headerKey），左边缘交壳层回侧栏。
   KeyEventResult _sectionKey(BuildContext context, KeyEvent event) {
-    return tvSectionPageKey(
-      context,
-      event,
-      leftEdgeIgnored: true,
-      columnMemory: _columnMemory,
-      // 编辑态已勾选海报的 selected 不劫持上下落点，恒记列。
-      selectedPriority: false,
-    );
+    return _headerKey(event) ??
+        tvSectionPageKey(
+          context,
+          event,
+          leftEdgeIgnored: true,
+          columnMemory: _columnMemory,
+          // 编辑态已勾选海报的 selected 不劫持上下落点，恒记列。
+          selectedPriority: false,
+        );
   }
 
   Widget _wide(BuildContext context, _View view) => Focus(
@@ -884,11 +1037,11 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
       backgroundColor: _v3 ? V3.bgPrimary : null,
       body: SafeArea(
         bottom: false,
-        child: _content(
-          context,
-          view,
-          inset: 24,
-          header: [
+        // 头行钉住不随网格滚动（305 B）：深滚后编辑/清空
+        // 恒在屏上，遥控/鼠标随时够得着。
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
               child: SizedBox(
@@ -922,6 +1075,9 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
                 ),
               ),
             ),
+            Expanded(
+              child: _content(context, view, inset: 24, header: const []),
+            ),
           ],
         ),
       ),
@@ -939,14 +1095,13 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
     child: Scaffold(
       backgroundColor: _v3 ? V3.bgPrimary : null,
       body: SafeArea(
-        child: _content(
-          context,
-          view,
-          inset: _tvInset,
-          top: 27,
-          header: [
+        // 头行钉住不随网格滚动（305 B，江湖真机清空够不
+        // 着）：搜索/编辑/清空恒在屏上，显式段表逐格可达。
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(_tvInset, 0, _tvInset, 8),
+              padding: EdgeInsets.fromLTRB(_tvInset, 27, _tvInset, 8),
               child: SizedBox(
                 height: 48,
                 child: Row(
@@ -968,6 +1123,9 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
                   ],
                 ),
               ),
+            ),
+            Expanded(
+              child: _content(context, view, inset: _tvInset, header: const []),
             ),
           ],
         ),

@@ -333,7 +333,7 @@ void main() {
     opened.close();
   }, timeout: const Timeout(Duration(seconds: 90)));
 
-  testWidgets('TV下载批量：进出/勾选/底栏删除确认/未选反馈', (tester) async {
+  testWidgets('TV下载批量：进出/勾选/底栏删除确认/未选禁用跳过', (tester) async {
     final opened = await _open(tester, _jobs());
     final repo = opened.repo;
     await _key(tester, LogicalKeyboardKey.arrowUp);
@@ -344,18 +344,13 @@ void main() {
     expect(find.text('导出已选'), findsOneWidget);
     expect(find.text('保留视频'), findsOneWidget);
     expect(_label, 'tv-downloads-hongguo:d', reason: '进批量落首行');
-    // 未选直接下到底栏删除：灰显可聚焦，按下给原因不执行。
+    // 未选底栏五钮全禁用跳过焦点链（305）：下到末行再下
+    // 停末行，不落灰钮描边、不执行任何动作。
     await _keys(tester, LogicalKeyboardKey.arrowDown, 4);
-    expect(_label, startsWith('tv-downloads-bar-'), reason: '下4下进批量底栏');
-    await _keys(tester, LogicalKeyboardKey.arrowRight, 4);
-    expect(_label, 'tv-downloads-bar-4', reason: '右到删除钮');
-    await _key(tester, LogicalKeyboardKey.enter);
-    expect(find.text('请先勾选要处理的剧'), findsOneWidget);
+    expect(_label, 'tv-downloads-hongguo:a', reason: '未选下键停末行不进灰底栏');
     expect(repo.controls, isEmpty);
-    await tester.pump(const Duration(seconds: 5));
-    await _pump(tester);
     // 回首行勾选丁剧，标题计数真实变化。
-    await _keys(tester, LogicalKeyboardKey.arrowUp, 4);
+    await _keys(tester, LogicalKeyboardKey.arrowUp, 3);
     expect(_label, 'tv-downloads-hongguo:d');
     await _key(tester, LogicalKeyboardKey.enter);
     expect(find.text('已选 1 项'), findsOneWidget);

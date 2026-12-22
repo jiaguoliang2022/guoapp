@@ -24,6 +24,7 @@ import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
 import '../widgets/tab_swipe.dart';
 import '../widgets/tv_focus_sections.dart';
+import '../widgets/undo_bar.dart';
 import '../v3/v3_tokens.dart';
 
 typedef _View = ({
@@ -63,7 +64,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
 
   final _query = TextEditingController();
   final _ownEntry = FocusNode(debugLabel: 'follow-entry');
-  final _searchFocus = FocusNode();
+  final _searchFocus = FocusNode(debugLabel: 'follow-search');
   final _refreshButton = FocusNode(debugLabel: 'follow-refresh');
   final _editButton = FocusNode(debugLabel: 'follow-edit');
   final _tabFocus = [
@@ -77,6 +78,30 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
   var _tab = _FollowTab.all;
   var _finishedOnly = false;
   Set<String>? _selection;
+  var _shownEmpty = true;
+  var _followsEmpty = true;
+
+  /// 网格卡显式节点池+视觉序（305 F2）：页签下键此前只认
+  /// 首卡入口节点，深滚首卡卸载后吞键；按视觉序扫首个
+  /// 已构建卡落过去。首卡仍挂入口节点（壳层进内容口径）。
+  final _cardNodes = <String, FocusNode>{};
+  var _visualKeys = const <String>[];
+  String? _firstKey;
+
+  FocusNode _cardNode(String key) => _cardNodes.putIfAbsent(
+    key,
+    () => FocusNode(debugLabel: 'follow-card-$key'),
+  );
+
+  FocusNode? _firstBuiltCardNode() {
+    for (final key in _visualKeys) {
+      final node = key == _firstKey ? _entry : _cardNodes[key];
+      if (node != null && focusNodeAttached(node) && node.canRequestFocus) {
+        return node;
+      }
+    }
+    return null;
+  }
 
   bool get _v3 => widget.store.v3Ui;
 
@@ -151,7 +176,19 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
             return true;
           });
           if (inside && primary is! FocusScopeNode) return;
-          ensureFocus(_entry);
+          // 入口节点未挂载（空态/筛选态形态切换）时退
+          // 搜索框/当前页签，不悬空在路由 scope（305 B）。
+          ensureFocus(
+            _entry,
+            fallback: () {
+              for (final node in [_searchFocus, _tabFocus[_tab.index]]) {
+                if (focusNodeAttached(node) && node.canRequestFocus) {
+                  revealFocus(node);
+                  return;
+                }
+              }
+            },
+          );
         }
 
         land();
@@ -196,6 +233,9 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
     _selectAllFocus.dispose();
     _unfollowFocus.dispose();
     _doneFocus.dispose();
+    for (final node in _cardNodes.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -237,13 +277,34 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
     );
   }
 
-  void _keepFocus(FocusNode target) =>
+  /// 编辑切换/删除/弹窗关闭后保焦（305 B 同历史页）：
+  /// 已有真实焦点不抢；目标未建出逐帧重试约 18 帧，
+  /// 退链 入口→搜索框→当前页签，焦点不悬空。
+  void _keepFocus(FocusNode target, {int attempt = 0}) =>
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !AppScope.tvLayoutOf(context)) return;
+        // 平板遥控/键盘同保焦（305 F2）：此前只认 tvLayout，
+        // pad 编辑/删除后焦点悬空。手机触摸不抢焦。
+        if (!mounted ||
+            (!AppScope.tvLayoutOf(context) &&
+                AppScope.formFactorOf(context) != FormFactor.pad)) {
+          return;
+        }
         final focused = FocusManager.instance.primaryFocus;
         if (focused != null && focused is! FocusScopeNode) return;
-        if (target.context?.mounted ?? false) {
-          revealFocus(target);
+        for (final node in <FocusNode>{
+          target,
+          _entry,
+          _searchFocus,
+          _tabFocus[_tab.index],
+        }) {
+          if (focusNodeAttached(node) && node.canRequestFocus) {
+            revealFocus(node);
+            return;
+          }
+        }
+        if (attempt < 17) {
+          _keepFocus(target, attempt: attempt + 1);
+          WidgetsBinding.instance.ensureVisualUpdate();
         } else {
           _exitUp();
         }
@@ -331,6 +392,23 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
       await saveSetting(context, () => widget.store.removeFavorites(ids));
       if (!mounted) return;
       setState(() => _selection = null);
+      // TV/pad 撤销走遥控可达撤销条同历史页（305 F2）：
+      // SnackBar 撤销钮六键够不着是假闭环；手机/PC 原
+      // SnackBar 不变。关条还焦入口/搜索框/页签。
+      if (drama != null && remoteUndoForm(context)) {
+        await showUndoBar(
+          context,
+          message: tr('已取消追剧「{0}」', [drama.title]),
+          returnFocus: _entry,
+          onUndo: () => widget.store
+              .restoreFavorites([(drama: drama, state: state)])
+              .catchError((Object failure) {
+                messenger.showSnackBar(SnackBar(content: Text('$failure')));
+              }),
+        );
+        if (mounted) _keepFocus(_entry);
+        return;
+      }
       _keepFocus(_entry);
       messenger
         ..hideCurrentSnackBar()
@@ -392,7 +470,11 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (!mounted) return;
+    if (confirmed != true) {
+      _keepFocus(_unfollowFocus);
+      return;
+    }
     await saveSetting(context, () => widget.store.removeFavorites(ids));
     if (!mounted) return;
     setState(() => _selection = null);
@@ -417,6 +499,8 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
               matchesFollowEntry(entry, _query.text))
             entry,
       ];
+      _shownEmpty = shown.isEmpty;
+      _followsEmpty = follows.isEmpty;
       final view = (
         follows: follows,
         shown: shown,
@@ -431,11 +515,9 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
         },
         // 版式认 tvLayout：PC A 方案走 TV 追剧版式，
         // 搜索框真键盘（内置键盘只真 TV，SearchField 门控）。
-        child: switch (
-          AppScope.tvLayoutOf(context)
-              ? FormFactor.television
-              : AppScope.formFactorOf(context)
-        ) {
+        child: switch (AppScope.tvLayoutOf(context)
+            ? FormFactor.television
+            : AppScope.formFactorOf(context)) {
           FormFactor.phone => _phone(context, view),
           FormFactor.pad || FormFactor.window => _wide(context, view),
           FormFactor.television => _television(context, view),
@@ -587,6 +669,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
     required VoidCallback onTap,
     Key? key,
     FocusNode? focusNode,
+    ValueChanged<bool>? onFocusChange,
   }) => Semantics(
     selected: selected,
     child: FocusRing(
@@ -603,6 +686,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
         child: InkWell(
           focusNode: focusNode,
           onTap: onTap,
+          onFocusChange: onFocusChange,
           splashColor: Colors.transparent,
           child: Container(
             height: V3.chipHeight,
@@ -641,6 +725,12 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
           label: label,
           selected: _tab == tab && !_finishedOnly,
           onTap: () => _selectTab(tab),
+          // 焦点即切签与下载页一致（305 F2）：遥控左右逐签
+          // 内容同步过滤，不用再按 OK 才切、焦点签与内容签
+          // 不一致误导。
+          onFocusChange: (focused) {
+            if (focused) _selectTab(tab);
+          },
         ),
     ],
   );
@@ -916,6 +1006,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
         // 顶栏行锁定位置（与首页顶栏同高同边距），不随内容
         // 滚动移位/消失；搜索/tab 等次级行仍随内容滚动。
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_v3 && selection == null)
               _v3Header(view)
@@ -980,21 +1071,138 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
     );
   }
 
-  // 显式分区：头行（搜索/刷新/编辑或编辑动作）→ 状态
-  // 页签行 → 海报网格逐行；网格行尾右键绕下一行首格
-  // （内层 wrapGridRow 先接），左边缘交壳层回侧栏。
+  /// 头行显式节点段表（305 B 同历史页）：浏览
+  /// 搜索→刷新→编辑、编辑 全选→取消追剧→完成逐格
+  /// 登记，禁用/未挂载钮跳过；左右/上键只走本表，
+  /// 下键交分区表进页签行/网格。null=本表不接。
+  KeyEventResult? _headerKey(KeyEvent event, {bool television = false}) {
+    if (event is KeyUpEvent) return null;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowLeft &&
+        key != LogicalKeyboardKey.arrowRight &&
+        key != LogicalKeyboardKey.arrowUp &&
+        key != LogicalKeyboardKey.arrowDown) {
+      return null;
+    }
+    if (pageRouteCovered(context) || textFieldKeepsKey(key)) return null;
+    // 无追剧空态 TV 头行不建、入口挂空态返回钮：不接，
+    // 交行分区上到页签行，不把焦点困在返回钮。
+    if (_selection == null && _followsEmpty) return null;
+    final nodes = [
+      for (final node
+          in _selection == null
+              ? [
+                  // TV 筛选空态搜索框挂入口节点，宽屏恒挂搜索节点。
+                  television && _shownEmpty ? _entry : _searchFocus,
+                  _refreshButton,
+                  _editButton,
+                ]
+              : [_selectAllFocus, _unfollowFocus, _doneFocus])
+        if (focusNodeAttached(node) && node.canRequestFocus) node,
+    ];
+    final primary = FocusManager.instance.primaryFocus;
+    final at = primary == null ? -1 : nodes.indexOf(primary);
+    if (at < 0) return null;
+    switch (key) {
+      case LogicalKeyboardKey.arrowUp:
+        // 头行上键停住同历史页（305 F2）：此前 TV 上键跳回
+        // 首卡/侧栏，方向与落点相反；回侧栏走左边缘、
+        // push 页走 BACK，不困死。
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowDown:
+        // 浏览态下键显式落选中页签：头行钉住后深滚网格
+        // 缓存行全局坐标与头行重叠，收集分行会把头行/
+        // 页签/首行并成一行，下键落点不可靠（305 B）。
+        if (_selection == null && _v3 && !_followsEmpty) {
+          final tab = _tabFocus[_finishedOnly ? 0 : _tab.index];
+          if (focusNodeAttached(tab) && tab.canRequestFocus) {
+            revealFocus(tab);
+            return KeyEventResult.handled;
+          }
+        }
+        return null;
+      case LogicalKeyboardKey.arrowLeft:
+        if (at == 0) {
+          return ModalRoute.of(context)?.isFirst == false
+              ? KeyEventResult.handled
+              : KeyEventResult.ignored;
+        }
+        revealFocus(nodes[at - 1]);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowRight:
+        if (at < nodes.length - 1) revealFocus(nodes[at + 1]);
+        return KeyEventResult.handled;
+      default:
+        return null;
+    }
+  }
+
+  /// 页签行显式节点段表（305 B）：左右逐签（焦点切签）、
+  /// 上键落搜索框、下键落首卡。钉头后收集分行会被深滚
+  /// 缓存行重叠污染（页签上键吞键实证），故页签行与
+  /// 头行同走显式表；网格逐行仍行分区。
+  KeyEventResult? _tabKey(KeyEvent event) {
+    if (event is KeyUpEvent || _selection != null || !_v3) return null;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowLeft &&
+        key != LogicalKeyboardKey.arrowRight &&
+        key != LogicalKeyboardKey.arrowUp &&
+        key != LogicalKeyboardKey.arrowDown) {
+      return null;
+    }
+    if (pageRouteCovered(context)) return null;
+    final primary = FocusManager.instance.primaryFocus;
+    final at = primary == null ? -1 : _tabFocus.indexOf(primary);
+    if (at < 0) return null;
+    switch (key) {
+      case LogicalKeyboardKey.arrowLeft:
+        if (at == 0) {
+          return ModalRoute.of(context)?.isFirst == false
+              ? KeyEventResult.handled
+              : KeyEventResult.ignored;
+        }
+        revealFocus(_tabFocus[at - 1]);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowRight:
+        if (at < _tabFocus.length - 1) revealFocus(_tabFocus[at + 1]);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowUp:
+        if (_followsEmpty) return null;
+        final target = _shownEmpty ? _entry : _searchFocus;
+        if (focusNodeAttached(target) && target.canRequestFocus) {
+          revealFocus(target);
+          return KeyEventResult.handled;
+        }
+        return null;
+      case LogicalKeyboardKey.arrowDown:
+        // 深滚首卡已卸载：落首个已构建卡，不只认首卡吞键
+        // （305 F2）；一张都没构建（空态）停在页签。
+        final target = _firstBuiltCardNode();
+        if (target != null) revealFocus(target);
+        return KeyEventResult.handled;
+      default:
+        return null;
+    }
+  }
+
+  // 页签行/网格逐行走收集式行分区；网格行尾右键绕下
+  // 一行首格（内层 wrapGridRow 先接），首行上键显式落
+  // 选中页签（编辑态落全选），头行走显式节点表，
+  // 左边缘交壳层回侧栏。
   KeyEventResult _sectionKey(
     BuildContext context,
     KeyEvent event, {
     bool television = false,
   }) {
-    return tvSectionPageKey(
-      context,
-      event,
-      onUpEdge: television ? _exitUp : null,
-      leftEdgeIgnored: true,
-      wrapRightFromRow: 1,
-    );
+    return _headerKey(event, television: television) ??
+        _tabKey(event) ??
+        tvSectionPageKey(
+          context,
+          event,
+          onUpEdge: television ? _exitUp : null,
+          leftEdgeIgnored: true,
+          wrapRightFromRow: 1,
+        );
   }
 
   Widget _wide(BuildContext context, _View view) => Focus(
@@ -1017,11 +1225,10 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
       backgroundColor: _v3 ? V3.bgPrimary : null,
       body: SafeArea(
         bottom: false,
-        child: _content(
-          context,
-          view,
-          inset: 24,
-          header: [
+        // 头行+页签钉住不随网格滚动（305 B 同历史页）。
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 24, 8),
               child: SizedBox(
@@ -1069,6 +1276,9 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
               ),
             ),
             if (_v3 && view.selection == null) _tabsRow(inset: 24),
+            Expanded(
+              child: _content(context, view, inset: 24, header: const []),
+            ),
           ],
         ),
       ),
@@ -1087,48 +1297,60 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
     child: Scaffold(
       body: SafeArea(
         top: false,
-        child: _content(
-          context,
-          view,
-          inset: _tvInset,
-          top: 14,
-          header: [
-            if (view.follows.isNotEmpty || view.selection != null)
-              Padding(
-                padding: EdgeInsets.fromLTRB(_tvInset, 0, _tvInset, 8),
-                child: SizedBox(
-                  height: 48,
-                  child: FadeSwitcher(
-                    child: Row(
-                      key: ValueKey(view.selection == null),
-                      spacing: 12,
-                      children: view.selection == null
-                          ? [
-                              SizedBox(
-                                width: 260,
-                                child: _search(
-                                  focusNode: view.shown.isEmpty ? _entry : null,
+        // 头行+页签钉住不随网格滚动（305 B 同历史页）：
+        // 深滚后搜索/编辑恒在屏上，显式段表逐格可达。
+        child: Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (view.follows.isNotEmpty || view.selection != null)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(_tvInset, 0, _tvInset, 8),
+                  child: SizedBox(
+                    height: 48,
+                    child: FadeSwitcher(
+                      child: Row(
+                        key: ValueKey(view.selection == null),
+                        spacing: 12,
+                        children: view.selection == null
+                            ? [
+                                SizedBox(
+                                  width: 260,
+                                  child: _search(
+                                    focusNode: view.shown.isEmpty
+                                        ? _entry
+                                        : null,
+                                  ),
                                 ),
-                              ),
-                              const Spacer(),
-                              ?_refreshButtonFor(view),
-                              _editButtonFor(view),
-                            ]
-                          : [
-                              Expanded(
-                                child: _title(
-                                  tr('已选择 {0} 部', [view.selection!.length]),
-                                  24,
+                                const Spacer(),
+                                ?_refreshButtonFor(view),
+                                _editButtonFor(view),
+                              ]
+                            : [
+                                Expanded(
+                                  child: _title(
+                                    tr('已选择 {0} 部', [view.selection!.length]),
+                                    24,
+                                  ),
                                 ),
-                              ),
-                              ..._editActions(view),
-                            ],
+                                ..._editActions(view),
+                              ],
+                      ),
                     ),
                   ),
                 ),
+              if (_v3 && view.selection == null) _tabsRow(inset: _tvInset),
+              Expanded(
+                child: _content(
+                  context,
+                  view,
+                  inset: _tvInset,
+                  header: const [],
+                ),
               ),
-            if (_v3 && view.selection == null) _tabsRow(inset: _tvInset),
-          ],
+            ],
+          ),
         ),
       ),
     ),
@@ -1172,6 +1394,11 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
     final first = view.shown.isEmpty
         ? null
         : (updated.firstOrNull ?? rest.first);
+    _visualKeys = [
+      for (final (_, dramas) in sections)
+        for (final entry in dramas) entry.key,
+    ];
+    _firstKey = first?.key;
     final pullable =
         !AppScope.tvLayoutOf(context) &&
         view.selection == null &&
@@ -1255,13 +1482,11 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
                           ? Icons.bookmark_border_rounded
                           : Icons.search_off_rounded,
                       action:
-                          view.follows.isEmpty &&
-                              AppScope.tvLayoutOf(context)
+                          view.follows.isEmpty && AppScope.tvLayoutOf(context)
                           ? tr('返回')
                           : null,
                       actionFocusNode:
-                          view.follows.isEmpty &&
-                              AppScope.tvLayoutOf(context)
+                          view.follows.isEmpty && AppScope.tvLayoutOf(context)
                           ? _entry
                           : null,
                       onAction: _emptyBack,
@@ -1269,7 +1494,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
                   ),
           )
         else ...[
-          for (final (label, dramas) in sections) ...[
+          for (final (sectionIndex, (label, dramas)) in sections.indexed) ...[
             if (label != null)
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(inset, 12, inset, 10),
@@ -1316,12 +1541,14 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
                     key: ValueKey(entry.key),
                     canRequestFocus: false,
                     skipTraversal: true,
-                    onKeyEvent: (_, event) => wrapGridRow(
-                      index,
-                      _gridColumns.value,
-                      dramas.length,
-                      event,
-                    ),
+                    onKeyEvent: (_, event) =>
+                        _gridUpKey(sectionIndex, index, event) ??
+                        wrapGridRow(
+                          index,
+                          _gridColumns.value,
+                          dramas.length,
+                          event,
+                        ),
                     child: EnterOnce(
                       id: entry.key,
                       played: _entered,
@@ -1330,7 +1557,9 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
                         context,
                         entry,
                         view.selection,
-                        focusNode: entry == first ? _entry : null,
+                        focusNode: entry == first
+                            ? _entry
+                            : _cardNode(entry.key),
                       ),
                     ),
                   );
@@ -1368,6 +1597,30 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
       },
       child: body,
     );
+  }
+
+  /// 首组首行海报上键显式落选中页签（编辑态落全选、
+  /// 无页签行落搜索/入口），不靠收集式段表猜（305 B）。
+  /// 非首行/非遥控形态返回 null 交行分区/wrapGridRow。
+  KeyEventResult? _gridUpKey(int sectionIndex, int index, KeyEvent event) {
+    if (event is KeyUpEvent ||
+        event.logicalKey != LogicalKeyboardKey.arrowUp ||
+        sectionIndex != 0 ||
+        index >= _gridColumns.value ||
+        (!AppScope.tvLayoutOf(context) &&
+            AppScope.formFactorOf(context) != FormFactor.pad)) {
+      return null;
+    }
+    final target = _selection != null
+        ? _selectAllFocus
+        : _v3
+        ? _tabFocus[_finishedOnly ? 0 : _tab.index]
+        : (_shownEmpty ? _entry : _searchFocus);
+    if (focusNodeAttached(target) && target.canRequestFocus) {
+      revealFocus(target);
+      return KeyEventResult.handled;
+    }
+    return null;
   }
 
   Widget _poster(

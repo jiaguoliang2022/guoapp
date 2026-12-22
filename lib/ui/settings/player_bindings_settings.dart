@@ -116,7 +116,7 @@ class PlayerBindingsSettings extends StatelessWidget {
               SettingsTile(
                 title: tr('搜索'),
                 value: 'Ctrl+K',
-                subtitle: tr('任意页面打开搜索（Ctrl+F 同样可用）'),
+                subtitle: tr('打开搜索（Ctrl+F 同样可用；详情/播放中不抢键）'),
               ),
               SettingsTile(
                 title: tr('返回上一页'),
@@ -124,11 +124,22 @@ class PlayerBindingsSettings extends StatelessWidget {
                 subtitle: tr('播放时先关面板/退全屏，再退页'),
               ),
               SettingsTile(title: tr('展开 / 收起侧栏'), value: 'Ctrl+B'),
-              SettingsTile(
-                title: tr('切换页面'),
-                value: 'Ctrl+1~4',
-                subtitle: tr('首页 / 追剧 / 历史 / 我的'),
-              ),
+              // 快捷键表按形态口径（305 P3）：新版五入口
+              // Ctrl+1~5，旧 PC 形态 Ctrl+1~4 切 tab
+              // （历史 tab 关时只有 3 个）。
+              if (store.pcLegacyLayout)
+                SettingsTile(
+                  title: tr('切换页面'),
+                  value:
+                      'Ctrl+1~${[if (store.canBrowse) 1, 1, if (store.historyTab) 1, 1].length}',
+                  subtitle: tr('旧 PC 形态：首页 / 追剧 / 历史 / 我的（详情/播放中不抢键）'),
+                )
+              else
+                SettingsTile(
+                  title: tr('切换页面'),
+                  value: 'Ctrl+1~5',
+                  subtitle: tr('发现 / 推荐 / 我的 / 下载 / 设置（详情/播放中不抢键）'),
+                ),
             ],
           ),
           Align(
@@ -193,6 +204,31 @@ class _InputDialogState extends State<_InputDialog> {
   }
 
   void _record(PlayerInputBinding input) {
+    // 系统快捷键（Ctrl+1~5/K/F/B）已被壳层占用：绑给播放
+    // 功能会在非播放页被壳层抢走、成半死键，录入时直接
+    // 拒绝并说明（老存档已绑的在播放页仍可用，壳层在
+    // 详情/播放层不抢键，见 app_shell 门控）。
+    final key = input.key;
+    if (key != null &&
+        key.control &&
+        !key.alt &&
+        !key.meta &&
+        {
+          LogicalKeyboardKey.digit1,
+          LogicalKeyboardKey.digit2,
+          LogicalKeyboardKey.digit3,
+          LogicalKeyboardKey.digit4,
+          LogicalKeyboardKey.digit5,
+          LogicalKeyboardKey.keyK,
+          LogicalKeyboardKey.keyF,
+          LogicalKeyboardKey.keyB,
+        }.contains(key.key)) {
+      setState(() {
+        _detected = input.label;
+        _error = tr('该组合已被系统快捷键占用（切换页面/搜索/侧栏），请换一个');
+      });
+      return;
+    }
     if (!input.allowedFor(widget.action)) {
       setState(() {
         _detected = input.label;

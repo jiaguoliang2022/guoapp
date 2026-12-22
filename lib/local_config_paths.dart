@@ -218,7 +218,11 @@ bool isLocalConfigInput(String input) {
 /// `Candy/config.json`，`./py/配置.json` → `Candy/py/配置.json`。
 /// 绝对路径/file:// 原样返回；解析后逃出 Candy（如
 /// `../config.json`）返回 null，由调用方给中文提示。
-String? resolveLocalConfigInput(String input, String candyRootPath) {
+String? resolveLocalConfigInput(
+  String input,
+  String candyRootPath, {
+  List<String> rootPaths = const [],
+}) {
   final text = input.trim();
   if (text.toLowerCase().startsWith('file:')) {
     // file:// 地址归一成本机路径再交给核心：带未编码空格/
@@ -233,5 +237,23 @@ String? resolveLocalConfigInput(String input, String candyRootPath) {
     path_lib.join(path_lib.absolute(candyRootPath), normalized),
   );
   if (!_isWithin(path_lib.absolute(candyRootPath), resolved)) return null;
+  if (File(resolved).existsSync()) return resolved;
+  // PC 双目录：相对路径在主目录不存在时到其余实际扫描
+  // 目录找（调用方传 localResourceRootPaths，305 P1-3）。
+  // 不再按父目录猜 Documents/Downloads 兄弟目录：mac
+  // 沙盒容器与 Win 文件夹重定向下两者不是兄弟，猜错会
+  // 找不到旧 config 或载到无关文件。
+  for (final candidate in rootPaths) {
+    final alternateRoot = path_lib.absolute(candidate);
+    if (path_lib.equals(alternateRoot, path_lib.absolute(candyRootPath))) {
+      continue;
+    }
+    final alternate = path_lib.normalize(
+      path_lib.join(alternateRoot, normalized),
+    );
+    if (_isWithin(alternateRoot, alternate) && File(alternate).existsSync()) {
+      return alternate;
+    }
+  }
   return resolved;
 }

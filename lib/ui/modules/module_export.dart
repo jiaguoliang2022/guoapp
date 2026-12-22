@@ -2,33 +2,32 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
-
 import '../../app_language.dart';
 import '../../app_updater.dart';
 import '../../core_bridge.dart';
+import '../../local_resources.dart';
 import '../../source_modules.dart';
 
-/// 模块包只有一个固定目录，方便用文件管理器拷走、比对或再安装：
-/// 安卓 `/storage/emulated/0/Download/Candy/modules`（与热加载扫描
-/// 目录一致，见 module_hotload.dart 的 androidModuleArchivePath），
-/// 桌面端为应用文档目录下的 Candy/modules。不再有兜底目录。
+/// 模块包落盘目录（新包统一落这里，方便用文件管理器拷走、
+/// 比对或再安装）：安卓 `/storage/emulated/0/Download/Candy/modules`
+/// （与热加载扫描目录一致，见 module_hotload.dart 的
+/// androidModuleArchivePath）；PC 为系统 Downloads/Candy/modules
+/// （完整磁盘路径），旧落点文档/Candy/modules 热加载一并
+/// 扫描、老包不丢（305 双目录）。
 Future<Directory> moduleArchiveDirectory() async {
   if (Platform.isAndroid) {
     final directory = Directory('/storage/emulated/0/Download/Candy/modules');
     await directory.create(recursive: true);
     return directory;
   }
-  final documents = await getApplicationDocumentsDirectory();
-  final directory = Directory('${documents.path}/Candy/modules');
+  final directory = Directory('${await localResourceRootPath()}/modules');
   await directory.create(recursive: true);
   return directory;
 }
 
 /// 保存模块 zip：安卓写入 `/storage/emulated/0/Download/Candy/modules`，
 /// 这是公共下载目录，文件管理器和电视文件管理器都能直接看到并删除；
-/// 其它平台写入应用文档目录。
+/// PC 写入系统 Downloads/Candy/modules。
 Future<String> saveModuleArchive(Uint8List bytes, String name) async {
   if (AppUpdater.supported) {
     try {

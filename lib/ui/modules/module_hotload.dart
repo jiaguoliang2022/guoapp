@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../local_resources.dart';
 import 'module_export.dart';
 
 /// 热加载模块：递归扫描整个 Candy 目录，把用户自己放进去的
@@ -14,7 +15,7 @@ import 'module_export.dart';
 ///
 /// 安卓优先按文件路径读取（低版本系统或用户已开启「所有文件访问」）；
 /// 没开权限时退回 MediaStore，只能看到本应用自己写进去的那部分包。
-/// 桌面端直接扫应用文档目录下的同一个相对路径。
+/// PC 双目录都扫：Downloads/Candy 与旧落点文档/Candy。
 const _channel = MethodChannel('duanju/updater');
 
 class ModuleArchiveFile {
@@ -65,9 +66,10 @@ class ModuleArchiveFile {
 }
 
 /// 热加载扫描整个 Candy 目录递归找 .zip（安卓
-/// `/storage/emulated/0/Download/Candy`，其它平台为应用文档目录
-/// 下的 Candy），老包放哪层都能找到。新下载/导出/整包落盘仍
-/// 统一进 Candy/modules，界面显示的也是这个主目录地址。
+/// `/storage/emulated/0/Download/Candy`；PC 的 Downloads/Candy
+/// 与旧落点文档/Candy 双目录），老包放哪层都能找到。
+/// 新下载/导出/整包落盘统一进主目录 Candy/modules，
+/// 界面显示完整磁盘路径。
 /// 自定义路径、应用外部兜底目录都不扫描。[installedPath] 是
 /// 已安装模块的应用内部目录，只供对比对话框说明，不是扫描
 /// 目录、不在热加载页签显示。
@@ -75,11 +77,16 @@ class ModuleDirectories {
   const ModuleDirectories({
     required this.archivePath,
     required this.installedPath,
+    this.scanPaths = const [],
   });
 
-  /// 模块包统一落盘目录 Candy/modules（界面显示的主目录；
-  /// 扫描范围是整个 Candy 目录，不止这里）。
+  /// 模块包统一落盘目录 Candy/modules（界面显示的主目录
+  /// 完整磁盘路径；扫描范围是整个 Candy 目录，不止这里）。
   final String archivePath;
+
+  /// 全部扫描的 Candy 目录（完整路径，主目录在前）：
+  /// PC 含旧落点文档/Candy，界面明示双目录都扫。
+  final List<String> scanPaths;
 
   /// 已安装模块的应用内部目录（不是 zip，热加载不扫描这里）。
   final String installedPath;
@@ -91,11 +98,13 @@ const androidModuleArchivePath = '/storage/emulated/0/Download/Candy/modules';
 
 Future<ModuleDirectories> moduleDirectories() async {
   final support = await getApplicationSupportDirectory();
+  final roots = await localResourceRootPaths();
   return ModuleDirectories(
     archivePath: Platform.isAndroid
         ? androidModuleArchivePath
         : (await moduleArchiveDirectory()).path,
     installedPath: '${support.path}/modules',
+    scanPaths: roots,
   );
 }
 
@@ -103,7 +112,13 @@ Future<ModuleDirectories> moduleDirectories() async {
 /// MediaStore）只留一份，靠相对 Candy 根目录的路径去重；
 /// 同名同大小但在不同层级（根层/modules/py/js/子目录）是
 /// 不同文件，都保留。按修改时间倒序。
-List<ModuleArchiveFile> mergeModuleArchives(Iterable<ModuleArchiveFile> files) {
+List<ModuleArchiveFile> mergeModuleArchives(
+  Iterable<ModuleArchiveFile> files, {
+  // 双目录扫描时同名相对路径在两个目录是两个真实文件，
+  // 按完整路径去重都保留（列表显示完整路径区分）；安卓
+  // 路径+MediaStore 两路看到同一文件才按相对路径去重。
+  bool dedupeByLocation = false,
+}) {
   final seen = <String>{};
   final merged = <ModuleArchiveFile>[];
   for (final file in files) {
@@ -114,9 +129,9 @@ List<ModuleArchiveFile> mergeModuleArchives(Iterable<ModuleArchiveFile> files) {
         file.relativePath.split('/').contains('__MACOSX')) {
       continue;
     }
-    final key = file.relativePath.isNotEmpty
-        ? 'rel:${file.relativePath}'
-        : 'loc:${file.location}';
+    final key = dedupeByLocation || file.relativePath.isEmpty
+        ? 'loc:${file.location}'
+        : 'rel:${file.relativePath}';
     if (!seen.add(key)) continue;
     merged.add(file);
   }
@@ -259,7 +274,12 @@ Future<List<ModuleArchiveFile>> listModuleArchives() async {
           ),
     ]);
   }
-  return scanModuleArchives(await moduleArchiveDirectory());
+  // PC 双目录：Downloads/Candy + 旧落点文档/Candy 都扫，
+  // 老模块包不因改落点消失；同名包两份都列（完整路径区分）。
+  final roots = await localResourceRootPaths();
+  return mergeModuleArchives([
+    for (final root in roots) ...scanCandyArchives(Directory(root)),
+  ], dedupeByLocation: true);
 }
 
 /// 读取模块包内容：安卓的 MediaStore 条目走通道，其余直接读文件。

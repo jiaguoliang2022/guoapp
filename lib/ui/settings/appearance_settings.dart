@@ -100,14 +100,19 @@ class AppearanceSettings extends StatelessWidget {
             ),
             const Divider(indent: 64, endIndent: 16),
             if (!AppScope.of(context).television) ...[
-              SwitchTile(
-                title: tr('在主页导航显示历史'),
-                subtitle: tr('关闭后仍可在「我的」里打开观看记录'),
-                value: store.historyTab,
-                onChanged: (value) =>
-                    saveSetting(context, () => store.setHistoryTab(value)),
-              ),
-              const Divider(indent: 64, endIndent: 16),
+              // PC 照 TV 五入口无历史 tab，此开关在该形态
+              // 不生效（历史在「我的」里），藏掉不留死开关；
+              // 手机/平板/旧 PC 形态照常。
+              if (!AppScope.pcTvLayoutOf(context)) ...[
+                SwitchTile(
+                  title: tr('在主页导航显示历史'),
+                  subtitle: tr('关闭后仍可在「我的」里打开观看记录'),
+                  value: store.historyTab,
+                  onChanged: (value) =>
+                      saveSetting(context, () => store.setHistoryTab(value)),
+                ),
+                const Divider(indent: 64, endIndent: 16),
+              ],
               SwitchTile(
                 title: tr('在主页显示模糊封面按钮'),
                 subtitle: tr('首页顶栏显示眼睛按钮，点一下模糊封面，再点恢复'),
@@ -179,9 +184,7 @@ class AppearanceSettings extends StatelessWidget {
               SwitchTile(
                 icon: Icons.desktop_windows_rounded,
                 title: tr('旧 PC 形态'),
-                subtitle: tr(
-                  '开启后电脑端回到旧版宽侧栏界面，关闭恢复电视同款版式；切换后立即生效。此开关只保留一个版本',
-                ),
+                subtitle: tr('开启后电脑端回到旧版宽侧栏界面，关闭恢复电视同款版式；切换后立即生效。此开关只保留一个版本'),
                 value: store.pcLegacyLayout,
                 onChanged: (value) =>
                     saveSetting(context, () => store.setPcLegacyLayout(value)),

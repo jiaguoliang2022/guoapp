@@ -132,7 +132,7 @@ void main() {
     expect(_label, 'mine-music', reason: '下1下按列落听歌');
     await _keys(tester, LogicalKeyboardKey.arrowLeft, 3);
     expect(_label, 'mine-user', reason: '左3下回用户瓷砖');
-    // 下到行二首格（手机遥控），右 3 下到观看统计，下停住。
+    // 下到行二首格（扫码推送），右 3 下到观看统计，下停住。
     await _key(tester, LogicalKeyboardKey.arrowDown);
     expect(_label, 'mine-remote');
     await _keys(tester, LogicalKeyboardKey.arrowRight, 3);
@@ -306,6 +306,18 @@ void main() {
     expect(_label, 'tv-downloads-filter', reason: '上1下到筛选钮');
     await _keys(tester, LogicalKeyboardKey.arrowRight, 2);
     expect(_label, 'tv-downloads-more', reason: '右2下到更多钮');
+    // 305 B 头行显式链：更多下回选中页签、上回头行首钮
+    // 筛选、右逐格批量→更多、右边缘停、左回批量。
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(_label, 'tv-downloads-tab-all', reason: '头行下回选中页签');
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(_label, 'tv-downloads-filter', reason: '页签上回头行首钮');
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(_label, 'tv-downloads-batch', reason: '右1下到批量钮');
+    await _keys(tester, LogicalKeyboardKey.arrowRight, 2);
+    expect(_label, 'tv-downloads-more', reason: '右到更多且右边缘停住');
+    await _key(tester, LogicalKeyboardKey.arrowLeft);
+    expect(_label, 'tv-downloads-batch', reason: '左1下回批量钮');
   }, timeout: const Timeout(Duration(seconds: 90)));
 
   testWidgets('音乐 TV：页签行焦点切签，三签内容逐边', (tester) async {
@@ -413,5 +425,298 @@ void main() {
     expect(exited, isTrue, reason: '滚到底下键出日志区');
     _expectOn(tester, '日志下方钮', '出区具体落日志下方钮');
     expect(_label, isNot('diary-log'), reason: '焦点已离开日志区');
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  // 305 B 江湖真机回归：从「我的」点「全部」push 进历史
+  // （非裸 home），两档分辨率 36 条滚中段后头行钉住、
+  // 上键回搜索、右链到清空，弹窗取消还焦、确认后落空态。
+  for (final size in [const Size(960, 540), const Size(1280, 720)]) {
+    testWidgets('历史 TV push ${size.width.toInt()}x${size.height.toInt()}：'
+        '滚中段上到清空+弹窗还焦', (tester) async {
+      final store = await openStore();
+      final today = DateTime.now();
+      final noon = DateTime(today.year, today.month, today.day, 12);
+      await tester.runAsync(
+        () => store.restoreHistory([
+          for (var i = 1; i <= 36; i++)
+            WatchEntry(
+              drama: drama('h$i', title: '历史剧$i'),
+              episode: 1,
+              position: 10,
+              duration: 100,
+              updatedAt: noon.subtract(Duration(minutes: i)),
+            ),
+        ]),
+      );
+      final entry = FocusNode(debugLabel: 'shell-entry-history');
+      addTearDown(entry.dispose);
+      final repository = FakeRepository();
+      final overview = DownloadOverview(
+        repository,
+        store,
+        interval: const Duration(hours: 1),
+      );
+      addTearDown(overview.dispose);
+      final converter = DownloadConverter(repository, overview);
+      addTearDown(converter.dispose);
+      final merges = MergeQueue(repository);
+      addTearDown(merges.dispose);
+      await _open(
+        tester,
+        MinePage(
+          store: store,
+          downloads: overview,
+          converter: converter,
+          merges: merges,
+          entryFocus: entry,
+          onExitUp: () {},
+        ),
+        repository: repository,
+        size: size,
+      );
+      entry.requestFocus();
+      await _pump(tester);
+      _expectOn(tester, '历史剧1', '我的页入口落首张海报');
+      await _keys(tester, LogicalKeyboardKey.arrowRight, 6);
+      _expectOn(tester, '全部', '右6下到全部瓷砖');
+      await _key(tester, LogicalKeyboardKey.enter);
+      await _pump(tester);
+      await tester.pump(const Duration(milliseconds: 400));
+      await _pump(tester);
+      expect(find.byType(HistoryPage), findsOneWidget, reason: 'push 进历史页');
+      _expectOn(tester, '历史剧1', 'push 首焦落首项不悬空');
+      // 下滚三行到中段：头行钉住，清空恒在屏内。
+      await _keys(tester, LogicalKeyboardKey.arrowDown, 3);
+      expect(_primary, isNot(isA<FocusScopeNode>()), reason: '滚中段焦点不掉');
+      final clearRect = tester.getRect(find.text('清空').first);
+      expect(
+        clearRect.top >= 0 && clearRect.bottom <= size.height,
+        isTrue,
+        reason: '深滚后清空仍钉在屏内（rect=$clearRect）',
+      );
+      // 上键逐行回首行再显式落搜索框。
+      var atSearch = false;
+      for (var i = 0; i < 10 && !atSearch; i++) {
+        await _key(tester, LogicalKeyboardKey.arrowUp);
+        atSearch = _label == 'history-search';
+      }
+      expect(atSearch, isTrue, reason: '上键最终落搜索框');
+      await _key(tester, LogicalKeyboardKey.arrowLeft);
+      expect(_label, 'history-search', reason: 'push 页搜索左边缘停住不斜跳');
+      await _keys(tester, LogicalKeyboardKey.arrowRight, 2);
+      expect(_label, 'history-clear', reason: '右2下逐格到清空');
+      await _key(tester, LogicalKeyboardKey.arrowRight);
+      expect(_label, 'history-clear', reason: '清空右边缘停住');
+      // 弹窗取消：首焦取消，确认取消后还焦清空钮。
+      await _key(tester, LogicalKeyboardKey.enter);
+      await _pump(tester);
+      expect(find.text('清空观看记录？'), findsOneWidget);
+      _expectOn(tester, '取消', '弹窗首焦取消');
+      await _key(tester, LogicalKeyboardKey.enter);
+      await _pump(tester);
+      expect(find.text('清空观看记录？'), findsNothing);
+      expect(_label, 'history-clear', reason: '取消后还焦清空钮');
+      expect(store.history.length, 36, reason: '取消未删记录');
+      // 弹窗确认：右到清空确认，删光后落空态搜索不悬空。
+      await _key(tester, LogicalKeyboardKey.enter);
+      await _pump(tester);
+      await _key(tester, LogicalKeyboardKey.arrowRight);
+      expect(
+        _primaryRect().contains(tester.getCenter(find.text('清空').last)),
+        isTrue,
+        reason: '弹窗右到清空确认钮',
+      );
+      await _key(tester, LogicalKeyboardKey.enter);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      await _pump(tester);
+      await _pump(tester);
+      expect(store.history, isEmpty, reason: '确认后记录清空');
+      expect(find.text('还没有观看记录'), findsOneWidget);
+      expect(_primary, isNot(isA<FocusScopeNode>()), reason: '空态焦点不悬空');
+      await _key(tester, LogicalKeyboardKey.arrowRight);
+      expect(
+        _primary,
+        isNot(isA<FocusScopeNode>()),
+        reason: '空态禁用编辑/清空跳过，右键不掉焦',
+      );
+      expect(tester.takeException(), isNull);
+    }, timeout: const Timeout(Duration(seconds: 90)));
+  }
+
+  testWidgets('历史 TV 编辑态三钮逐边：禁用删除跳过、选中后逐格', (tester) async {
+    final store = await openStore();
+    final today = DateTime.now();
+    final noon = DateTime(today.year, today.month, today.day, 12);
+    await tester.runAsync(
+      () => store.restoreHistory([
+        for (var i = 1; i <= 14; i++)
+          WatchEntry(
+            drama: drama('h$i', title: '历史剧$i'),
+            episode: 1,
+            position: 10,
+            duration: 100,
+            updatedAt: noon.subtract(Duration(minutes: i)),
+          ),
+      ]),
+    );
+    await _open(tester, HistoryPage(store: store), size: const Size(1280, 720));
+    _expectOn(tester, '历史剧1', '首焦首项');
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(_label, 'history-search');
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(_label, 'history-edit', reason: '右1下到编辑');
+    await _key(tester, LogicalKeyboardKey.enter);
+    await _pump(tester);
+    _expectOn(tester, '历史剧1', '进编辑态落首项');
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(_label, 'history-select-all', reason: '首行上键显式落全选');
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(_label, 'history-done', reason: '未选中删除禁用，右键跳过落完成');
+    await _key(tester, LogicalKeyboardKey.arrowLeft);
+    expect(_label, 'history-select-all', reason: '左回全选');
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(_primary, isNot(isA<FocusScopeNode>()), reason: '下回网格');
+    await _key(tester, LogicalKeyboardKey.enter);
+    await _pump(tester);
+    expect(find.text('已选择 1 部'), findsOneWidget, reason: '选中一部');
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(_label, 'history-select-all', reason: '首行上键回全选');
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(_label, 'history-delete', reason: '右1下到删除');
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(_label, 'history-done', reason: '右1下到完成');
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(_label, 'history-done', reason: '完成右边缘停住');
+    await _keys(tester, LogicalKeyboardKey.arrowLeft, 2);
+    expect(_label, 'history-select-all', reason: '左2下回全选');
+    // 左边缘口径（根页交外层/push 停住）已在 push 用例
+    // 以搜索框验过；本例裸 home 不重复断言。
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(_label, 'history-select-all', reason: '头行上键停住');
+    await _key(tester, LogicalKeyboardKey.enter);
+    await _pump(tester);
+    expect(find.text('已选择 14 部'), findsOneWidget, reason: '全选生效');
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('追剧 TV push：30 部滚中段头行钉住、上回页签搜索编辑', (tester) async {
+    final store = await openStore();
+    for (var i = 30; i >= 1; i--) {
+      await tester.runAsync(
+        () => store.toggleFavorite(drama('f$i', title: '追剧剧$i')),
+      );
+    }
+    await _open(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) => ElevatedButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => FollowPage(store: store)),
+            ),
+            child: const Text('打开追剧'),
+          ),
+        ),
+      ),
+      size: const Size(1280, 720),
+    );
+    await _key(tester, LogicalKeyboardKey.enter);
+    await _pump(tester);
+    await tester.pump(const Duration(milliseconds: 400));
+    await _pump(tester);
+    _expectOn(tester, '追剧剧1', 'push 首焦落首卡');
+    await _keys(tester, LogicalKeyboardKey.arrowDown, 3);
+    expect(_primary, isNot(isA<FocusScopeNode>()), reason: '滚中段焦点不掉');
+    final editRect = tester.getRect(find.text('编辑').first);
+    expect(
+      editRect.top >= 0 && editRect.bottom <= 720,
+      isTrue,
+      reason: '深滚后编辑仍钉在屏内（rect=$editRect）',
+    );
+    var atTab = false;
+    for (var i = 0; i < 10 && !atTab; i++) {
+      await _key(tester, LogicalKeyboardKey.arrowUp);
+      atTab = _label == 'follow-tab-0';
+    }
+    expect(atTab, isTrue, reason: '上键最终落选中页签');
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(_label, 'follow-search', reason: '页签上到搜索框');
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(_label, 'follow-edit', reason: '搜索右链到编辑（无刷新钮）');
+    await _key(tester, LogicalKeyboardKey.arrowLeft);
+    expect(_label, 'follow-search', reason: '左回搜索框');
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(_label, 'follow-tab-0', reason: '搜索下回选中页签');
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('历史清空三形态：手机触摸与 PC 鼠标可达', (tester) async {
+    final store = await openStore();
+    final today = DateTime.now();
+    final noon = DateTime(today.year, today.month, today.day, 12);
+    await tester.runAsync(
+      () => store.restoreHistory([
+        for (var i = 1; i <= 3; i++)
+          WatchEntry(
+            drama: drama('h$i', title: '历史剧$i'),
+            episode: 1,
+            position: 10,
+            duration: 100,
+            updatedAt: noon.subtract(Duration(minutes: i)),
+          ),
+      ]),
+    );
+    // 手机：顶栏清空触摸打开弹窗，取消不删。
+    tester.view.physicalSize = const Size(420, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      AppScope(
+        repository: FakeRepository(),
+        formFactor: FormFactor.phone,
+        child: MaterialApp(
+          theme: ThemeData.dark(),
+          home: HistoryPage(store: store, root: true),
+        ),
+      ),
+    );
+    await _pump(tester);
+    await tester.tap(find.textContaining('清空').first);
+    await _pump(tester);
+    expect(find.text('清空观看记录？'), findsOneWidget, reason: '手机清空可达');
+    await tester.tap(find.text('取消'));
+    await _pump(tester);
+    expect(store.history.length, 3);
+    // PC（window+TV 版式）：头行清空鼠标打开弹窗，取消不删。
+    await tester.pumpWidget(const SizedBox());
+    tester.view.physicalSize = const Size(1600, 900);
+    await tester.pumpWidget(
+      AppScope(
+        repository: FakeRepository(),
+        formFactor: FormFactor.window,
+        pcTvLayout: true,
+        child: MaterialApp(
+          theme: ThemeData.dark(),
+          // PC 壳层窄侧栏占 72：内容区宽与列数估算口径一致。
+          home: Row(
+            children: [
+              const SizedBox(width: 72),
+              Expanded(child: HistoryPage(store: store)),
+            ],
+          ),
+        ),
+      ),
+    );
+    await _pump(tester);
+    await tester.tap(find.text('清空').first);
+    await _pump(tester);
+    expect(find.text('清空观看记录？'), findsOneWidget, reason: 'PC 清空可达');
+    await tester.tap(find.text('取消'));
+    await _pump(tester);
+    expect(store.history.length, 3);
+    expect(tester.takeException(), isNull);
   }, timeout: const Timeout(Duration(seconds: 90)));
 }

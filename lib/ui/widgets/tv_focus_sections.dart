@@ -28,6 +28,10 @@ typedef _Item = ({FocusNode node, Rect rect, bool selected});
 class TvColumnMemory {
   double? _centerX;
   void forget() => _centerX = null;
+
+  /// 页面显式落焦（如首行海报上键落搜索框）绕开段表竖移时，
+  /// 把出发格中心记为期望列，头行下键仍回原列。
+  void remember(double centerX) => _centerX = centerX;
 }
 
 List<_Item> _collect(BuildContext pageContext) {

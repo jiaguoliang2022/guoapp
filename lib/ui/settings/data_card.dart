@@ -77,7 +77,7 @@ class _DataCardState extends State<DataCard> {
           [
             if (bytes >= 0) tr('当前缓存已用 {0}。', [storageSize(bytes)]),
             tr(
-              '将清理海报图片、目录与榜单缓存、模块安装包暂存等可重新下载的缓存，之后会按需重新加载。\n不会删除观看历史、收藏、追剧、已下载的视频、设置与配置、已安装模块。',
+              '将清理海报图片、目录与榜单缓存、继续观看详情缓存、模块安装包暂存等可重新下载的缓存，之后会按需重新加载。\n不会删除观看历史、收藏、追剧、已下载的视频、设置与配置、已安装模块。',
             ),
           ].join(),
         ),
@@ -250,7 +250,7 @@ class _DataCardState extends State<DataCard> {
           title: tr('清理缓存'),
           subtitle: [
             if (bytes != null) tr('已用 {0}', [storageSize(bytes)]),
-            tr('海报、目录和榜单会重新加载'),
+            tr('海报、目录、榜单和继续观看详情缓存会重新加载'),
           ].join(' · '),
           busy: _clearing,
           onTap: _clearCache,

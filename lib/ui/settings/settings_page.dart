@@ -443,7 +443,11 @@ class _SettingsPageState extends State<SettingsPage> {
     return [
       for (final entry in settingsSearchIndex)
         if (entry.group.visibleFor(television: television) &&
-            settingsSearchEntryVisible(entry, television: television) &&
+            settingsSearchEntryVisible(
+              entry,
+              television: television,
+              pcTvLayout: AppScope.pcTvLayoutOf(context),
+            ) &&
             terms.every(
               (term) =>
                   entry.title.toLowerCase().contains(term) ||
@@ -1544,8 +1548,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _split(BuildContext context) {
     // 版式同 TV 两栏（inset/无切换动画）；返回钮/BACK 口径
-    // 仍按输入形态分：PC 照 TV 保留鼠标返回钮。
-    final television = AppScope.tvLayoutOf(context);
+    // 仍按输入形态分：PC 照 TV 保留鼠标返回钮。版式参数
+    // 只管 inset/动画，分组可见性必须看真 television——
+    // 拿版式冒充会把 PC 的「控制」组（老板键/快捷键/小窗
+    // 贴边）当 TV 藏掉，鼠标无路可达（305 P1）。
+    final tvLayout = AppScope.tvLayoutOf(context);
     final remote = _remote;
     return PopScope(
       // 遥控 BACK 一次直接退页（焦点在详情/搜索/分组都一样，
@@ -1581,7 +1588,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     onKeyEvent: (_, event) => _onGroupsKey(event),
                     child: FocusScope(
                       node: _groupsScope,
-                      child: _groupList(television),
+                      child: _groupList(tvLayout),
                     ),
                   ),
                 ),
@@ -1612,7 +1619,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     onKeyEvent: (_, event) => _onDetailKey(event),
                     child: FocusScope(
                       node: _detailScope,
-                      child: _detail(television),
+                      child: _detail(tvLayout),
                     ),
                   ),
                 ),
@@ -1624,14 +1631,14 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _groupList(bool television) {
-    final left = television ? televisionInset : 16.0;
+  Widget _groupList(bool tvLayout) {
+    final left = tvLayout ? televisionInset : 16.0;
     final hideBack = AppScope.of(context).television;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(left, television ? 27 : 20, 12, 0),
+          padding: EdgeInsets.fromLTRB(left, tvLayout ? 27 : 20, 12, 0),
           child: SizedBox(
             height: 48,
             child: Row(
@@ -1680,10 +1687,10 @@ class _SettingsPageState extends State<SettingsPage> {
               ).copyWith(scrollbars: false),
               child: ListView(
                 controller: _groupScroll,
-                padding: television
+                padding: tvLayout
                     ? const EdgeInsets.fromLTRB(televisionInset, 4, 16, 27)
                     : const EdgeInsets.fromLTRB(16, 4, 12, 24),
-                children: _groupItems(television, selected),
+                children: _groupItems(selected),
               ),
             ),
           ),
@@ -1692,9 +1699,11 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  List<Widget> _groupItems(bool television, SettingsGroup selected) => [
+  List<Widget> _groupItems(SettingsGroup selected) => [
     for (final group in SettingsGroup.values)
-      if (group.visibleFor(television: television))
+      // 可见性看真形态：PC 照 TV 版式仍是电脑，控制组
+      // （老板键/快捷键/贴边）必须鼠标可达；真 TV 才藏。
+      if (group.visibleFor(television: AppScope.of(context).television))
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: SettingsGroupItem(
@@ -1717,12 +1726,12 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
   ];
 
-  Widget _detail(bool television) {
+  Widget _detail(bool tvLayout) {
     final subpage = _subpage;
-    final top = television ? 27.0 : 20.0;
-    final right = television ? televisionInset : 24.0;
+    final top = tvLayout ? 27.0 : 20.0;
+    final right = tvLayout ? televisionInset : 24.0;
     final content = SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(24, 8, right, television ? 27 : 32),
+      padding: EdgeInsets.fromLTRB(24, 8, right, tvLayout ? 27 : 32),
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
@@ -1743,7 +1752,7 @@ class _SettingsPageState extends State<SettingsPage> {
             child: ExcludeFocus(
               excluding: subpage != null,
               child: _PaneSwitcher(
-                duration: television ? Duration.zero : Motion.medium,
+                duration: tvLayout ? Duration.zero : Motion.medium,
                 offset: const Offset(0, 0.02),
                 child: Column(
                   key: ValueKey(_group),

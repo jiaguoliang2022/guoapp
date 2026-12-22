@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_device.dart';
 import '../../app_language.dart';
@@ -159,10 +160,37 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
   (String, int)? _lastRow;
   var _guardScheduled = false;
 
+  /// 最后聚焦合并行（任务 id+序号）：取消/完成/清除后
+  /// 取消钮被拆、焦点悬空时落相邻未结束行，无存活行落
+  /// 清除已结束钮/当前页签（305 F2，此前 merges 不在行
+  /// 守卫内，取消后整页无高亮）。
+  (int, int)? _lastMerge;
+  var _mergeGuardScheduled = false;
+
   /// 自带窄侧栏（302 对齐糖葫芦，复用壳层 TvSideRail）：
   /// 内容左边缘回侧栏下载项，侧栏右键回当前页签，OK 切
   /// 其他入口以 result 回壳层/我的页分发不叠栈。
   final _railKey = GlobalKey<TvSideRailState>();
+  Timer? _entryFocusTimer;
+
+  /// 批量底栏最后聚焦钮序号（305）：动作后该钮变禁用
+  /// （保留清勾选/暂停后无可暂停/导出删副本清勾选）时
+  /// 焦点会掉 scope，守卫据此落最近可用钮/任务行，不停
+  /// 灰钮不困死。焦点落到底栏外真实节点即清（弹层期
+  /// 不清，导出/确认弹窗关后还要还焦底栏）。
+  int? _lastBarIndex;
+  var _barGuardScheduled = false;
+
+  void _trackBarFocus() {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null ||
+        primary is FocusScopeNode ||
+        _barNodes.contains(primary) ||
+        pageRouteCovered(context)) {
+      return;
+    }
+    _lastBarIndex = null;
+  }
 
   void _sideSelect(TvSideDestination destination) {
     // busy 期（批量命令/导出）侧栏 OK 不切页（302 风险），
@@ -172,7 +200,7 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
       return;
     }
     if (destination == TvSideDestination.downloads) {
-      _focusLater(_tabFocus[_tab.index]);
+      _focusEntryLater();
       return;
     }
     // 批量态先退批量（与 BACK 同口径），不直接切页丢选择。
@@ -189,8 +217,60 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
   bool get _filterActive =>
       _taskFilter != _TaskFilter.all || _releaseFilter != _ReleaseFilter.all;
 
+  /// push 首焦限时重试（305 B 同历史/追剧）：此前只靠
+  /// 页签 autofocus 一次，路由转场/上一页还焦竞态顶掉
+  /// 后整页无高亮。150ms×12 重试到焦点真进本页（侧栏
+  /// /内容任一真实节点）为止，用户已移焦不抢。
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_trackBarFocus);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      var attempts = 0;
+      bool insidePage() {
+        final primary = FocusManager.instance.primaryFocus;
+        if (primary == null || primary is FocusScopeNode) return false;
+        var inside = false;
+        primary.context?.visitAncestorElements((element) {
+          if (element == context) {
+            inside = true;
+            return false;
+          }
+          return true;
+        });
+        return inside;
+      }
+
+      void land() {
+        if (!mounted || pageRouteCovered(context) || insidePage()) return;
+        // 无下载权限时页签行不建：落头行更多钮（刷新记录
+        // 可重试），不悬空重试到超时整页无高亮（305 F2）。
+        for (final node in [_tabFocus[_tab.index], _moreFocus]) {
+          if (focusNodeAttached(node) && node.canRequestFocus) {
+            revealFocus(node);
+            return;
+          }
+        }
+      }
+
+      land();
+      _entryFocusTimer = Timer.periodic(const Duration(milliseconds: 150), (
+        timer,
+      ) {
+        if (!mounted || ++attempts > 12 || insidePage()) {
+          timer.cancel();
+          return;
+        }
+        land();
+      });
+    });
+  }
+
   @override
   void dispose() {
+    FocusManager.instance.removeListener(_trackBarFocus);
+    _entryFocusTimer?.cancel();
     _searchController.dispose();
     for (final node in [
       _filterFocus,
@@ -362,6 +442,64 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
+  /// 合并行守卫：正聚焦任务取消/完成/被清除后取消钮拆掉、
+  /// 焦点悬空时落原位置相邻未结束行（跳过已结束无节点
+  /// 行），无存活行落清除已结束钮/当前页签；焦点已在真实
+  /// 节点（头行清除钮等）不抢。
+  void _scheduleMergeGuard(List<MergeTask> tasks) {
+    final last = _lastMerge;
+    if (last == null || _mergeGuardScheduled) return;
+    final at = tasks.indexWhere((task) => task.id == last.$1);
+    if (at >= 0 && !tasks[at].finished) {
+      _lastMerge = (last.$1, at);
+      return;
+    }
+    _mergeGuardScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _mergeGuardScheduled = false;
+      if (!mounted || pageRouteCovered(context)) return;
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary != null && primary is! FocusScopeNode) return;
+      final now = _tab == _Tab.merges ? _visibleMerges : const <MergeTask>[];
+      // 原位置起向后、再向前找未结束且已构建的行。
+      for (var distance = 0; distance < now.length; distance++) {
+        for (final index in [last.$2 + distance, last.$2 - distance]) {
+          if (index < 0 || index >= now.length) continue;
+          final task = now[index];
+          if (task.finished) continue;
+          final node = _mergeNodes['merge-${task.id}'];
+          if (node != null && focusNodeAttached(node) && node.canRequestFocus) {
+            _lastMerge = (task.id, index);
+            revealFocus(node);
+            return;
+          }
+        }
+      }
+      _lastMerge = null;
+      for (final node in [_clearMergesFocus, _tabFocus[_tab.index]]) {
+        if (focusNodeAttached(node) && node.canRequestFocus) {
+          revealFocus(node);
+          return;
+        }
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// 进内容落点：当前页签优先，无权限页签未挂载时落头行
+  /// 更多钮，不落未挂载节点悬空。
+  void _focusEntryLater() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final node in [_tabFocus[_tab.index], _moreFocus]) {
+        if (focusNodeAttached(node) && node.canRequestFocus) {
+          revealFocus(node);
+          return;
+        }
+      }
+    });
+  }
+
   void _focusLater(FocusNode node) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && focusNodeAttached(node) && node.canRequestFocus) {
@@ -444,6 +582,7 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
   }
 
   void _toggleBatch() {
+    _lastBarIndex = null;
     if (_batch) {
       setState(() {
         _batch = false;
@@ -456,13 +595,14 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
       _batch = true;
       _selected.clear();
     });
-    // 进批量落首行方便逐项勾选；空列表落底栏首钮不困焦。
+    // 进批量落首行方便逐项勾选；空列表底栏五钮全禁用
+    // 跳过焦点链，落回批量钮本身不困焦（再按退出批量）。
     final items = _visible;
     if (items.isNotEmpty) {
       final node = _nodeIn(_rowNodes, items.first.drama.id);
       _focusLater(node);
     } else {
-      _focusLater(_barNodes.first);
+      _focusLater(_batchFocus);
     }
   }
 
@@ -814,6 +954,250 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
     }
   }
 
+  /// 当前列表首个已构建行节点（合集/合并）：深滚后首行
+  /// 已卸载、合并首行已结束无取消钮时只认首行会吞键，
+  /// 扫到第一个真挂载可聚焦行落过去（305 F2）；全无
+  /// 已构建行返回 null，调用方停住不吞出假落点。
+  FocusNode? _firstBuiltRowNode() {
+    final nodes = _tab == _Tab.merges
+        ? [
+            for (final task in _visibleMerges)
+              if (!task.finished) _mergeNodes['merge-${task.id}'],
+          ]
+        : [for (final item in _visible) _rowNodes[item.drama.id]];
+    for (final node in nodes) {
+      if (node != null && focusNodeAttached(node) && node.canRequestFocus) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  /// 批量底栏首个可用钮（禁用钮 canRequestFocus 为假跳过）。
+  FocusNode? _firstBarNode() {
+    for (final node in _barNodes) {
+      if (focusNodeAttached(node) && node.canRequestFocus) return node;
+    }
+    return null;
+  }
+
+  /// 列表行上下显式逐行（305 B）：首行上键落站源胶囊
+  /// 首格/搜索框，其余上/下逐行落相邻行主节点，末行
+  /// 下键交行分区（批量底栏）。头部钉住后深滚缓存行与
+  /// 头部全局坐标重叠，收集分行会并行误落，故列表竖移
+  /// 不走收集表。非上下键不接。
+  KeyEventResult? _rowVerticalKey(
+    int index,
+    int count,
+    FocusNode? Function(int index) nodeAt,
+    KeyEvent event,
+  ) {
+    if (event is KeyUpEvent || pageRouteCovered(context)) return null;
+    final up = event.logicalKey == LogicalKeyboardKey.arrowUp;
+    final down = event.logicalKey == LogicalKeyboardKey.arrowDown;
+    if (!up && !down) return null;
+    void land(FocusNode? node) {
+      if (node != null && focusNodeAttached(node) && node.canRequestFocus) {
+        revealFocus(node);
+      }
+    }
+
+    bool usable(FocusNode? node) =>
+        node != null && focusNodeAttached(node) && node.canRequestFocus;
+
+    if (up) {
+      // 跳过无节点行（合并已结束行无取消钮）：逐行向上找
+      // 第一个真挂载可聚焦行，全无才回胶囊/搜索框，不吞键。
+      for (var i = index - 1; i >= 0; i--) {
+        if (usable(nodeAt(i))) {
+          land(nodeAt(i));
+          return KeyEventResult.handled;
+        }
+      }
+      land(
+        _sources.length > 1 && _tab != _Tab.merges
+            ? _chipNodes['chip-']
+            : _searchFocus,
+      );
+      return KeyEventResult.handled;
+    }
+    for (var i = index + 1; i < count; i++) {
+      if (usable(nodeAt(i))) {
+        land(nodeAt(i));
+        return KeyEventResult.handled;
+      }
+    }
+    // 下方无可聚焦行：批量态显式落底栏首个可用钮（底栏
+    // 段表化，不走收集式分行，深滚缓存行与底栏重叠会误
+    // 落）；底栏全禁用停在任务行。合并页无底栏停住。
+    // 非批量合集交行分区（下方无其它段，停住口径不变）。
+    if (_batch && _tab != _Tab.merges) {
+      land(_firstBarNode());
+      return KeyEventResult.handled;
+    }
+    if (_tab == _Tab.merges) return KeyEventResult.handled;
+    return null;
+  }
+
+  /// 批量底栏显式段表（305 F2）：左右逐可用钮（禁用跳
+  /// 过）、左边缘回自带侧栏、上键落末个已构建任务行、
+  /// 下键停住。不走收集式分行——深滚缓存行全局坐标与
+  /// 钉住底栏重叠，收集表会把缓存行并进底栏行误落。
+  /// null=焦点不在底栏，本表不接。
+  KeyEventResult? _barKey(KeyEvent event) {
+    if (event is KeyUpEvent || pageRouteCovered(context)) return null;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowLeft &&
+        key != LogicalKeyboardKey.arrowRight &&
+        key != LogicalKeyboardKey.arrowUp &&
+        key != LogicalKeyboardKey.arrowDown) {
+      return null;
+    }
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null || !_barNodes.contains(primary)) return null;
+    final nodes = [
+      for (final node in _barNodes)
+        if (focusNodeAttached(node) && node.canRequestFocus) node,
+    ];
+    final at = nodes.indexOf(primary);
+    if (at < 0) return null;
+    void land(FocusNode? node) {
+      if (node != null && focusNodeAttached(node) && node.canRequestFocus) {
+        revealFocus(node);
+      }
+    }
+
+    switch (key) {
+      case LogicalKeyboardKey.arrowLeft:
+        if (at == 0) {
+          _railKey.currentState?.focusSelected();
+        } else {
+          land(nodes[at - 1]);
+        }
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowRight:
+        if (at < nodes.length - 1) land(nodes[at + 1]);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowUp:
+        // 末个已构建行（深滚时末行未卸载才算，缓存行不算
+        // 假落点）；无已构建行落当前页签。
+        FocusNode? target;
+        for (final item in _visible.reversed) {
+          final node = _rowNodes[item.drama.id];
+          if (node != null && focusNodeAttached(node) && node.canRequestFocus) {
+            target = node;
+            break;
+          }
+        }
+        land(target ?? _tabFocus[_tab.index]);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowDown:
+        return KeyEventResult.handled;
+      default:
+        return null;
+    }
+  }
+
+  /// 头部三行显式节点段表（305 B 同历史页；头行/页签/
+  /// 搜索本已钉在列表上方不随滚动）：头行钮逐格、页签
+  /// 逐格、搜索↔清除逐格，上下在三行间显式往返
+  /// （头行下→选中页签、页签上→头行首钮、页签下→
+  /// 搜索、搜索上→选中页签），左边缘回自带侧栏；
+  /// 搜索下键交行分区进站源胶囊/列表。null=不接。
+  KeyEventResult? _headKey(KeyEvent event) {
+    if (event is KeyUpEvent) return null;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowLeft &&
+        key != LogicalKeyboardKey.arrowRight &&
+        key != LogicalKeyboardKey.arrowUp &&
+        key != LogicalKeyboardKey.arrowDown) {
+      return null;
+    }
+    if (pageRouteCovered(context) || textFieldKeepsKey(key)) return null;
+    List<FocusNode> row(List<FocusNode> nodes) => [
+      for (final node in nodes)
+        if (focusNodeAttached(node) && node.canRequestFocus) node,
+    ];
+    final header = row([
+      _selectAllFocus,
+      _clearMergesFocus,
+      _filterFocus,
+      _batchFocus,
+      _moreFocus,
+    ]);
+    final tabs = row(_tabFocus);
+    final search = row([_searchFocus, _searchClearFocus]);
+    final chips = _sources.length > 1 && _tab != _Tab.merges
+        ? row([
+            for (final id in ['', for (final site in _sources) site.id])
+              ?_chipNodes['chip-$id'],
+          ])
+        : const <FocusNode>[];
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return null;
+    final (nodes, at) = switch ((
+      header.indexOf(primary),
+      tabs.indexOf(primary),
+      search.indexOf(primary),
+      chips.indexOf(primary),
+    )) {
+      (final i, _, _, _) when i >= 0 => (header, i),
+      (_, final i, _, _) when i >= 0 => (tabs, i),
+      (_, _, final i, _) when i >= 0 => (search, i),
+      (_, _, _, final i) when i >= 0 => (chips, i),
+      _ => (const <FocusNode>[], -1),
+    };
+    if (at < 0) return null;
+    void land(FocusNode? node) {
+      if (node != null && focusNodeAttached(node) && node.canRequestFocus) {
+        revealFocus(node);
+      }
+    }
+
+    switch (key) {
+      case LogicalKeyboardKey.arrowLeft:
+        if (at == 0) {
+          _railKey.currentState?.focusSelected();
+        } else {
+          land(nodes[at - 1]);
+        }
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowRight:
+        if (at < nodes.length - 1) land(nodes[at + 1]);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowUp:
+        if (identical(nodes, tabs)) {
+          land(header.firstOrNull);
+        } else if (identical(nodes, search)) {
+          land(_tabFocus[_tab.index]);
+        } else if (identical(nodes, chips)) {
+          land(_searchFocus);
+        }
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowDown:
+        if (identical(nodes, header)) {
+          // 无权限页签未挂载：land 空转停在头行，不落未
+          // 挂载页签悬空（下方只有空态说明）。
+          land(_tabFocus[_tab.index]);
+          return KeyEventResult.handled;
+        }
+        if (identical(nodes, tabs)) {
+          land(_searchFocus);
+          return KeyEventResult.handled;
+        }
+        // 搜索/胶囊下键显式落胶囊首格/列表首行：头部钉
+        // 住后深滚列表缓存行与头部重叠，收集分行不可靠。
+        if (identical(nodes, search) && chips.isNotEmpty) {
+          land(chips.first);
+          return KeyEventResult.handled;
+        }
+        land(_firstBuiltRowNode());
+        return KeyEventResult.handled;
+      default:
+        return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
@@ -836,6 +1220,9 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
         _selected.retainAll([for (final item in items) item.drama.id]);
       }
       if (available && _tab != _Tab.merges) _scheduleRowGuard(items);
+      if (available && _tab == _Tab.merges) {
+        _scheduleMergeGuard(_visibleMerges);
+      }
       return PopScope(
         canPop: !_batch,
         onPopInvokedWithResult: (didPop, _) {
@@ -850,7 +1237,7 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
                 downloads: widget.downloads,
                 selected: TvSideDestination.downloads,
                 onSelect: _sideSelect,
-                onEnterContent: () => _focusLater(_tabFocus[_tab.index]),
+                onEnterContent: _focusEntryLater,
               ),
               Expanded(
                 // 分区表只收内容子树（contentContext）：传整页
@@ -860,11 +1247,15 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
                   builder: (contentContext) => Focus(
                     canRequestFocus: false,
                     skipTraversal: true,
-                    onKeyEvent: (_, event) => tvSectionPageKey(
-                      contentContext,
-                      event,
-                      onLeftEdge: () => _railKey.currentState?.focusSelected(),
-                    ),
+                    onKeyEvent: (_, event) =>
+                        _headKey(event) ??
+                        _barKey(event) ??
+                        tvSectionPageKey(
+                          contentContext,
+                          event,
+                          onLeftEdge: () =>
+                              _railKey.currentState?.focusSelected(),
+                        ),
                     child: SafeArea(
                       bottom: false,
                       child: Column(
@@ -914,7 +1305,11 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
     bool autofocus = false,
   }) {
     final colors = Theme.of(context).colorScheme;
+    // key 按焦点节点身份：进批量插入全选钮时同类型
+    // FocusRing 按位置错位复用会把批量钮描边残留在筛选
+    // 图标上（305 基线双白边），有 key 状态跟钮走。
     return FocusRing(
+      key: ValueKey('tv-downloads-header-${focusNode.debugLabel}'),
       radius: 12,
       child: Stack(
         clipBehavior: Clip.none,
@@ -967,6 +1362,7 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
           ),
           if (_batch && !merges)
             FocusRing(
+              key: const ValueKey('tv-downloads-header-select-all'),
               radius: 20,
               child: TextButton(
                 focusNode: _selectAllFocus,
@@ -1267,6 +1663,14 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
         return Focus(
           canRequestFocus: false,
           skipTraversal: true,
+          onKeyEvent: (_, event) =>
+              _rowVerticalKey(
+                index,
+                items.length,
+                (i) => _rowNodes[items[i].drama.id],
+                event,
+              ) ??
+              KeyEventResult.ignored,
           onFocusChange: (focused) {
             if (focused) _lastRow = (item.drama.id, index);
           },
@@ -1306,11 +1710,17 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
       child: FocusRing(
         radius: 16,
         child: Material(
-          color: colors.surfaceContainer,
+          // 已选标识用主题红边+淡红底（同页签选中口径），
+          // 不用白色粗边：白边是焦点环专属，已选行白边与
+          // 底栏真焦点同屏时分不清谁聚焦（305 基线三重
+          // 白边）。勾选框+红边+淡底三重标识不靠焦点色。
+          color: selected == true
+              ? colors.error.withValues(alpha: .12)
+              : colors.surfaceContainer,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
             side: selected == true
-                ? BorderSide(color: colors.onSurface, width: 2)
+                ? BorderSide(color: colors.error, width: 2)
                 : BorderSide.none,
           ),
           clipBehavior: Clip.antiAlias,
@@ -1474,79 +1884,139 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
           MergeState.failed => tr('失败'),
           MergeState.cancelled => tr('已取消'),
         };
-        return Material(
-          color: colors.surfaceContainer,
-          borderRadius: BorderRadius.circular(16),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              spacing: 16,
-              children: [
-                SizedBox(
-                  width: 54,
-                  height: 76,
-                  child: DramaCover(
-                    drama: task.drama,
-                    radius: 8,
-                    details: false,
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 6,
-                    children: [
-                      Text(
-                        task.fileName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      LinearProgressIndicator(
-                        value: switch (task.state) {
-                          MergeState.running => task.progress,
-                          MergeState.done => 1,
-                          _ => 0,
-                        },
-                        minHeight: 4,
-                        borderRadius: BorderRadius.circular(2),
-                        color: running ? null : colors.outline,
-                      ),
-                      Text(
-                        [
-                          state,
-                          if (task.message.isNotEmpty) task.message,
-                        ].join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (!task.finished)
-                  FocusRing(
-                    radius: 20,
-                    child: IconButton.filledTonal(
-                      focusNode: _nodeIn(_mergeNodes, 'merge-${task.id}'),
-                      tooltip: tr('取消合并'),
-                      onPressed: () => widget.merges.cancel(task),
-                      icon: const Icon(Icons.close_rounded),
+        return Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: (_, event) =>
+              _rowVerticalKey(
+                index,
+                tasks.length,
+                (i) => _mergeNodes['merge-${tasks[i].id}'],
+                event,
+              ) ??
+              KeyEventResult.ignored,
+          onFocusChange: (focused) {
+            if (focused) _lastMerge = (task.id, index);
+          },
+          child: Material(
+            color: colors.surfaceContainer,
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                spacing: 16,
+                children: [
+                  SizedBox(
+                    width: 54,
+                    height: 76,
+                    child: DramaCover(
+                      drama: task.drama,
+                      radius: 8,
+                      details: false,
                     ),
                   ),
-              ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 6,
+                      children: [
+                        Text(
+                          task.fileName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        LinearProgressIndicator(
+                          value: switch (task.state) {
+                            MergeState.running => task.progress,
+                            MergeState.done => 1,
+                            _ => 0,
+                          },
+                          minHeight: 4,
+                          borderRadius: BorderRadius.circular(2),
+                          color: running ? null : colors.outline,
+                        ),
+                        Text(
+                          [
+                            state,
+                            if (task.message.isNotEmpty) task.message,
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!task.finished)
+                    FocusRing(
+                      radius: 20,
+                      child: IconButton.filledTonal(
+                        focusNode: _nodeIn(_mergeNodes, 'merge-${task.id}'),
+                        tooltip: tr('取消合并'),
+                        onPressed: () => widget.merges.cancel(task),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         );
       },
     );
+  }
+
+  /// 底栏正聚焦钮变禁用/弹窗关后焦点悬空的落点守卫
+  /// （305）：落最近可用底栏钮，五钮全禁用落首行，无行
+  /// 落当前页签。焦点在底栏外真实节点（用户已移走）或
+  /// 本页被弹层盖住时不抢；未选全禁用时下键由段表停在
+  /// 任务行（禁用钮不在焦点链），不靠守卫。
+  void _scheduleBarGuard(List<bool> enabled, List<_Collection> items) {
+    if (_barGuardScheduled || _lastBarIndex == null) return;
+    final primary = FocusManager.instance.primaryFocus;
+    final at = primary == null ? -1 : _barNodes.indexOf(primary);
+    final dangling = primary == null || primary is FocusScopeNode;
+    if (!dangling && (at < 0 || enabled[at])) return;
+    _barGuardScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _barGuardScheduled = false;
+      if (!mounted || !_batch || pageRouteCovered(context)) return;
+      final last = _lastBarIndex;
+      if (last == null) return;
+      final now = FocusManager.instance.primaryFocus;
+      final nowAt = now == null ? -1 : _barNodes.indexOf(now);
+      final nowDangling = now == null || now is FocusScopeNode;
+      if (!nowDangling && (nowAt < 0 || enabled[nowAt])) return;
+      _lastBarIndex = null;
+      // 最近可用钮（同距优先右侧，暂停后继续在右手边）。
+      int? target;
+      for (var distance = 0; distance < _barNodes.length; distance++) {
+        for (final index in [last + distance, last - distance]) {
+          if (index >= 0 && index < enabled.length && enabled[index]) {
+            target = index;
+            break;
+          }
+        }
+        if (target != null) break;
+      }
+      final node = target != null
+          ? _barNodes[target]
+          : items.isNotEmpty
+          ? _nodeIn(_rowNodes, items.first.drama.id)
+          : _tabFocus[_tab.index];
+      if (focusNodeAttached(node) && node.canRequestFocus) {
+        revealFocus(node);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Widget _batchBar(BuildContext context, List<_Collection> items) {
@@ -1557,8 +2027,11 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
     final hasResumable = selected.any((item) => item.resumable.isNotEmpty);
     final toKeep = selected.any((item) => item.downloaded.isNotEmpty);
     final toRestore = !toKeep && selected.any((item) => item.kept.isNotEmpty);
-    // 未选/不适用灰显但仍可聚焦（不困焦），按下给真实
-    // 原因反馈；busy 保焦拦动作不禁用正聚焦钮。
+    // 未选/不适用灰显且真禁用跳过焦点链（305 基线：灰色
+    // 继续/重试仍可聚焦描边，与任务行/筛选残留同屏分不清
+    // 真焦点）；标题已选计数+灰显说明原因，段表下键停在
+    // 任务行、左右只走可用钮。busy 保焦拦动作不禁用正
+    // 聚焦钮（可用钮 busy 期 onPressed 非空）。
     final actions = <(String, bool, VoidCallback)>[
       (tr('导出已选'), hasCompleted, () => unawaited(_batchExport(items))),
       (tr('暂停'), hasActive, () => unawaited(_batchPause(items))),
@@ -1570,6 +2043,7 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
       ),
       (tr('删除'), selected.isNotEmpty, () => unawaited(_batchDelete(items))),
     ];
+    _scheduleBarGuard([for (final action in actions) action.$2], items);
     return Container(
       color: colors.surfaceContainerHigh,
       padding: const EdgeInsets.fromLTRB(28, 10, 28, 16),
@@ -1582,19 +2056,18 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
           children: [
             for (final (index, (label, enabled, action)) in actions.indexed)
               FocusRing(
+                key: ValueKey('tv-downloads-bar-ring-$index'),
                 radius: 12,
                 child: TextButton(
                   focusNode: _barNodes[index],
-                  onPressed: _busy
+                  onFocusChange: (focused) {
+                    if (focused) _lastBarIndex = index;
+                  },
+                  onPressed: !enabled
+                      ? null
+                      : _busy
                       ? () {}
-                      : enabled
-                      ? action
-                      : () => showMessage(
-                          context,
-                          _selected.isEmpty
-                              ? tr('请先勾选要处理的剧')
-                              : tr('所选剧没有可执行此操作的集'),
-                        ),
+                      : action,
                   child: Text(
                     label,
                     style: TextStyle(

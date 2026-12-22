@@ -15,15 +15,22 @@ import '../background_downloads.dart';
 import '../background_playback.dart';
 import '../content_translation.dart';
 import '../core_bridge.dart';
+import '../local_resources.dart'
+    show
+        isLocalConfigUrl,
+        localResourceRootPaths,
+        localScriptCopies,
+        refreshLocalResources,
+        scanContainsLocalScript,
+        writeLocalResourceFile;
 import '../local_store.dart';
-import '../models.dart';
-import '../remote/remote_protocol.dart' show preserveDisplayModeInBackup;
+import '../remote/remote_protocol.dart'
+    show ScriptAlreadyExists, preserveDisplayModeInBackup, scriptPushIsPython;
 import '../remote/remote_server.dart';
 import '../theme_color.dart';
 import '../window_title_bar.dart';
 import 'app_scope.dart';
 import 'cover_blur.dart';
-import 'detail/detail_page.dart';
 import 'device_registration.dart';
 import 'mine/vod_config_loader.dart';
 import 'player/player_input.dart';
@@ -246,6 +253,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     FocusManager.instance
+      ..addEarlyKeyEventHandler(_keyboardModality)
       ..addEarlyKeyEventHandler(_blockKeyboardFocus)
       ..addEarlyKeyEventHandler(_leaveTextField)
       ..addEarlyKeyEventHandler(_scrollPage)
@@ -275,6 +283,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     FocusManager.instance.removeListener(_rememberFocus);
     HardwareKeyboard.instance.removeHandler(_rescueRemoteHardwareKey);
     FocusManager.instance
+      ..removeEarlyKeyEventHandler(_keyboardModality)
       ..removeEarlyKeyEventHandler(_blockKeyboardFocus)
       ..removeEarlyKeyEventHandler(_leaveTextField)
       ..removeEarlyKeyEventHandler(_scrollPage)
@@ -572,7 +581,72 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     return KeyEventResult.handled;
   }
 
+  /// PC 双模白边（305 P1）：框架 automatic 只在触摸时切
+  /// touch、键盘时切 traditional，鼠标点击不切——Windows
+  /// 上点卡落焦后白边+放大常驻，hover 另一张双高亮。
+  /// 鼠标按下/移动/滚轮时切 alwaysTouch 隐白边，键盘按下
+  /// 时切回 automatic（框架随即按键盘切 traditional 显
+  /// 白边）。只管桌面非电视：TV/平板遥控常显口径不动，
+  /// 播放页自有双模（_pcKeyboardFocus）不动、与此同向。
+  bool get _mouseModalityApplies => desktopPlatform && !_television;
+
+  void _useMouseModality() {
+    if (!_mouseModalityApplies) return;
+    if (FocusManager.instance.highlightStrategy !=
+        FocusHighlightStrategy.alwaysTouch) {
+      FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.alwaysTouch;
+    }
+  }
+
+  KeyEventResult _keyboardModality(KeyEvent event) {
+    if (_mouseModalityApplies && event is KeyDownEvent) {
+      // 纯修饰键（按住 Ctrl 还没选键）不算键盘导航，
+      // 不把刚用鼠标隐掉的白边闪回来。
+      final modifiers = {
+        LogicalKeyboardKey.controlLeft,
+        LogicalKeyboardKey.controlRight,
+        LogicalKeyboardKey.altLeft,
+        LogicalKeyboardKey.altRight,
+        LogicalKeyboardKey.metaLeft,
+        LogicalKeyboardKey.metaRight,
+        LogicalKeyboardKey.shiftLeft,
+        LogicalKeyboardKey.shiftRight,
+      };
+      if (!modifiers.contains(event.logicalKey) &&
+          FocusManager.instance.highlightStrategy ==
+              FocusHighlightStrategy.alwaysTouch) {
+        FocusManager.instance.highlightStrategy =
+            FocusHighlightStrategy.automatic;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _pointerHover(PointerHoverEvent event) {
+    // 只认真移动：键盘滚动时内容滑过停住的鼠标也会发
+    // hover（delta 为零），那时隐白边会让键盘游标消失。
+    // trackpad 同鼠标（305 F2）：此前只认 mouse，触控板
+    // hover 高亮与键盘白边同屏双高亮。
+    if ((event.kind == PointerDeviceKind.mouse ||
+            event.kind == PointerDeviceKind.trackpad) &&
+        event.delta != Offset.zero) {
+      _useMouseModality();
+    }
+  }
+
+  void _pointerSignal(PointerSignalEvent event) {
+    // 滚轮滚动后键盘游标停在屏外：先隐白边（鼠标模态），
+    // 下次方向键框架切回 traditional 并由段表 reveal
+    // 把游标滚回可见，不双高亮（305 P2 滚轮脱节）。
+    if (event is PointerScrollEvent) _useMouseModality();
+  }
+
   void _pointerDown(PointerDownEvent event) {
+    if (event.kind == PointerDeviceKind.mouse ||
+        event.kind == PointerDeviceKind.trackpad) {
+      _useMouseModality();
+    }
     if (!desktopPlatform ||
         event.buttons != kBackMouseButton ||
         PlayerPointerClaim.isClaimed(event)) {
@@ -581,29 +655,44 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     _navigateBack();
   }
 
+  /// Esc/鼠标后退键只退最上层（305 P1）：根 Navigator
+  /// 有页盖住壳层（设置/详情/播放/弹窗）时先退它，走
+  /// maybePop 尊重 PopScope（设置未保存确认、播放先关
+  /// 面板）；不能按焦点所在 Navigator 退——焦点可能还
+  /// 停在底下被盖住的详情里，退错栈。根栈只剩壳层时
+  /// 才退当前 tab 子页。手机系统返回/TV BACK 走各自
+  /// PopScope 链，不经这里，口径不变。
   bool _navigateBack() {
+    final root = _navigator.currentState;
+    if (root != null && root.canPop()) {
+      unawaited(root.maybePop());
+      return true;
+    }
     final context =
         focusedTextField()?.context ??
         FocusManager.instance.primaryFocus?.context;
     if (context != null) {
-      const intent = DismissIntent();
-      final action = Actions.maybeFind<DismissIntent>(context, intent: intent);
-      if (action != null &&
-          Actions.of(
-            context,
-          ).invokeActionIfEnabled(action, intent, context).$1) {
-        return true;
+      // DismissIntent 只给弹窗：普通页上它 invoke 成功却
+      // 什么都不退（根栈只剩壳层时 maybePop 无页可退），
+      // 会把 Esc 吞掉、底下 tab 详情退不掉。
+      if (ModalRoute.of(context) is PopupRoute) {
+        const intent = DismissIntent();
+        final action = Actions.maybeFind<DismissIntent>(
+          context,
+          intent: intent,
+        );
+        if (action != null &&
+            Actions.of(
+              context,
+            ).invokeActionIfEnabled(action, intent, context).$1) {
+          return true;
+        }
       }
       final navigator = Navigator.maybeOf(context);
       if (navigator != null && navigator.canPop()) {
         unawaited(navigator.maybePop());
         return true;
       }
-    }
-    final root = _navigator.currentState;
-    if (root != null && root.canPop()) {
-      unawaited(root.maybePop());
-      return true;
     }
     final shell = _shell?.currentState;
     if (shell != null && shell.canPopCurrentTab) {
@@ -716,29 +805,13 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       unawaited(AppDevice.setTelevisionMode(television));
     }
     _television = television;
-    // 手机遥控接收：电视模式自动开启（遥控页可关），推剧走详情自动播放。
+    // 扫码推送接收：电视模式自动开启（扫码推送页可关）。
+    // 旧手机遥控配对/推剧已删，旧令牌在 sync 里清除作废。
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => unawaited(
         RemoteReceiver.instance.sync(
           store: store,
           television: television,
-          openDrama: store == null
-              ? null
-              : (Drama drama) async {
-                  final navigator = _navigator.currentState;
-                  if (navigator == null || store.locked) return;
-                  unawaited(
-                    navigator.push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => DetailPage(
-                          store: store,
-                          drama: drama,
-                          autoplay: true,
-                        ),
-                      ),
-                    ),
-                  );
-                },
           // 扫码推送影视接口：与配置页手输同口径载入，
           // 非管理员/锁定不载入，结果回手机页并在电视提示。
           onConfigUrl: store == null
@@ -760,7 +833,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                   }
                   return message;
                 },
-          // 已配对手机一键同步：记录/设置备份（保留电视形态）
+          // 手机扫码一键同步：记录/设置备份（保留电视形态）
           // + 接口配置，手机快速设置电视免打字。
           onSync: store == null
               ? null
@@ -803,6 +876,83 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                     parts.add(tr('播放记录与设置已同步'));
                   }
                   final message = parts.join(tr('；'));
+                  final context = _navigator.currentContext;
+                  if (context != null && context.mounted) {
+                    ScaffoldMessenger.maybeOf(
+                      context,
+                    )?.showSnackBar(SnackBar(content: Text(message)));
+                  }
+                  return message;
+                },
+          // 手机扫码推脚本：落 Candy/py|js 后刷新本地资源。
+          // 同名未确认先抛 ScriptAlreadyExists 让手机明示
+          // 确认；当前接口是本地资源时重载使新站立即出现，
+          // 否则不自动换接口（影视配置页本地资源列表可见，
+          // 点「本地资源」载入），不悄悄丢旧接口站点。
+          onScript: store == null
+              ? null
+              : ({
+                  required String name,
+                  required List<int> bytes,
+                  required bool overwrite,
+                }) async {
+                  if (store.locked || !store.profile.admin) {
+                    throw AppFailure(tr('本机当前不能接收脚本（需管理员未锁定）'));
+                  }
+                  final isPython = scriptPushIsPython(name);
+                  if (isPython == null) {
+                    throw AppFailure(tr('脚本文件不对，只收 .py 或 .js 文件'));
+                  }
+                  final rootPaths = await localResourceRootPaths();
+                  final rootPath = rootPaths.first;
+                  // 同名查全部扫描目录（305 P2-5）：旧目录
+                  // 同名脚本被主目录遮蔽，只查主目录会漏报
+                  // 覆盖、删主目录后旧脚本复活。
+                  final copies = localScriptCopies(
+                    rootPaths,
+                    isPython: isPython,
+                    name: name,
+                  );
+                  if (!overwrite && copies.isNotEmpty) {
+                    throw ScriptAlreadyExists(name);
+                  }
+                  await writeLocalResourceFile(
+                    rootPath: rootPath,
+                    isPython: isPython,
+                    fileName: name,
+                    bytes: bytes,
+                  );
+                  final scan = await refreshLocalResources();
+                  // 落盘后校验真进扫描（305 F1）：没进就报错，
+                  // 服务端不作废令牌，手机可改了重推，不报
+                  // 假成功让用户在站源里找不到。
+                  if (!scanContainsLocalScript(
+                    scan,
+                    isPython: isPython,
+                    name: name,
+                  )) {
+                    throw AppFailure(
+                      tr(
+                        '脚本 {0} 已保存但本地资源扫描未确认到它（目录可能不可读），未报成功；请在接收设备影视配置页点「本地资源」刷新确认后重试',
+                        [name],
+                      ),
+                    );
+                  }
+                  final String message;
+                  if (isLocalConfigUrl(store.vodConfigAddress) &&
+                      scan.sites.isNotEmpty) {
+                    message = await loadVodConfigUrl(
+                      widget.repository,
+                      store,
+                      scan.configUrl,
+                    );
+                  } else {
+                    message = tr('脚本 {0} 已保存到 {1}/{2}，在影视配置页点「本地资源」即可载入', [
+                      name,
+                      rootPath,
+                      isPython ? 'py' : 'js',
+                    ]);
+                  }
                   final context = _navigator.currentContext;
                   if (context != null && context.mounted) {
                     ScaffoldMessenger.maybeOf(
@@ -910,6 +1060,8 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           child: Listener(
             behavior: HitTestBehavior.translucent,
             onPointerDown: _pointerDown,
+            onPointerHover: _pointerHover,
+            onPointerSignal: _pointerSignal,
             child: Shortcuts(
               shortcuts: const {
                 SingleActivator(
@@ -988,6 +1140,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                                         child: DesktopDropImport(
                                           store: store,
                                           controller: _dropImport,
+                                          // 组件在 Navigator 之上，
+                                          // 覆盖弹窗挂根 Navigator。
+                                          navigatorKey: _navigator,
                                           child: child!,
                                         ),
                                       )

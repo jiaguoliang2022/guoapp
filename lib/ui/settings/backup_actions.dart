@@ -9,6 +9,7 @@ import '../../app_build.dart';
 import '../../app_language.dart';
 import '../../app_updater.dart';
 import '../../core_bridge.dart';
+import '../../local_resources.dart';
 import '../../local_store.dart';
 import '../app_scope.dart';
 import '../modules/module_install.dart' show offerRestoredModules;
@@ -35,30 +36,27 @@ Future<T> _runFilePicker<T>(Future<T> Function() work) async {
   }
 }
 
-/// 兜底目录：TV/安卓与本地资源统一 Download/Candy；
-/// PC 是电脑磁盘没有存储根，落系统下载文件夹下的 Candy
-/// （完整磁盘路径，如 C:\\Users\\...\\Downloads\\Candy）。
-Directory _candyDir() {
-  if (Platform.isAndroid) {
-    return Directory('/storage/emulated/0/Download/Candy');
-  }
-  final home =
-      Platform.environment['USERPROFILE'] ??
-      Platform.environment['HOME'] ??
-      Directory.systemTemp.path;
-  return Directory(
-    '$home${Platform.pathSeparator}Downloads${Platform.pathSeparator}Candy',
+/// 兜底目录与本地资源统一（305 双目录）：TV/安卓
+/// Download/Candy；PC 主目录系统 Downloads/Candy
+/// （完整磁盘路径，如 C:\\Users\\...\\Downloads\\Candy，
+/// 经 path_provider 认重定向的下载文件夹，不再自己拼
+/// HOME 猜），旧落点文档/Candy 与更早的 HOME/Download/Candy
+/// 恢复扫描时一并认，老备份不丢。三处（写/扫/报错文案）
+/// 共用这一份，不再各拼各的。
+Future<List<Directory>> _candyDirs() async {
+  final roots = await localResourceRootPaths();
+  final dirs = [for (final root in roots) Directory(root)];
+  if (!Platform.isAndroid) {
+    final home =
+        Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'];
+    if (home != null) {
+      final legacy = Directory(
+        '$home${Platform.pathSeparator}Download${Platform.pathSeparator}Candy',
       );
-}
-
-/// PC 旧兜底位置（HOME/Download/Candy）：老用户已导出的
-/// 备份在恢复扫描时一并认，不因改路径丢数据。
-Directory? _legacyCandyDir() {
-  if (Platform.isAndroid) return null;
-  final home = Platform.environment['HOME'];
-  if (home == null) return null;
-  final legacy = Directory('$home/Download/Candy');
-  return legacy.path == _candyDir().path ? null : legacy;
+      if (!dirs.any((dir) => dir.path == legacy.path)) dirs.add(legacy);
+    }
+  }
+  return dirs;
 }
 
 /// 本应用经 MediaStore 导出的备份文件名（记在偏好里）：无
@@ -104,8 +102,8 @@ Future<String> _writeBackupFallback(
       mediaError = error;
     }
   }
+  final dir = (await _candyDirs()).first;
   try {
-    final dir = _candyDir();
     await dir.create(recursive: true);
     var file = File('${dir.path}/$uniqueName');
     if (await file.exists()) {
@@ -118,13 +116,13 @@ Future<String> _writeBackupFallback(
     throw AppFailure(
       Platform.isAndroid
           ? tr(
-        '备份没能写进 Download/Candy：{0}。'
-        '请确认存储空间充足；电视上可开启「全部文件访问」后重试，'
-        '或改用 WebDAV 同步/换机迁移',
-        [mediaError ?? error],
+              '备份没能写进 Download/Candy：{0}。'
+              '请确认存储空间充足；电视上可开启「全部文件访问」后重试，'
+              '或改用 WebDAV 同步/换机迁移',
+              [mediaError ?? error],
             )
           : tr('备份没能写进 {0}：{1}。请确认磁盘空间充足，或改用 WebDAV 同步/换机迁移', [
-              _candyDir().path,
+              dir.path,
               mediaError ?? error,
             ]),
     );
@@ -391,15 +389,14 @@ Future<String?> _pickBackupFromCandyDir(
   BuildContext context,
   LocalStore store,
 ) async {
-  final dir = _candyDir();
+  final dirs = await _candyDirs();
+  final dir = dirs.first;
   final candidates = <String, _BackupCandidate>{};
   Object? scanError;
   for (final folder in [
-    dir,
-    Directory('${dir.path}/modules'),
-    if (_legacyCandyDir() case final legacy?) ...[
-      legacy,
-      Directory('${legacy.path}/modules'),
+    for (final candidate in dirs) ...[
+      candidate,
+      Directory('${candidate.path}/modules'),
     ],
   ]) {
     try {
@@ -452,7 +449,7 @@ Future<String?> _pickBackupFromCandyDir(
     throw AppFailure(
       scanError == null
           ? Platform.isAndroid
-          ? tr('没找到备份包：先点「导出备份」生成，或把备份 json 放到 Download/Candy 再恢复')
+                ? tr('没找到备份包：先点「导出备份」生成，或把备份 json 放到 Download/Candy 再恢复')
                 : tr('没找到备份包：先点「导出备份」生成，或把备份 json 放到 {0} 再恢复', [dir.path])
           : Platform.isAndroid
           ? tr(

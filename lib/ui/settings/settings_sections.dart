@@ -367,6 +367,9 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
 bool settingsSearchEntryVisible(
   SettingsSearchEntry entry, {
   required bool television,
+  // PC 照 TV 版式：五入口无历史 tab、播放走 TV 骨架，
+  // 历史导航/竖屏样式/直达播放三项不渲染也不搜出。
+  bool pcTvLayout = false,
   // 测试注入：englishActive 是全局语言态、翻译可用性走
   // dart:io 平台判据，测试宿主上凑不齐真值组合。生产不传。
   bool? englishActiveOverride,
@@ -407,12 +410,14 @@ bool settingsSearchEntryVisible(
   // 非 TV 专属：外观组模糊封面/历史导航四项（+泛称「模糊封面」
   // 入口指向同一批控件），以及播放组竖屏样式/直达播放两项。
   if (matches('在主页导航显示历史') ||
-      matches('在主页显示模糊封面按钮') ||
-      matches('模糊所有界面的封面') ||
-      matches('开屏自动模糊封面') ||
-      matches('模糊封面') ||
       matches('横屏视频也使用竖屏样式') ||
       matches('点开剧集直接播放（不进入详情页）')) {
+    return !television && !pcTvLayout;
+  }
+  if (matches('在主页显示模糊封面按钮') ||
+      matches('模糊所有界面的封面') ||
+      matches('开屏自动模糊封面') ||
+      matches('模糊封面')) {
     return !television;
   }
   // 安卓专属：播放内核/兼容渲染，以及下载导出整卡三项。
@@ -771,7 +776,9 @@ class SettingsSection extends StatelessWidget {
                   )
                 : null,
           ),
-          if (!television)
+          // PC 照 TV 播放走 TV 骨架，竖屏样式/直达播放
+          // 不生效，藏掉不留死开关（旧 PC/手机/平板照常）。
+          if (!television && !AppScope.pcTvLayoutOf(context))
             SwitchTile(
               title: tr('横屏视频也使用竖屏样式'),
               subtitle: Platform.isAndroid || Platform.isIOS
@@ -782,7 +789,7 @@ class SettingsSection extends StatelessWidget {
                 (p) => p.copyWith(portraitStyleForWide: value),
               ),
             ),
-          if (!television)
+          if (!television && !AppScope.pcTvLayoutOf(context))
             SwitchTile(
               title: tr('点开剧集直接播放（不进入详情页）'),
               subtitle: tr('跳过详情页直接进入播放，返回时回到列表；全季/相关季在播放页选集面板顶部切换'),
@@ -2294,57 +2301,57 @@ class _PrefChips<T> extends StatelessWidget {
             Semantics(
               selected: option.key == value,
               child: FocusRing(
-            radius: 999,
-            child: Material(
-              color: option.key == value
-                  ? V3.pillWhite
-                  : dark
-                  ? V3.glassCard
-                  : Colors.black.withValues(alpha: 0.05),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(999),
-                side: BorderSide(
+                radius: 999,
+                child: Material(
                   color: option.key == value
-                      ? Colors.transparent
+                      ? V3.pillWhite
                       : dark
-                      ? V3.glassCardBorder
-                      : Colors.black.withValues(alpha: 0.08),
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => onChanged(option.key),
-                // 焦点框/点击区保留最小内边距与最小宽，不贴字
-                // 收缩到文字宽度（282 审计 P2）。
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minWidth: compact ? 48 : 64,
-                    minHeight: compact ? 28 : V3.chipHeight,
-                  ),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: compact ? 12 : V3.chipPaddingH,
-                      vertical: 4,
+                      ? V3.glassCard
+                      : Colors.black.withValues(alpha: 0.05),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                    side: BorderSide(
+                      color: option.key == value
+                          ? Colors.transparent
+                          : dark
+                          ? V3.glassCardBorder
+                          : Colors.black.withValues(alpha: 0.08),
                     ),
-                    child: Center(
-                      widthFactor: 1,
-                      child: Text(
-                        option.value,
-                        style: TextStyle(
-                          fontSize: V3.fontChip,
-                          fontWeight: FontWeight.w600,
-                          color: option.key == value
-                              ? V3.onPillWhite
-                              : dark
-                              ? V3.textPrimary
-                              : null,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => onChanged(option.key),
+                    // 焦点框/点击区保留最小内边距与最小宽，不贴字
+                    // 收缩到文字宽度（282 审计 P2）。
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minWidth: compact ? 48 : 64,
+                        minHeight: compact ? 28 : V3.chipHeight,
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: compact ? 12 : V3.chipPaddingH,
+                          vertical: 4,
+                        ),
+                        child: Center(
+                          widthFactor: 1,
+                          child: Text(
+                            option.value,
+                            style: TextStyle(
+                              fontSize: V3.fontChip,
+                              fontWeight: FontWeight.w600,
+                              color: option.key == value
+                                  ? V3.onPillWhite
+                                  : dark
+                                  ? V3.textPrimary
+                                  : null,
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
               ),
             ),
         ],

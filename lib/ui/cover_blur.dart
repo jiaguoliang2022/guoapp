@@ -21,6 +21,10 @@ class CoverBlurScope extends InheritedWidget {
   static CoverBlurScope? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<CoverBlurScope>();
 
+  /// 事件回调里取 scope（不登记依赖，build 外调用安全）。
+  static CoverBlurScope? peek(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<CoverBlurScope>();
+
   bool blurs(Drama drama, {required bool explore}) =>
       enabled &&
       (explore || everywhere) &&

@@ -253,9 +253,12 @@ void main() {
     expect(_focusedWithin(find.text('历史剧1')), isTrue, reason: '编辑态落首项');
     await _key(tester, LogicalKeyboardKey.space);
     await _settle(tester);
-    // 上到编辑头行落「删除」（列记忆期望列最近格）。
+    // 上到编辑头行显式落「全选」（305 B 显式段表，不再
+    // 按列几何猜删除），右1下到「删除」。
     await _key(tester, LogicalKeyboardKey.arrowUp);
-    expect(_label, 'history-delete', reason: '头行落删除');
+    expect(_label, 'history-select-all', reason: '头行显式落全选');
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(_label, 'history-delete', reason: '右1下到删除');
     await _key(tester, LogicalKeyboardKey.space);
     await _flush(tester);
 

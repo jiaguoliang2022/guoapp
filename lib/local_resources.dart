@@ -9,6 +9,7 @@ import 'package:path/path.dart' as path_lib;
 import 'package:path_provider/path_provider.dart';
 
 import 'android_spiders.dart';
+import 'app_language.dart';
 import 'catvod_configs.dart';
 import 'core_bridge.dart';
 import 'diary_service.dart';
@@ -53,10 +54,21 @@ class LocalResourceScan {
     this.configs = const [],
     this.readable = true,
     this.scanError = false,
+    this.rootPaths = const [],
     this._configUrl,
   });
 
+  /// 主目录（新文件落点）：PC 为系统 Downloads/Candy，
+  /// 安卓/TV 为 Download/Candy，显示完整磁盘路径。
   final String rootPath;
+
+  /// 全部扫描目录（主目录在前）：PC 另含旧落点
+  /// 文档/Candy，老文件不丢、双目录都扫（305 P1）；
+  /// 手机/TV 只有主目录一个。空时按 [rootPath] 单目录。
+  final List<String> rootPaths;
+
+  List<String> get effectiveRootPaths =>
+      rootPaths.isEmpty ? [rootPath] : rootPaths;
   final List<SmartLoadSite> sites;
 
   /// Candy 根与 py/js 目录（大小写变体都算）是否确实可读。
@@ -89,13 +101,36 @@ class LocalResourceScan {
   int get jsCount => sites.length - pythonCount;
 }
 
-/// Candy 根目录：安卓固定公共目录 Download/Candy，其它平台
-/// 应用文档目录 Candy。下分 modules（压缩模块）/py/js 三文件夹。
-Future<String> localResourceRootPath() async {
-  if (Platform.isAndroid) return _androidCandyPath;
+/// Candy 扫描目录（主目录在前）：
+/// - 安卓/TV：固定公共目录 Download/Candy（与本地资源、
+///   备份、模块统一口径，不变）；
+/// - PC（Windows/macOS/Linux）：主目录系统
+///   Downloads/Candy（完整磁盘路径，新文件落这里），
+///   旧落点文档/Candy 一并扫描，老爬虫/模块/config/
+///   备份不丢；同名相对路径主目录优先；
+/// - iOS：应用文档目录 Candy（无系统下载目录概念）。
+/// 下分 modules（压缩模块）/py/js 三文件夹。
+Future<List<String>> localResourceRootPaths() async {
+  if (Platform.isAndroid) return const [_androidCandyPath];
   final documents = await getApplicationDocumentsDirectory();
-  return '${documents.path}/Candy';
+  final legacy = '${documents.path}/Candy';
+  if (!Platform.isWindows && !Platform.isMacOS && !Platform.isLinux) {
+    return [legacy];
+  }
+  Directory? downloads;
+  try {
+    downloads = await getDownloadsDirectory();
+  } catch (_) {
+    downloads = null;
+  }
+  if (downloads == null) return [legacy];
+  final primary = '${downloads.path}/Candy';
+  return primary == legacy ? [primary] : [primary, legacy];
 }
+
+/// Candy 主目录（新文件落点与界面显示的完整路径）。
+Future<String> localResourceRootPath() async =>
+    (await localResourceRootPaths()).first;
 
 /// 创建 Candy 三文件夹（modules/py/js），启动/刷新时调用，
 /// 安装后首次启动即建好，方便用户直接放文件。
@@ -162,17 +197,14 @@ List<SmartLoadSite> scanLocalResourceSites(Directory root) =>
 /// 同 [scanLocalResourceSites]，另带 scanError（扫描是否完整）。
 SmartLoadScan scanLocalResourceSitesDetailed(Directory root) {
   final scan = scanSmartLoadDirectoryDetailed(root);
-  return SmartLoadScan(
-    [
-      for (final site in scan.sites)
-        if ((site.isPython &&
-                site.relativePath.split('/').first.toLowerCase() == 'py') ||
-            (!site.isPython &&
-                site.relativePath.split('/').first.toLowerCase() == 'js'))
-          site,
-    ],
-    scanError: scan.scanError,
-  );
+  return SmartLoadScan([
+    for (final site in scan.sites)
+      if ((site.isPython &&
+              site.relativePath.split('/').first.toLowerCase() == 'py') ||
+          (!site.isPython &&
+              site.relativePath.split('/').first.toLowerCase() == 'js'))
+        site,
+  ], scanError: scan.scanError);
 }
 
 /// Candy 根与 py/js 目录是否确实可读：根目录能列、存在的
@@ -210,14 +242,21 @@ bool localResourceDirectoriesReadable(Directory root) {
 /// 已装站是否来自 Candy 本地资源：configUrl 是回环本地
 /// config，或 Candy 目录内的本地 config 文件。远程接口站
 /// 与普通模块不算，删空本地文件时不动它们。
-bool isLocalResourceModule(SourceModule module, String rootPath) {
+bool isLocalResourceModule(
+  SourceModule module,
+  String rootPath, {
+  List<String> rootPaths = const [],
+}) {
   if (!module.isCatvod) return false;
   if (isLocalConfigUrl(module.configUrl)) return true;
   final configPath = androidSpiderLocalPath(module.configUrl);
   if (configPath == null) return false;
-  final root = path_lib.absolute(rootPath);
   final target = path_lib.absolute(configPath);
-  return path_lib.isWithin(root, target);
+  // 双目录：任一扫描目录内的本地 config 都算本地资源站。
+  for (final candidate in rootPaths.isEmpty ? [rootPath] : rootPaths) {
+    if (path_lib.isWithin(path_lib.absolute(candidate), target)) return true;
+  }
+  return false;
 }
 
 /// 确认删空（目录可读、扫描完整且无站点）时把全部已装
@@ -235,7 +274,13 @@ Future<int> markConfirmedEmptyLocalSitesInvalid(
   if (!scan.confirmedEmpty) return 0;
   var marked = 0;
   for (final module in await repository.modules()) {
-    if (!isLocalResourceModule(module, scan.rootPath)) continue;
+    if (!isLocalResourceModule(
+      module,
+      scan.rootPath,
+      rootPaths: scan.effectiveRootPaths,
+    )) {
+      continue;
+    }
     try {
       await store.setSourceEnabled(module.id, false);
       marked++;
@@ -429,6 +474,78 @@ List<CandyConfigFile> scanCandyConfigFiles(Directory root) {
   return found;
 }
 
+/// 脚本落盘前校验（推送/拖放/添加共用，305 F1）：大小与
+/// 内容嗅探与扫描完全同口径，落盘后必进 scan.sites；
+/// 不合格返回中文原因，入口直接报错、不报成功、不作废
+/// 推送令牌。此前只验扩展名，>8MiB 或无 Spider/homeContent
+/// 入口的脚本推成功却在站源不可见。
+String? localScriptRejectReason(String name, List<int> bytes) {
+  if (bytes.isEmpty) return tr('脚本文件为空，已拒绝');
+  if (bytes.length > smartLoadScriptMaxBytes) {
+    return tr('脚本文件超过 16MB，已拒绝');
+  }
+  if (isReservedSpiderFileName(name)) {
+    return tr('{0} 是保留文件名，不会生成站点，已拒绝；请改名后重试', [name]);
+  }
+  final head = utf8.decode(bytes.take(262144).toList(), allowMalformed: true);
+  if (!looksLikeSpiderScript(name, head)) {
+    return tr('{0} 不像爬虫脚本（未找到 Spider/homeContent 入口），落盘也不会出现在站源，已拒绝', [name]);
+  }
+  return null;
+}
+
+/// 全部扫描目录里同名脚本副本（主目录在前，305 P2-5）：
+/// 双目录同名时主目录遮蔽旧目录，覆盖确认/删除必须查
+/// 全部副本，否则删主目录后旧脚本复活成站点。py/js
+/// 目录名大小写变体同样认（与扫描口径一致）。
+List<File> localScriptCopies(
+  List<String> rootPaths, {
+  required bool isPython,
+  required String name,
+}) {
+  final dirName = isPython ? 'py' : 'js';
+  final copies = <File>[];
+  for (final rootPath in rootPaths) {
+    final root = Directory(rootPath);
+    if (!root.existsSync()) continue;
+    try {
+      for (final entity in root.listSync(followLinks: false)) {
+        if (entity is! Directory) continue;
+        final segment = entity.path
+            .split(Platform.pathSeparator)
+            .where((part) => part.isNotEmpty)
+            .last;
+        if (segment.toLowerCase() != dirName) continue;
+        try {
+          for (final child in entity.listSync(followLinks: false)) {
+            if (child is! File) continue;
+            final childName = child.path
+                .split(Platform.pathSeparator)
+                .where((part) => part.isNotEmpty)
+                .last;
+            if (childName.toLowerCase() == name.toLowerCase()) {
+              copies.add(child.absolute);
+            }
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+  return copies;
+}
+
+/// 扫描结果里是否有这份脚本的站点（落盘后校验，305 F1）：
+/// 按相对路径 py/js 目录加文件名大小写不敏感比对合并扫描，
+/// 双目录任一目录命中都算可见。
+bool scanContainsLocalScript(
+  LocalResourceScan scan, {
+  required bool isPython,
+  required String name,
+}) {
+  final wanted = '${isPython ? 'py' : 'js'}/$name'.toLowerCase();
+  return scan.sites.any((site) => site.relativePath.toLowerCase() == wanted);
+}
+
 /// APP 内添加爬虫：把选中的文件写进 Candy/py 或 Candy/js，
 /// 文件名只取 basename、扩展名必须与目录对应（.py/.js，大小写
 /// 不敏感），同名覆盖由调用方先确认。返回落盘文件。
@@ -445,6 +562,8 @@ Future<File> writeLocalResourceFile({
       name.startsWith('.')) {
     throw FormatException('不是 ${isPython ? 'Python' : 'JS'} 爬虫文件：$fileName');
   }
+  final reject = localScriptRejectReason(name, bytes);
+  if (reject != null) throw FormatException(reject);
   final directory = Directory('$rootPath/${isPython ? 'py' : 'js'}');
   await directory.create(recursive: true);
   final file = File('${directory.path}/$name');
@@ -452,7 +571,7 @@ Future<File> writeLocalResourceFile({
   return file;
 }
 
-typedef _CandyRootScan = ({
+typedef CandyRootsScan = ({
   List<SmartLoadSite> sites,
   List<CandyConfigFile> configs,
   bool readable,
@@ -461,7 +580,7 @@ typedef _CandyRootScan = ({
 
 /// Candy 根一次全扫（站点+config+可读性），纯文件 IO，
 /// 放 isolate 里跑不卡界面；结果都是普通字段可跨 isolate。
-_CandyRootScan _scanCandyRoot(String rootPath) {
+CandyRootsScan _scanCandyRoot(String rootPath) {
   final root = Directory(rootPath);
   final scan = scanLocalResourceSitesDetailed(root);
   return (
@@ -472,26 +591,63 @@ _CandyRootScan _scanCandyRoot(String rootPath) {
   );
 }
 
-Future<_CandyRootScan> _scanCandyRootInIsolate(String rootPath) async {
+/// 双目录合并扫描（主目录在前）：站点/config 按相对路径
+/// 去重、主目录优先（同名新文件压旧文件，不出两份同 key
+/// 站点）；readable 要求每个目录都可读（任一不可读时
+/// 扫空不算删空，不误卸旧目录的站），scanError 任一
+/// 不完整即不完整。扫码推送落 Candy/py|js 无论落哪个
+/// 目录，这里都能找到。
+CandyRootsScan scanCandyRoots(List<String> rootPaths) {
+  final sites = <SmartLoadSite>[];
+  final seenSites = <String>{};
+  final configs = <CandyConfigFile>[];
+  final seenConfigs = <String>{};
+  var readable = true;
+  var scanError = false;
+  for (final rootPath in rootPaths) {
+    final scanned = _scanCandyRoot(rootPath);
+    for (final site in scanned.sites) {
+      if (seenSites.add(site.relativePath.toLowerCase())) sites.add(site);
+    }
+    for (final config in scanned.configs) {
+      if (seenConfigs.add(config.relativePath.toLowerCase())) {
+        configs.add(config);
+      }
+    }
+    readable = readable && scanned.readable;
+    scanError = scanError || scanned.scanError;
+  }
+  return (
+    sites: sites,
+    configs: configs,
+    readable: readable,
+    scanError: scanError,
+  );
+}
+
+Future<CandyRootsScan> _scanCandyRootsInIsolate(List<String> rootPaths) async {
   try {
-    return await Isolate.run(() => _scanCandyRoot(rootPath));
+    return await Isolate.run(() => scanCandyRoots(rootPaths));
   } catch (_) {
     // isolate 起不来（极端环境）退回本 isolate 同步扫，
     // 扫描口径不变，只是可能短暂卡界面。
-    return _scanCandyRoot(rootPath);
+    return scanCandyRoots(rootPaths);
   }
 }
 
 /// 只扫描不生成：影视配置页本地资源列表展示用。
 Future<LocalResourceScan> scanLocalResources() async {
   _registerLoopbackEnsure();
-  final rootPath = await localResourceRootPath();
+  final rootPaths = await localResourceRootPaths();
+  final rootPath = rootPaths.first;
   // 进影视配置页就把三文件夹建好，不等点「本地资源」。
+  // 只建主目录，旧目录不新建（没有就不扫出东西）。
   await ensureCandyDirectories(rootPath);
-  final scanned = await _scanCandyRootInIsolate(rootPath);
+  final scanned = await _scanCandyRootsInIsolate(rootPaths);
   return LocalResourceScan(
     configUrl: localConfigUrlForPort(LocalResourceServer.port),
     rootPath: rootPath,
+    rootPaths: rootPaths,
     sites: scanned.sites,
     configs: scanned.configs,
     readable: scanned.readable,
@@ -536,7 +692,9 @@ Future<void> writeLocalResourceConfigFile(
 /// 配置页扫描都会走到这里注册。
 void _registerLoopbackEnsure() {
   localLoopbackEnsureStarted ??= () async {
-    await LocalResourceServer.ensureStarted(await localResourceRootPath());
+    await LocalResourceServer.ensureStartedRoots(
+      await localResourceRootPaths(),
+    );
   };
 }
 
@@ -546,22 +704,41 @@ void _registerLoopbackEnsure() {
 /// 并确保回环服务在跑。返回扫描结果报数。
 Future<LocalResourceScan> refreshLocalResources() async {
   _registerLoopbackEnsure();
-  final rootPath = await localResourceRootPath();
+  final rootPaths = await localResourceRootPaths();
+  final rootPath = rootPaths.first;
   await ensureCandyDirectories(rootPath);
-  migrateLegacyLocalResourceDirs(rootPath);
-  final scanned = await _scanCandyRootInIsolate(rootPath);
+  for (final candidate in rootPaths) {
+    migrateLegacyLocalResourceDirs(candidate);
+  }
+  final scanned = await _scanCandyRootsInIsolate(rootPaths);
   final sites = scanned.sites;
   // 不可读/scanError 时不把落盘 config 覆盖成空/不完整
   // 站点：没权限扫不到不等于删空，旧 config 与已装站都保留。
+  // 落盘 config 按目录各写一份（只含本目录站点，相对
+  // api 以本目录为基准才解析得到；合并口径走回环服务）。
   if (!scanned.scanError && (sites.isNotEmpty || scanned.readable)) {
-    await writeLocalResourceConfigFile(rootPath, sites);
+    for (final candidate in rootPaths) {
+      final own = [
+        for (final site in sites)
+          if (path_lib.isWithin(
+            path_lib.absolute(candidate),
+            path_lib.absolute(site.path),
+          ))
+            site,
+      ];
+      // 旧目录没有站点时不给它新建 config.json 添乱。
+      if (candidate == rootPath || own.isNotEmpty) {
+        await writeLocalResourceConfigFile(candidate, own);
+      }
+    }
   }
   if (scanned.scanError) {
     DiaryService.add('[Local] 本地资源扫描不完整（部分目录不可读或超限），已保留未扫到的已装站');
   }
-  final port = await LocalResourceServer.ensureStarted(rootPath);
+  final port = await LocalResourceServer.ensureStartedRoots(rootPaths);
   return LocalResourceScan(
     rootPath: rootPath,
+    rootPaths: rootPaths,
     sites: sites,
     configs: scanned.configs,
     readable: scanned.readable,
@@ -578,7 +755,10 @@ Future<LocalResourceScan> refreshLocalResources() async {
 class LocalResourceServer {
   static HttpServer? _server;
   static Future<int>? _starting;
-  static String _rootPath = '';
+
+  /// 扫描目录（主目录在前）：config 现扫合并双目录，
+  /// 脚本文件逐目录找、主目录优先。
+  static List<String> _rootPaths = const [];
 
   /// 服务已确认死亡（监听流结束/报错，或探活失败）：下次
   /// ensureStarted 直接重启，不再把死端口发给调用方。此前
@@ -600,8 +780,11 @@ class LocalResourceServer {
 
   /// 串行启动：启动热加载与点「本地资源」并发时只绑一次，
   /// 此前两边同时 bind 9979，后到的一边直接报端口占用。
-  static Future<int> ensureStarted(String rootPath) {
-    _rootPath = rootPath;
+  static Future<int> ensureStarted(String rootPath) =>
+      ensureStartedRoots([rootPath]);
+
+  static Future<int> ensureStartedRoots(List<String> rootPaths) {
+    _rootPaths = rootPaths;
     return _starting ??= _ensure().whenComplete(() => _starting = null);
   }
 
@@ -769,14 +952,12 @@ class LocalResourceServer {
         // 现扫现生成放 isolate，不在请求处理里同步整树扫描；
         // scanError 时只下发扫到的站点，删站保护在载入侧
         // （scanError 禁止清理未扫到的已装站）。
-        final rootPath = _rootPath;
+        final rootPaths = _rootPaths;
         List<SmartLoadSite> sites;
         try {
-          sites = await Isolate.run(
-            () => scanLocalResourceSites(Directory(rootPath)),
-          );
+          sites = await Isolate.run(() => scanCandyRoots(rootPaths).sites);
         } catch (_) {
-          sites = scanLocalResourceSites(Directory(rootPath));
+          sites = scanCandyRoots(rootPaths).sites;
         }
         // 相对 api 带令牌：按 config 地址解析出的
         // /local/py/甲.py 不继承 config 的 ?token=，
@@ -805,27 +986,32 @@ class LocalResourceServer {
                 !segment.contains('/') &&
                 !segment.contains('\\'),
           )) {
-        final file = File(
-          path_lib.joinAll([_rootPath, ...segments.sublist(1)]),
-        );
-        // 符号链接先 resolve 再判定：py/ 里放指向目录外的链接
-        // 不能把任意文件读出来。判定用 path 包 isWithin 按
+        // 双目录逐个找（主目录优先）：同名相对路径以主
+        // 目录为准，与合并扫描去重口径一致；符号链接先
+        // resolve 再判定，py/ 里放指向目录外的链接不能
+        // 把任意文件读出来。判定用 path 包 isWithin 按
         // 平台分隔符/大小写口径比，旧 startsWith 拼 '/' 在
         // Windows 上恒不匹配、文件请求恒 404。
-        final String resolvedDir;
-        final String resolvedFile;
-        try {
-          resolvedDir = await Directory(
-            path_lib.join(_rootPath, segments[1]),
-          ).resolveSymbolicLinks();
-          resolvedFile = await file.resolveSymbolicLinks();
-        } catch (_) {
-          response.statusCode = HttpStatus.notFound;
-          await response.close();
-          return;
+        String? resolvedFile;
+        for (final rootPath in _rootPaths) {
+          final file = File(
+            path_lib.joinAll([rootPath, ...segments.sublist(1)]),
+          );
+          try {
+            final resolvedDir = await Directory(
+              path_lib.join(rootPath, segments[1]),
+            ).resolveSymbolicLinks();
+            final candidate = await file.resolveSymbolicLinks();
+            if (path_lib.isWithin(resolvedDir, candidate) &&
+                await File(candidate).exists()) {
+              resolvedFile = candidate;
+              break;
+            }
+          } catch (_) {
+            continue;
+          }
         }
-        if (!path_lib.isWithin(resolvedDir, resolvedFile) ||
-            !await File(resolvedFile).exists()) {
+        if (resolvedFile == null) {
           response.statusCode = HttpStatus.notFound;
           await response.close();
           return;
