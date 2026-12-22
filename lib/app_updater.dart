@@ -617,7 +617,7 @@ $tempLog = Join-Path $env:TEMP 'candy-update.log'
 function Log($msg) {
   $line = "{0} {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg
   foreach ($path in @($LogPath, $tempLog)) {
-    if ($path) { try { Add-Content -Path $path -Value $line } catch {} }
+    if ($path) { try { Add-Content -Path $path -Value $line -Encoding UTF8 } catch {} }
   }
 }
 function Write-Result($status, $exitCode, $reason, $versionAfter) {
