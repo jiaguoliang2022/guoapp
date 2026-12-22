@@ -426,8 +426,7 @@ class UpdateStateStore {
   File get resultFile => File('${directory.path}/candy-update-result.json');
   File get failedFile => File('${directory.path}/candy-update-failed.json');
   File get logFile => File('${directory.path}/candy-update.log');
-  File get tempLogFile =>
-      File('${Directory.systemTemp.path}/candy-update.log');
+  File get tempLogFile => File('${Directory.systemTemp.path}/candy-update.log');
 
   static Future<UpdateStateStore> open() async {
     final support = await getApplicationSupportDirectory();
@@ -437,8 +436,7 @@ class UpdateStateStore {
   }
 
   Future<void> appendLog(String message) async {
-    final line =
-        '${DateTime.now().toIso8601String()} $message\n';
+    final line = '${DateTime.now().toIso8601String()} $message\n';
     for (final file in [logFile, tempLogFile, ..._extraLogFiles]) {
       try {
         await file.writeAsString(line, mode: FileMode.append);
@@ -485,10 +483,13 @@ class UpdateStateStore {
   Future<bool> helperAlive() async {
     try {
       if (!await logFile.exists()) return false;
-      final log = await logFile.readAsString();
+      final log = await logFile.readAsString(
+        encoding: const Utf8Codec(allowMalformed: true),
+      );
       final marker = log.lastIndexOf('main start update');
-      return (marker < 0 ? log : log.substring(marker))
-          .contains('helper start');
+      return (marker < 0 ? log : log.substring(marker)).contains(
+        'helper start',
+      );
     } catch (_) {
       return false;
     }
@@ -497,7 +498,11 @@ class UpdateStateStore {
   Future<String> failedVersion() async {
     try {
       if (!await failedFile.exists()) return '';
-      final decoded = jsonDecode(await failedFile.readAsString());
+      final decoded = jsonDecode(
+        await failedFile.readAsString(
+          encoding: const Utf8Codec(allowMalformed: true),
+        ),
+      );
       return decoded is Map ? '${decoded['targetVersion'] ?? ''}' : '';
     } catch (_) {
       return '';
@@ -511,7 +516,11 @@ class UpdateStateStore {
       if (!await pendingFile.exists()) return null;
       final Object? decoded;
       try {
-        decoded = jsonDecode(await pendingFile.readAsString());
+        decoded = jsonDecode(
+          await pendingFile.readAsString(
+            encoding: const Utf8Codec(allowMalformed: true),
+          ),
+        );
       } catch (_) {
         await pendingFile.delete().catchError((_) => pendingFile);
         return PendingUpdateFailure(
@@ -525,8 +534,7 @@ class UpdateStateStore {
       final target = '${decoded['targetVersion'] ?? ''}';
       final downloadUrl = '${decoded['downloadUrl'] ?? ''}';
       await pendingFile.delete().catchError((_) => pendingFile);
-      if (target.isEmpty ||
-          compareUpdateBuilds(currentVersion, target) >= 0) {
+      if (target.isEmpty || compareUpdateBuilds(currentVersion, target) >= 0) {
         for (final file in [resultFile, failedFile]) {
           try {
             if (await file.exists()) await file.delete();
@@ -538,7 +546,11 @@ class UpdateStateStore {
       var reason = tr('升级助手未完成安装');
       try {
         if (await resultFile.exists()) {
-          final result = jsonDecode(await resultFile.readAsString());
+          final result = jsonDecode(
+            await resultFile.readAsString(
+              encoding: const Utf8Codec(allowMalformed: true),
+            ),
+          );
           if (result is Map && '${result['reason'] ?? ''}'.isNotEmpty) {
             reason = '${result['reason']}';
             final exit = result['exitCode'];
@@ -563,8 +575,14 @@ class UpdateStateStore {
 
   Future<String> readLog() async {
     try {
-      if (await logFile.exists()) return await logFile.readAsString();
-      if (await tempLogFile.exists()) return await tempLogFile.readAsString();
+      if (await logFile.exists())
+        return await logFile.readAsString(
+          encoding: const Utf8Codec(allowMalformed: true),
+        );
+      if (await tempLogFile.exists())
+        return await tempLogFile.readAsString(
+          encoding: const Utf8Codec(allowMalformed: true),
+        );
     } catch (_) {}
     return '';
   }
@@ -691,7 +709,8 @@ try {
 $versionAfter = Exe-Build $Exe
 $targetBuild = -1
 if ($TargetVersion -match '\+(\d+)') { $targetBuild = [int]$Matches[1] }
-if (-not $reason -and $targetBuild -ge 0 -and $versionAfter -ge 0 -and $versionAfter -lt $targetBuild) {
+if (-not $reason -and $versionAfter -lt 0) { $reason = 'cannot read exe version after install' }
+if (-not $reason -and $targetBuild -ge 0 -and $versionAfter -lt $targetBuild) {
   $reason = "version not upgraded (exe build $versionAfter, target $targetBuild)"
 }
 if ($reason) {

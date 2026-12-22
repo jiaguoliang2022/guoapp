@@ -539,6 +539,7 @@ jobs:
         run: if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup --no-progress -y }
       - run: python scripts/build_windows.py
       - name: Windows update helper smoke
+        timeout-minutes: 10
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -560,6 +561,7 @@ jobs:
           if ($r.status -ne 'success') { throw "helper smoke failed: $($r.reason) exit=$($r.exitCode)" }
           Get-Process | Where-Object { $_.Path -eq $exe.FullName } | Stop-Process -Force -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: windows
           path: dist/windows/*

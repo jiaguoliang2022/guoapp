@@ -89,29 +89,25 @@ List<DramaContextAction> dramaContextActions(
         () => quickFollow(context, store, drama),
       ),
     if (canDownload)
-      DramaContextAction(
-        tr('下载全部剧集'),
-        Icons.download_rounded,
-        () async {
-          final messenger = ScaffoldMessenger.of(context);
-          messenger
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(content: Text(tr('正在加入下载《{0}》…', [drama.title]))),
-            );
-          final outcome = await downloadWholeDramas(
-            AppScope.of(context).repository,
-            store,
-            [drama],
+      DramaContextAction(tr('下载全部剧集'), Icons.download_rounded, () async {
+        final messenger = ScaffoldMessenger.of(context);
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(tr('正在加入下载《{0}》…', [drama.title]))),
           );
-          if (!context.mounted) return;
-          messenger
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(content: Text(wholeDramaDownloadMessage(outcome))),
-            );
-        },
-      ),
+        final outcome = await downloadWholeDramas(
+          AppScope.of(context).repository,
+          store,
+          [drama],
+        );
+        if (!context.mounted) return;
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(wholeDramaDownloadMessage(outcome))),
+          );
+      }),
   ];
 }
 
@@ -228,8 +224,19 @@ class _PosterButtonState extends State<_PosterButton> {
     return KeyEventResult.ignored;
   }
 
+  bool _syncScheduled = false;
+
+  /// 自愈：子树重挂（入场动画撤包装等）后 _focused 归零但
+  /// 焦点节点仍持焦，onFocusChange 不补发——按节点真实
+  /// 焦点校正（同 FocusRing 口径），白边不丢。
   void _highlightChanged() {
-    if (_focused && mounted) setState(() {});
+    if (!mounted) return;
+    final focused = _cardNode.hasFocus;
+    if (focused != _focused) {
+      setState(() => _focused = focused);
+    } else if (_focused) {
+      setState(() {});
+    }
   }
 
   bool _hovered = false;
@@ -247,6 +254,14 @@ class _PosterButtonState extends State<_PosterButton> {
     final showFollow = remote && _followEnabled;
     // 钮聚焦时卡高亮保持：InkWell 的 onFocusChange 认后代
     // 焦点（_focused 不掉），再并上钮自身状态双保险。
+    if (_cardNode.hasFocus != _focused && !_syncScheduled) {
+      _syncScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _syncScheduled = false;
+        _highlightChanged();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
     final visible = focusVisible(_focused || _followFocused);
     // 胶囊常驻挂载、只切透明度：卡/钮任一聚焦才显形，
     // 卸载重挂会销毁钮节点丢焦（同 FocusRing 常驻口径）。

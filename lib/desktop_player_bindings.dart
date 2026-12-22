@@ -85,6 +85,13 @@ class PlayerKeyBinding {
     LogicalKeyboardKey.mediaPause,
     LogicalKeyboardKey.mediaTrackNext,
     LogicalKeyboardKey.mediaTrackPrevious,
+    // PC 照 TV 播放面方向键走段表、Enter=确认，自定义绑上去是死键，禁绑。
+    LogicalKeyboardKey.arrowLeft,
+    LogicalKeyboardKey.arrowRight,
+    LogicalKeyboardKey.arrowUp,
+    LogicalKeyboardKey.arrowDown,
+    LogicalKeyboardKey.enter,
+    LogicalKeyboardKey.numpadEnter,
   };
 
   bool get assignable =>
@@ -236,7 +243,7 @@ const _defaults = <PlayerInputAction, List<PlayerInputBinding?>>{
   ],
   PlayerInputAction.fullscreen: [
     PlayerInputBinding.key(PlayerKeyBinding(LogicalKeyboardKey.f11)),
-    PlayerInputBinding.key(PlayerKeyBinding(LogicalKeyboardKey.enter)),
+    PlayerInputBinding.key(PlayerKeyBinding(LogicalKeyboardKey.keyF)),
   ],
   // [ ] 调倍速、D 开关弹幕（主流播放器习惯）；F 全屏走
   // resolveKey 的兜底（全屏两槽已被 F11/Enter 占满，见下）。
@@ -261,6 +268,8 @@ const _lateDefaultActions = {
   PlayerInputAction.speedUp,
   PlayerInputAction.speedDown,
   PlayerInputAction.danmakuToggle,
+  // F 全屏是 306 后补默认（原 Enter），老自定义 F 优先。
+  PlayerInputAction.fullscreen,
 };
 
 List<PlayerInputBinding?> _defaultSlots(PlayerInputAction action) =>

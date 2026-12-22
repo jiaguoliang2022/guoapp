@@ -2172,7 +2172,23 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     }
     if (_arrows.contains(key)) {
       // Ctrl/Alt/Win+方向键不抢（老板键/系统快捷键不冲突）。
-      return modified ? KeyEventResult.ignored : null;
+      if (modified) return KeyEventResult.ignored;
+      // PC 播控隐藏时 ↑↓ 调音量（快捷键表口径）；播控显时
+      // 方向键移焦，TV 上下呼菜单口径不变（本层仅 PC）。
+      if (!_visible &&
+          !layered &&
+          (key == LogicalKeyboardKey.arrowUp ||
+              key == LogicalKeyboardKey.arrowDown)) {
+        if (down || event is KeyRepeatEvent) {
+          _pcInputs.invoke(
+            key == LogicalKeyboardKey.arrowUp
+                ? PlayerInputAction.volumeUp
+                : PlayerInputAction.volumeDown,
+          );
+        }
+        return KeyEventResult.handled;
+      }
+      return null;
     }
     if (key == LogicalKeyboardKey.space && !layered && !modified) {
       // 用户把空格自定义给别的功能时尊重自定义，否则空格暂停
@@ -2854,9 +2870,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                           _session.player.state.volume == 0
                               ? Icons.volume_off_rounded
                               : Icons.volume_up_rounded,
-                          tr('音量 {0}%', [
-                            _session.player.state.volume.round(),
-                          ]),
+                          tr('音量 {0}%', [_session.player.state.volume.round()]),
                           () => _openMenu(_Menu.volume, origin: _volumeButton),
                           size: 48,
                         ),

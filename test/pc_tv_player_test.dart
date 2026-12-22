@@ -210,10 +210,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 700));
       expect(rig.player.seeks.last, const Duration(seconds: 30));
 
-      // 上键呼出播控不暂停。
+      // PC 播控隐藏时上键调音量（快捷键表口径），不呼播控不暂停。
+      rig.session.setVolume(80);
+      await tester.pump();
+      final volumeBefore = rig.player.state.volume;
       await _key(tester, LogicalKeyboardKey.arrowUp);
       await _settle(tester);
-      expect(_controlsVisible(tester), isTrue);
+      expect(rig.player.state.volume, greaterThan(volumeBefore));
+      expect(_controlsVisible(tester), isFalse);
       expect(rig.session.paused, isFalse);
       await _finish(tester, rig);
     },

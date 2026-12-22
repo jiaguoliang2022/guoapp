@@ -119,7 +119,7 @@ enum _Zone { top, left, seasons, lines, order, ranges, grid, bottom, status }
 
 /// 各区钮稳定 id：条件钮异步插入/消失（剧评预探、下载就绪、
 /// 更新已读）时焦点认 id 不认下标，同一焦点环不换标签。
-enum _TopId { back, switchSource, related, reviews, other }
+enum _TopId { back, switchSource, related, reviews, other, reserve, refresh }
 
 enum _LeftId { follow, update, description }
 
@@ -180,6 +180,9 @@ class TelevisionDetail extends StatefulWidget {
     this.onDownload,
     this.onSwitchSource,
     this.onRelated,
+    this.onReserve,
+    this.reserveLabel,
+    this.onRefresh,
   });
   final DramaDetails details;
   final LocalStore store;
@@ -203,6 +206,9 @@ class TelevisionDetail extends StatefulWidget {
   final VoidCallback? onReviews;
   final VoidCallback? onSwitchSource;
   final VoidCallback? onRelated;
+  final VoidCallback? onReserve;
+  final String? reserveLabel;
+  final VoidCallback? onRefresh;
 
   /// 底栏下载钮=下载选集入口；null（无下载能力/集数未就绪）时
   /// 隐藏下载钮，立即播放整宽。
@@ -314,6 +320,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     if (widget.onRelated != null) _TopId.related,
     if (widget.onReviews != null) _TopId.reviews,
     if (widget.onOtherFollows != null) _TopId.other,
+    if (widget.onReserve != null) _TopId.reserve,
+    if (widget.onRefresh != null) _TopId.refresh,
   ];
 
   List<_LeftId> get _leftIds => [
@@ -380,8 +388,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   /// 当前区间内展示偏移对应的绝对集下标。
-  int _indexAt(int offset) =>
-      _reversed ? _end - 1 - offset : _start + offset;
+  int _indexAt(int offset) => _reversed ? _end - 1 - offset : _start + offset;
 
   /// 当前区间在展示顺序中的位置（倒序末组在前）。
   int get _rangePosition => _reversed ? _rangeCount - 1 - _range : _range;
@@ -558,17 +565,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   /// 游标快照：长按步进无变化（到边缘）时停定时器空转。
-  Object get _cursorSnapshot => (
-    _zone,
-    _topId,
-    _leftId,
-    _bottomId,
-    _season,
-    _line,
-    _range,
-    _cell,
-    _top,
-  );
+  Object get _cursorSnapshot =>
+      (_zone, _topId, _leftId, _bottomId, _season, _line, _range, _cell, _top);
 
   KeyEventResult _onKey(KeyEvent event) {
     final key = event.logicalKey;
@@ -679,9 +677,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       if (left) {
         _enterLeft();
       } else if (up) {
-        _zone = _seasoned && _zone != _Zone.seasons
-            ? _Zone.seasons
-            : _Zone.top;
+        _zone = _seasoned && _zone != _Zone.seasons ? _Zone.seasons : _Zone.top;
         if (_zone == _Zone.top) _topId = _firstFuncOrBack;
       } else if (down) {
         if (_episodes.isEmpty && _focusStatus()) {
@@ -740,8 +736,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             _zone = _Zone.left;
             _leftId = _leftIds.last;
           } else {
-            _bottomId =
-                ids[(index + (left ? -1 : 1)).clamp(0, ids.length - 1)];
+            _bottomId = ids[(index + (left ? -1 : 1)).clamp(0, ids.length - 1)];
           }
         } else if (up) {
           if (_bottomId == _BottomId.download) {
@@ -778,8 +773,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     return (true, true);
   }
 
-  _TopId get _firstFuncOrBack =>
-      _topIds.length > 1 ? _topIds[1] : _TopId.back;
+  _TopId get _firstFuncOrBack => _topIds.length > 1 ? _topIds[1] : _TopId.back;
 
   void _enterBottom(_BottomId id) {
     _zone = _Zone.bottom;
@@ -808,9 +802,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       }
       return (true, true);
     }
-    _enter(
-      _availableRight.contains(_rightZone) ? _rightZone : _Zone.grid,
-    );
+    _enter(_availableRight.contains(_rightZone) ? _rightZone : _Zone.grid);
     return (true, true);
   }
 
@@ -988,6 +980,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             widget.onReviews?.call();
           case _TopId.other:
             widget.onOtherFollows?.call();
+          case _TopId.reserve:
+            widget.onReserve?.call();
+          case _TopId.refresh:
+            widget.onRefresh?.call();
         }
       case _Zone.left:
         switch (_leftId) {
@@ -1242,10 +1238,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                                         padding: const EdgeInsets.only(
                                           right: 20,
                                         ),
-                                        child: _leftColumn(
-                                          bodyHeight,
-                                          metrics,
-                                        ),
+                                        child: _leftColumn(bodyHeight, metrics),
                                       ),
                                     ),
                                     const DecoratedBox(
@@ -1392,6 +1385,14 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         (_TopId.reviews, Icons.mode_comment_outlined, tr('剧评')),
       if (widget.onOtherFollows != null)
         (_TopId.other, Icons.group_add_outlined, tr('为其他用户追剧')),
+      if (widget.onReserve != null)
+        (
+          _TopId.reserve,
+          Icons.calendar_month_rounded,
+          widget.reserveLabel ?? tr('预约下一季'),
+        ),
+      if (widget.onRefresh != null)
+        (_TopId.refresh, Icons.refresh_rounded, tr('更新剧集信息')),
     ];
     final circle = metrics.compact ? 42.0 : 48.0;
     return Row(
@@ -1756,9 +1757,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         focused: focused,
         scale: 1.06,
         color: followed ? _red.withValues(alpha: .2) : V3.glassCard,
-        idleBorder: followed
-            ? _red.withValues(alpha: .6)
-            : V3.glassCardBorder,
+        idleBorder: followed ? _red.withValues(alpha: .6) : V3.glassCardBorder,
         radius: 999,
         height: metrics.compact ? 38 : 42,
         padding: 18,
@@ -1799,11 +1798,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           mainAxisSize: MainAxisSize.min,
           spacing: 7,
           children: [
-            const Icon(
-              Icons.done_all_rounded,
-              size: 17,
-              color: Colors.white,
-            ),
+            const Icon(Icons.done_all_rounded, size: 17, color: Colors.white),
             Flexible(
               child: Text(
                 _updateInfo.label,
@@ -1824,8 +1819,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   Widget _descriptionCard(_Metrics metrics) {
     final description = _details.drama.description;
     if (description.isEmpty) return const SizedBox.shrink();
-    final focused =
-        _zoneFocused(_Zone.left) && _leftId == _LeftId.description;
+    final focused = _zoneFocused(_Zone.left) && _leftId == _LeftId.description;
     return GestureDetector(
       onTap: () => _tapLeft(_LeftId.description),
       child: AnimatedScale(
@@ -1861,44 +1855,41 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                               alignment: Alignment.topLeft,
                               child: ValueListenableBuilder(
                                 valueListenable: contentTranslation.active,
-                                builder: (_, translating, _) =>
-                                    TranslatedText(
-                                      description,
-                                      builder: (translation) => lines >= 2
-                                          ? Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(
-                                                  description,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: style,
-                                                ),
-                                                Text(
-                                                  translation,
-                                                  maxLines: lines - 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: style,
-                                                ),
-                                              ],
-                                            )
-                                          : Text(
+                                builder: (_, translating, _) => TranslatedText(
+                                  description,
+                                  builder: (translation) => lines >= 2
+                                      ? Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
                                               description,
-                                              maxLines: lines,
+                                              maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: style,
                                             ),
-                                      placeholder: Text(
-                                        description,
-                                        maxLines: lines,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: style,
-                                      ),
-                                    ),
+                                            Text(
+                                              translation,
+                                              maxLines: lines - 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: style,
+                                            ),
+                                          ],
+                                        )
+                                      : Text(
+                                          description,
+                                          maxLines: lines,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: style,
+                                        ),
+                                  placeholder: Text(
+                                    description,
+                                    maxLines: lines,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: style,
+                                  ),
+                                ),
                               ),
                             ),
                     ),
@@ -2039,11 +2030,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             Row(
               spacing: 9,
               children: [
-                const Icon(
-                  Icons.diamond_rounded,
-                  size: 17,
-                  color: _red,
-                ),
+                const Icon(Icons.diamond_rounded, size: 17, color: _red),
                 Text(
                   tr('系列多季'),
                   style: _text(18, 24, Colors.white, FontWeight.w800),
@@ -2070,10 +2057,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                   ),
                 ),
                 const Spacer(),
-                Text(
-                  tr('快速切季'),
-                  style: _text(13, 18, V3.textTertiary),
-                ),
+                Text(tr('快速切季'), style: _text(13, 18, V3.textTertiary)),
               ],
             ),
             SizedBox(height: metrics.compact ? 8 : 10),
@@ -2093,8 +2077,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           builder: (context) {
                             final current =
                                 season.drama.id == _details.drama.id;
-                            final focused =
-                                focusedRow && _seasonIndex == index;
+                            final focused = focusedRow && _seasonIndex == index;
                             final subtitle = current
                                 ? tr('正在浏览')
                                 : season.upcoming
@@ -2104,9 +2087,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                               focused: focused,
                               scale: 1.04,
                               color: current ? _red : V3.glassCard,
-                              idleBorder: current
-                                  ? null
-                                  : V3.glassCardBorder,
+                              idleBorder: current ? null : V3.glassCardBorder,
                               radius: 16,
                               height: cardHeight,
                               width: cardWidth,
@@ -2137,15 +2118,15 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                                             color: Colors.white.withValues(
                                               alpha: .28,
                                             ),
-                                            borderRadius:
-                                                BorderRadius.circular(6),
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
                                           ),
                                           child: Padding(
-                                            padding:
-                                                const EdgeInsets.symmetric(
-                                                  horizontal: 6,
-                                                  vertical: 1,
-                                                ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 1,
+                                            ),
                                             child: Text(
                                               tr('当前'),
                                               style: _text(
@@ -2167,9 +2148,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                                       13,
                                       17,
                                       current
-                                          ? Colors.white.withValues(
-                                              alpha: .88,
-                                            )
+                                          ? Colors.white.withValues(alpha: .88)
                                           : V3.textTertiary,
                                     ),
                                   ),
@@ -2343,11 +2322,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             style: _text(13, 18, V3.textTertiary),
           ),
           const Spacer(),
-          arrow(
-            Icons.chevron_right_rounded,
-            position < _rangeCount - 1,
-            1,
-          ),
+          arrow(Icons.chevron_right_rounded, position < _rangeCount - 1, 1),
         ],
       ),
     );
@@ -2380,56 +2355,56 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         if (next != _top) setState(() => _top = next);
       },
       child: ClipRect(
-      clipper: const _BleedClip(),
-      child: TweenAnimationBuilder<double>(
-        key: ValueKey((_details.drama.id, _range)),
-        tween: Tween(end: _top.toDouble()),
-        duration: _motionDuration,
-        curve: Curves.easeOut,
-        builder: (context, offset, _) => Stack(
-          clipBehavior: Clip.none,
-          children: [
-            for (
-              var row = math.max(0, offset.floor() - 1);
-              row < math.min(_rows, offset.ceil() + _visibleRows + 2);
-              row++
-            )
-              Positioned(
-                left: 0,
-                right: 0,
-                top: (row - offset) * (_cellHeight + _rowGap),
-                height: _cellHeight,
-                child: Opacity(
-                  opacity: _rowOpacity(row - offset),
-                  child: Row(
-                    spacing: _columnGap,
-                    children: [
-                      for (var column = 0; column < _columns; column++)
-                        Expanded(
-                          child: switch (row * _columns + column) {
-                            final offset when offset < _end - _start =>
-                              _EpisodeTile(
-                                episode: _episodes[_indexAt(offset)],
-                                height: _cellHeight,
-                                focused:
-                                    focusedRow && _cell == _indexAt(offset),
-                                current: _indexAt(offset) == current,
-                                watched:
-                                    current != null &&
-                                    _indexAt(offset) < current,
-                                onTap: () =>
-                                    _tapRight(_Zone.grid, _indexAt(offset)),
-                              ),
-                            _ => const SizedBox.shrink(),
-                          },
-                        ),
-                    ],
+        clipper: const _BleedClip(),
+        child: TweenAnimationBuilder<double>(
+          key: ValueKey((_details.drama.id, _range)),
+          tween: Tween(end: _top.toDouble()),
+          duration: _motionDuration,
+          curve: Curves.easeOut,
+          builder: (context, offset, _) => Stack(
+            clipBehavior: Clip.none,
+            children: [
+              for (
+                var row = math.max(0, offset.floor() - 1);
+                row < math.min(_rows, offset.ceil() + _visibleRows + 2);
+                row++
+              )
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: (row - offset) * (_cellHeight + _rowGap),
+                  height: _cellHeight,
+                  child: Opacity(
+                    opacity: _rowOpacity(row - offset),
+                    child: Row(
+                      spacing: _columnGap,
+                      children: [
+                        for (var column = 0; column < _columns; column++)
+                          Expanded(
+                            child: switch (row * _columns + column) {
+                              final offset when offset < _end - _start =>
+                                _EpisodeTile(
+                                  episode: _episodes[_indexAt(offset)],
+                                  height: _cellHeight,
+                                  focused:
+                                      focusedRow && _cell == _indexAt(offset),
+                                  current: _indexAt(offset) == current,
+                                  watched:
+                                      current != null &&
+                                      _indexAt(offset) < current,
+                                  onTap: () =>
+                                      _tapRight(_Zone.grid, _indexAt(offset)),
+                                ),
+                              _ => const SizedBox.shrink(),
+                            },
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
-      ),
       ),
     );
   }

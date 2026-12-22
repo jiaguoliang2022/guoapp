@@ -36,7 +36,7 @@ void main() {
     expect(defaults.labels(PlayerInputAction.volumeUp), ['↑', '滚轮向上']);
     expect(defaults.labels(PlayerInputAction.volumeDown), ['↓', '滚轮向下']);
     expect(defaults.labels(PlayerInputAction.mute), ['M']);
-    expect(defaults.labels(PlayerInputAction.fullscreen), ['F11', 'Enter']);
+    expect(defaults.labels(PlayerInputAction.fullscreen), ['F11', 'F']);
 
     expect(
       defaults.resolveWheel(true, PlayerInputScope.video),
@@ -204,28 +204,29 @@ void main() {
     );
   });
 
-  test('all arrow directions can be assigned to any action', () {
-    final cleared = PlayerInputAction.values.fold(
-      defaults,
-      (current, action) =>
-          current.setSlot(action, 0, null).setSlot(action, 1, null),
-    );
-    for (final key in [
-      LogicalKeyboardKey.arrowUp,
-      LogicalKeyboardKey.arrowDown,
-      LogicalKeyboardKey.arrowLeft,
-      LogicalKeyboardKey.arrowRight,
-    ]) {
-      final binding = PlayerInputBinding.key(PlayerKeyBinding(key));
-      expect(binding.key!.assignable, isTrue);
-      for (final action in PlayerInputAction.values) {
+  test(
+    'arrow directions and Enter are reserved (TV segment table / confirm)',
+    () {
+      final cleared = PlayerInputAction.values.fold(
+        defaults,
+        (current, action) =>
+            current.setSlot(action, 0, null).setSlot(action, 1, null),
+      );
+      for (final key in [
+        LogicalKeyboardKey.arrowUp,
+        LogicalKeyboardKey.arrowDown,
+        LogicalKeyboardKey.arrowLeft,
+        LogicalKeyboardKey.arrowRight,
+      ]) {
+        final binding = PlayerInputBinding.key(PlayerKeyBinding(key));
+        expect(binding.key!.assignable, isFalse);
         final saved = DesktopPlayerBindings.fromJson(
-          cleared.setSlot(action, 0, binding).toJson(),
+          cleared.setSlot(PlayerInputAction.mute, 0, binding).toJson(),
         );
-        expect(saved.slots(action)[0], binding);
+        expect(saved.slots(PlayerInputAction.mute)[0], isNot(binding));
       }
-    }
-  });
+    },
+  );
 
   test('setting slots back to defaults restores isDefault', () {
     final changed = defaults.setSlot(PlayerInputAction.nextEpisode, 0, nextKey);
@@ -473,11 +474,15 @@ void main() {
       PlayerInputAction.nextEpisode,
     );
     // 用户改过全屏绑定后 F 不再兜底全屏。
-    final remapped = defaults.setSlot(
-      PlayerInputAction.fullscreen,
-      0,
-      const PlayerInputBinding.key(PlayerKeyBinding(LogicalKeyboardKey.keyG)),
-    );
+    final remapped = defaults
+        .setSlot(
+          PlayerInputAction.fullscreen,
+          0,
+          const PlayerInputBinding.key(
+            PlayerKeyBinding(LogicalKeyboardKey.keyG),
+          ),
+        )
+        .setSlot(PlayerInputAction.fullscreen, 1, null);
     expect(remapped.isCustomized(PlayerInputAction.fullscreen), isTrue);
     expect(
       remapped.resolveKey(
