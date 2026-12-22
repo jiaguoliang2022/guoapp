@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app_language.dart';
 import 'core_bridge.dart';
+import 'python_spider_host.dart';
 
 /// 应用内更新桥接：安卓下载好的安装包交给系统安装器，覆盖
 /// 安装完成后由 UpdateReceiver 尝试把新版本重新拉到前台（安卓
@@ -117,7 +118,18 @@ class AppUpdater {
   }
 
   /// 升级助手已拉起后关闭本进程，助手等它退出再装。
-  static void exitForUpdate() => exit(0);
+  /// exit 前先优雅关闭 Python worker：硬退出曾留孤儿
+  /// 子进程锁 python-runtime 文件，覆盖安装混版后
+  /// 运行时启动即退（307 根因修复）。关闭有界等待，
+  /// 超时也照常退出，不卡升级。
+  static Future<void> exitForUpdate() async {
+    try {
+      await DesktopPythonSpiderHost.disposeAll().timeout(
+        const Duration(seconds: 3),
+      );
+    } catch (_) {}
+    exit(0);
+  }
 
   static Future<void> restart() async => _channel.invokeMethod<void>('restart');
 
@@ -712,6 +724,41 @@ if ($TargetVersion -match '\+(\d+)') { $targetBuild = [int]$Matches[1] }
 if (-not $reason -and $versionAfter -lt 0) { $reason = 'cannot read exe version after install' }
 if (-not $reason -and $targetBuild -ge 0 -and $versionAfter -lt $targetBuild) {
   $reason = "version not upgraded (exe build $versionAfter, target $targetBuild)"
+}
+# 装完校验 python-runtime 关键文件，不只 exe 版本：子进程
+# 锁文件致覆盖混版时 exe 是新版、运行时残缺，旧校验放行
+# 后 Python 站全报运行时退出（307）。缺失明示失败原因，
+# 下次启动弹窗给手动覆盖安装入口。
+if (-not $reason) {
+  $runtimeDir = Join-Path $appDir 'python-runtime'
+  $runtimeChecks = @(
+    'python.exe', 'runtime-manifest.json',
+    'host\desktop_host.py', 'host\spider_runner.py', 'host\base\spider.py',
+    'Lib\os.py', 'Lib\encodings\__init__.py',
+    'Lib\site-packages\requests\__init__.py',
+    'Lib\site-packages\bs4\__init__.py',
+    'Lib\site-packages\Crypto\__init__.py',
+    'Lib\site-packages\pyquery\__init__.py',
+    'Lib\site-packages\lxml\__init__.py',
+    'Lib\site-packages\json5\__init__.py'
+  )
+  $runtimeMissing = @()
+  foreach ($rel in $runtimeChecks) {
+    $full = Join-Path $runtimeDir $rel
+    if (-not (Test-Path -LiteralPath $full) -or
+        (Get-Item -LiteralPath $full).Length -lt 10) {
+      $runtimeMissing += $rel
+    }
+  }
+  $pythonDll = Get-ChildItem -LiteralPath $runtimeDir -Filter 'python3*.dll' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^python3\d+\.dll$' -and $_.Length -ge 1MB }
+  if (-not $pythonDll) { $runtimeMissing += 'python3xx.dll' }
+  if ($runtimeMissing.Count -gt 0) {
+    $reason = "python runtime incomplete: $($runtimeMissing -join ', ')"
+    Log "runtime check failed missing=$($runtimeMissing -join ',')"
+  } else {
+    Log 'runtime check ok'
+  }
 }
 if ($reason) {
   Write-Result 'failed' $exitCode $reason $versionAfter

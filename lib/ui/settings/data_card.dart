@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
+import '../../python_spider_host.dart';
 import '../app_scope.dart';
 import '../users/password_dialog.dart';
 import '../widgets/focus_ring.dart';
@@ -211,7 +212,15 @@ class _DataCardState extends State<DataCard> {
       return;
     }
     navigator.pop();
-    if (leftover.isEmpty && !Platform.isIOS) exit(0);
+    if (leftover.isEmpty && !Platform.isIOS) {
+      // 退出前优雅关 Python 子进程，不留孤儿锁文件/重建数据。
+      try {
+        await DesktopPythonSpiderHost.disposeAll().timeout(
+          const Duration(seconds: 3),
+        );
+      } catch (_) {}
+      exit(0);
+    }
     if (!mounted) return;
     await showDialog<void>(
       context: context,
@@ -231,7 +240,14 @@ class _DataCardState extends State<DataCard> {
             if (!Platform.isIOS)
               FilledButton(
                 autofocus: true,
-                onPressed: () => exit(0),
+                onPressed: () async {
+                  try {
+                    await DesktopPythonSpiderHost.disposeAll().timeout(
+                      const Duration(seconds: 3),
+                    );
+                  } catch (_) {}
+                  exit(0);
+                },
                 child: Text(tr('退出应用')),
               ),
           ],

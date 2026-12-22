@@ -27,6 +27,15 @@ void main() {
     expect(script, contains('-Verb RunAs'));
   });
 
+  test('307 助手：装完校验 python-runtime 关键文件不只 exe 版本', () {
+    final script = windowsUpdateHelperScript();
+    expect(script, contains('python runtime incomplete'));
+    expect(script, contains(r'host\desktop_host.py'));
+    expect(script, contains(r'Lib\site-packages\requests\__init__.py'));
+    expect(script, contains('python3xx.dll'));
+    expect(script, contains('runtime check ok'));
+  });
+
   test('版本 build 比较与 Go 清单同口径', () {
     expect(compareUpdateBuilds('2.6.10+304', '2.6.11+305'), lessThan(0));
     expect(compareUpdateBuilds('2.6.12+306', '2.6.11+305'), greaterThan(0));

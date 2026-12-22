@@ -4,6 +4,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'app_language.dart';
+import 'diary_service.dart';
 
 /// PC Python 爬虫子进程宿主。
 ///
@@ -18,21 +19,56 @@ import 'app_language.dart';
 ///
 /// 安全：.py 是任意代码，PC 子进程以当前用户权限运行。
 
+/// 失败分型：UI 明示与重试判定都按型走，不再一律
+/// 「Python 运行时已退出，请重试」让用户猜。
+enum PythonHostFailureKind {
+  /// 一般失败（脚本抛错、超时、熔断、队列满等）。
+  generic,
+
+  /// 运行时损坏：启动即退、握手/ping 失败、关键文件缺失。
+  /// 给重装引导，读操作重试一次仍失败才报此型。
+  runtimeBroken,
+
+  /// 执行中进程退出：脚本崩溃（os._exit/段错误等），带站名。
+  scriptCrash,
+}
+
 class PythonSpiderHostFailure implements Exception {
-  const PythonSpiderHostFailure(this.message);
+  const PythonSpiderHostFailure(
+    this.message, {
+    this.kind = PythonHostFailureKind.generic,
+    this.exitCode,
+    this.processExited = false,
+  });
   final String message;
+  final PythonHostFailureKind kind;
+
+  /// 进程退出码（进程退出类失败才有；被信号杀为负数）。
+  final int? exitCode;
+
+  /// 失败原因是 worker 进程退出：幂等读操作可自动重拉重试一次。
+  final bool processExited;
   @override
   String toString() => message;
 }
 
 /// 内置运行时定位结果：解释器 + 宿主脚本。
 class PythonRuntimeLocation {
-  const PythonRuntimeLocation(this.executable, this.hostScript, this.bundled);
+  const PythonRuntimeLocation(
+    this.executable,
+    this.hostScript,
+    this.bundled, {
+    this.root = '',
+  });
   final String executable;
   final String hostScript;
 
   /// true=随包内置离线运行时；false=系统 Python（开发兜底）。
   final bool bundled;
+
+  /// 运行时根目录（python-runtime/），完整性校验用；
+  /// 开发兜底为空，不校验。
+  final String root;
 }
 
 bool get isDesktopPlatform =>
@@ -67,6 +103,7 @@ List<String> pythonRuntimeCandidates({String? exeDir, Abi? abi}) {
 }
 
 PythonRuntimeLocation? locatePythonRuntime({List<String>? candidates}) {
+  PythonRuntimeLocation? firstFound;
   for (final root in candidates ?? pythonRuntimeCandidates()) {
     final host = File('$root/host/desktop_host.py');
     if (!host.existsSync()) continue;
@@ -77,10 +114,22 @@ PythonRuntimeLocation? locatePythonRuntime({List<String>? candidates}) {
       '$root/python',
     ]) {
       if (File(exe).existsSync()) {
-        return PythonRuntimeLocation(exe, host.path, true);
+        final location = PythonRuntimeLocation(
+          exe,
+          host.path,
+          true,
+          root: root,
+        );
+        // 升级混版/锁文件可能让先命中的一份残缺（如 exe 旁旧
+        // 目录），完整的一份优先；全残缺时返回第一份，让诊断
+        // 与报错能指出缺什么，而不是假装没装运行时。
+        if (pythonRuntimeMissingFiles(location).isEmpty) return location;
+        firstFound ??= location;
+        break;
       }
     }
   }
+  if (firstFound != null) return firstFound;
   // 开发兜底：系统 Python + 仓库共享源码（CANDY_PYTHON_HOST 指定
   // desktop_host.py 路径）。正式包不应走到这里，缺内置运行时
   // 应明确报错重装，而不是悄悄用系统环境（依赖版本不可控）。
@@ -93,6 +142,151 @@ PythonRuntimeLocation? locatePythonRuntime({List<String>? candidates}) {
     );
   }
   return null;
+}
+
+/// 运行时关键文件完整性校验：升级混版（旧进程锁文件致新文件
+/// 没覆盖上）时解释器在、dll/标准库/依赖残缺，进程启动即退，
+/// 此前无任何校验只报「已退出」。清单以
+/// scripts/build_python_runtime.py 实际产物结构为准
+/// （PBS install_only：Windows python.exe+python3xx.dll+Lib/，
+/// Unix bin/python3+lib/libpython+lib/python3.x/，共同
+/// host/ 共享源码+runtime-manifest.json+预装依赖）。
+/// 返回缺失/过小的相对路径清单，空=完整。开发兜底
+/// （非 bundled）不校验。
+List<String> pythonRuntimeMissingFiles(PythonRuntimeLocation location) {
+  if (!location.bundled || location.root.isEmpty) return const [];
+  final root = location.root;
+  final missing = <String>[];
+  void check(String relative, int minBytes) {
+    try {
+      final file = File('$root/$relative');
+      if (!file.existsSync() || file.lengthSync() < minBytes) {
+        missing.add(relative);
+      }
+    } catch (_) {
+      missing.add(relative);
+    }
+  }
+
+  bool anyFile(String dir, bool Function(String name) match, int minBytes) {
+    try {
+      for (final entry in Directory('$root/$dir').listSync()) {
+        if (entry is! File) continue;
+        final name = entry.uri.pathSegments.last;
+        if (match(name) && entry.lengthSync() >= minBytes) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  // 宿主共享源码与清单（三平台共同）。
+  check('host/desktop_host.py', 100);
+  check('host/spider_runner.py', 100);
+  check('host/base/spider.py', 100);
+  check('runtime-manifest.json', 10);
+  final deps = ['requests', 'bs4', 'Crypto', 'pyquery', 'lxml', 'json5'];
+  if (location.executable.toLowerCase().endsWith('.exe')) {
+    // Windows：解释器本体小、真身在 python3xx.dll（数 MB）。
+    check('python.exe', 10 * 1024);
+    if (!anyFile(
+      '',
+      (name) =>
+          RegExp(r'^python3\d+\.dll$', caseSensitive: false).hasMatch(name),
+      1024 * 1024,
+    )) {
+      missing.add('python3xx.dll');
+    }
+    check('Lib/os.py', 100);
+    check('Lib/encodings/__init__.py', 10);
+    for (final dep in deps) {
+      check('Lib/site-packages/$dep/__init__.py', 10);
+    }
+  } else {
+    // Unix：bin/python3 可能是软链，lengthSync 跟随到真身。
+    try {
+      final exe = File(location.executable);
+      if (!exe.existsSync() || exe.lengthSync() < 10 * 1024) {
+        missing.add('bin/python3');
+      }
+    } catch (_) {
+      missing.add('bin/python3');
+    }
+    if (!anyFile('lib', (name) => name.startsWith('libpython3'), 1024 * 1024)) {
+      missing.add('lib/libpython3.*');
+    }
+    // 标准库目录名随 Python 小版本（python3.12），动态找。
+    String? stdlib;
+    try {
+      for (final entry in Directory('$root/lib').listSync()) {
+        if (entry is! Directory) continue;
+        final name = entry.uri.pathSegments
+            .where((segment) => segment.isNotEmpty)
+            .last;
+        if (RegExp(r'^python3\.\d+$').hasMatch(name)) {
+          stdlib = name;
+          break;
+        }
+      }
+    } catch (_) {}
+    if (stdlib == null) {
+      missing.add('lib/python3.x/');
+    } else {
+      check('lib/$stdlib/os.py', 100);
+      check('lib/$stdlib/encodings/__init__.py', 10);
+      for (final dep in deps) {
+        check('lib/$stdlib/site-packages/$dep/__init__.py', 10);
+      }
+    }
+  }
+  return missing;
+}
+
+/// 最近一次 worker 进程退出记录（诊断页用）：退出码、阶段、
+/// 站名、stderr 尾巴。stderr 只留尾巴并限长，展示/导出前
+/// 由诊断层脱敏。
+class PythonWorkerExitRecord {
+  const PythonWorkerExitRecord({
+    required this.exitCode,
+    required this.phase,
+    required this.siteName,
+    required this.stderrTail,
+    required this.at,
+  });
+
+  /// 退出码；未知（stdout 先断且等不到退出码）为 null。
+  final int? exitCode;
+
+  /// startup=启动即退（运行时损坏嫌疑）；running=执行中退
+  /// （脚本崩溃）；idle=空闲时退；killed=我方主动杀
+  /// （超时/dispose，不算崩溃）。
+  final String phase;
+  final String siteName;
+  final String stderrTail;
+  final DateTime at;
+}
+
+/// 诊断页 Python 运行时状态快照。
+class PythonRuntimeDiagnostics {
+  const PythonRuntimeDiagnostics({
+    required this.found,
+    required this.bundled,
+    required this.missingFiles,
+    required this.runningWorkers,
+    required this.lastExit,
+  });
+
+  /// 是否定位到运行时（内置或开发兜底）。
+  final bool found;
+  final bool bundled;
+
+  /// 关键文件缺失清单，空=完整。
+  final List<String> missingFiles;
+
+  /// 当前活着的 worker 进程数（0=未启动/已全部退出）。
+  final int runningWorkers;
+  final PythonWorkerExitRecord? lastExit;
+
+  bool get intact => found && missingFiles.isEmpty;
 }
 
 /// 同站连续超时熔断状态机（与安卓 SpiderCircuitBreaker 同口径）：
@@ -203,25 +397,63 @@ class _PendingRequest {
     required this.slot,
     required this.breakerKey,
     required this.payload,
+    required this.op,
+    required this.method,
+    required this.siteName,
   });
 
   final int id;
   final int slot;
   final String breakerKey;
   final Map<String, Object?> payload;
+  final String op;
+  final String method;
+  final String siteName;
   final completer = Completer<Object?>();
   Timer? timer;
   var dispatched = false;
+
+  /// 幂等读：进程退出时可自动重拉进程重试一次。播放取链
+  /// （playerContent）与未知方法不盲重试，避免重复副作用/
+  /// 掩盖脚本状态问题。
+  bool get idempotentRead =>
+      op == 'validate' ||
+      op == 'ping' ||
+      const {
+        'homeContent',
+        'homeVideoContent',
+        'categoryContent',
+        'detailContent',
+        'searchContent',
+      }.contains(method);
 }
 
 class _PythonWorker {
   Process? process;
   StreamSubscription<String>? stdoutSub;
+  StreamSubscription<String>? stderrSub;
   Completer<void>? ready;
+  Completer<void>? ping;
   Future<void>? starting;
   _PendingRequest? current;
 
+  /// stderr 环形缓冲（限长）：爬虫 print/堆栈只留尾巴供
+  /// 诊断，此前整段丢弃，进程退出无任何线索。
+  var stderrTail = '';
+
+  /// 我方主动杀（超时/dispose/握手超时）：退出不算崩溃，
+  /// 不覆盖诊断里的最近崩溃记录。
+  var intentionalKill = false;
+
   bool get busy => current != null;
+
+  void appendStderr(String chunk) {
+    stderrTail += chunk;
+    const cap = 8192;
+    if (stderrTail.length > cap) {
+      stderrTail = stderrTail.substring(stderrTail.length - cap);
+    }
+  }
 }
 
 /// PC 子进程宿主客户端：多进程池隔离（默认 3 个 worker），
@@ -241,7 +473,46 @@ class DesktopPythonSpiderHost {
          (_) => _PythonWorker(),
        ),
        _gate = SpiderQueueGate(queueCapacity),
-       _breaker = circuitBreaker ?? SpiderCircuitBreaker();
+       _breaker = circuitBreaker ?? SpiderCircuitBreaker() {
+    _liveHosts.add(this);
+  }
+
+  /// 活着的宿主实例注册表：升级退出前统一优雅关闭子进程
+  /// （exit 硬退出曾留孤儿进程锁 python-runtime 文件，
+  /// 覆盖安装混版），诊断页数运行中 worker 也靠它。
+  static final _liveHosts = <DesktopPythonSpiderHost>{};
+  static PythonWorkerExitRecord? _lastExit;
+
+  /// 升级/退出前优雅关闭全部 Python worker（关 stdin 等
+  /// 进程自己退，超时强杀），不留孤儿锁文件。
+  static Future<void> disposeAll() async {
+    final hosts = _liveHosts.toList();
+    await Future.wait([for (final host in hosts) host.dispose()]);
+  }
+
+  /// 诊断快照：运行时定位+完整性+运行中 worker+最近退出。
+  /// 不拉起进程（未启动就如实报未启动）。
+  static PythonRuntimeDiagnostics diagnostics() {
+    PythonRuntimeLocation? location;
+    for (final host in _liveHosts) {
+      location = host._location;
+      if (location != null) break;
+    }
+    location ??= locatePythonRuntime();
+    var running = 0;
+    for (final host in _liveHosts) {
+      running += host._workers.where((w) => w.process != null).length;
+    }
+    return PythonRuntimeDiagnostics(
+      found: location != null,
+      bundled: location?.bundled ?? false,
+      missingFiles: location == null
+          ? const []
+          : pythonRuntimeMissingFiles(location),
+      runningWorkers: running,
+      lastExit: _lastExit,
+    );
+  }
 
   PythonRuntimeLocation? _location;
   final List<_PythonWorker> _workers;
@@ -256,9 +527,9 @@ class DesktopPythonSpiderHost {
 
   Future<void> _ensureStarted(_PythonWorker worker) {
     if (worker.process != null) return Future.value();
-    return worker.starting ??= _start(worker).whenComplete(
-      () => worker.starting = null,
-    );
+    return worker.starting ??= _start(
+      worker,
+    ).whenComplete(() => worker.starting = null);
   }
 
   Future<void> _start(_PythonWorker worker) async {
@@ -266,6 +537,20 @@ class DesktopPythonSpiderHost {
     if (location == null) {
       throw PythonSpiderHostFailure(
         tr('本机缺少内置 Python 运行时，请重装应用后重试'),
+        kind: PythonHostFailureKind.runtimeBroken,
+        processExited: true,
+      );
+    }
+    // 拉起前完整性预检：混版残缺直接明示缺什么+重装引导，
+    // 不等进程启动即退再让用户猜。processExited=true 让
+    // 读操作走统一重试路径（重试仍缺则报此错）。
+    final missing = pythonRuntimeMissingFiles(location);
+    if (missing.isNotEmpty) {
+      DiaryService.add('[Python] 运行时关键文件缺失：${missing.join(', ')}');
+      throw PythonSpiderHostFailure(
+        tr('内置 Python 运行时损坏（缺 {0}），请重装应用后重试', [missing.take(3).join(tr('、'))]),
+        kind: PythonHostFailureKind.runtimeBroken,
+        processExited: true,
       );
     }
     final Process process;
@@ -280,9 +565,15 @@ class DesktopPythonSpiderHost {
         },
       );
     } catch (_) {
-      throw PythonSpiderHostFailure(tr('内置 Python 运行时启动失败，请重装应用后重试'));
+      throw PythonSpiderHostFailure(
+        tr('内置 Python 运行时启动失败，请重装应用后重试'),
+        kind: PythonHostFailureKind.runtimeBroken,
+        processExited: true,
+      );
     }
     worker.process = process;
+    worker.intentionalKill = false;
+    worker.stderrTail = '';
     final ready = Completer<void>();
     worker.ready = ready;
     worker.stdoutSub = process.stdout
@@ -295,6 +586,23 @@ class DesktopPythonSpiderHost {
             final id = decoded['id'];
             if (id == 0) {
               if (!ready.isCompleted) ready.complete();
+              return;
+            }
+            if (id == -1) {
+              final ping = worker.ping;
+              if (ping != null && !ping.isCompleted) {
+                if (decoded['ok'] == true) {
+                  ping.complete();
+                } else {
+                  ping.completeError(
+                    PythonSpiderHostFailure(
+                      tr('内置 Python 运行时自检失败，请重装应用后重试'),
+                      kind: PythonHostFailureKind.runtimeBroken,
+                      processExited: true,
+                    ),
+                  );
+                }
+              }
               return;
             }
             final pending = worker.current;
@@ -318,46 +626,168 @@ class DesktopPythonSpiderHost {
             }
             _pump(worker);
           },
-          onDone: () => _onProcessGone(worker, process),
-          onError: (_) => _onProcessGone(worker, process),
+          onDone: () => _onStdoutClosed(worker, process),
+          onError: (_) => _onStdoutClosed(worker, process),
         );
-    // 爬虫 print 与堆栈走 stderr，只留最近输出供排查，不进 UI。
-    process.stderr.transform(utf8.decoder).listen((_) {}, onError: (_) {});
-    unawaited(process.exitCode.then((_) => _onProcessGone(worker, process)));
-    await ready.future.timeout(
-      const Duration(seconds: 20),
-      onTimeout: () {
-        _kill(worker, process);
-        throw PythonSpiderHostFailure(tr('内置 Python 运行时启动超时，请重装应用后重试'));
-      },
+    // 爬虫 print 与堆栈走 stderr：环形缓冲留尾巴供诊断，
+    // 不进 UI 原文（诊断页展示前脱敏）。
+    worker.stderrSub = process.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .listen(worker.appendStderr, onError: (_) {});
+    unawaited(
+      process.exitCode.then(
+        (code) => _onProcessGone(worker, process, exitCode: code),
+      ),
     );
+    try {
+      await ready.future.timeout(
+        const Duration(seconds: 20),
+        onTimeout: () {
+          _kill(worker, process);
+          throw PythonSpiderHostFailure(
+            tr('内置 Python 运行时启动超时，请重装应用后重试'),
+            kind: PythonHostFailureKind.runtimeBroken,
+            processExited: true,
+          );
+        },
+      );
+      // 启动 ping 自检：ready 只证明宿主 import 完，ping
+      // 往返证明协议通道真通（混版 host/spider_runner
+      // 不匹配时在此暴露，而不是第一站请求才挂）。
+      final ping = Completer<void>();
+      worker.ping = ping;
+      process.stdin.writeln(jsonEncode({'id': -1, 'op': 'ping'}));
+      await process.stdin.flush();
+      await ping.future.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {
+          _kill(worker, process);
+          throw PythonSpiderHostFailure(
+            tr('内置 Python 运行时自检超时，请重装应用后重试'),
+            kind: PythonHostFailureKind.runtimeBroken,
+            processExited: true,
+          );
+        },
+      );
+    } finally {
+      worker.ping = null;
+      if (identical(worker.ready, ready)) worker.ready = null;
+    }
   }
 
-  void _onProcessGone(_PythonWorker worker, Process process) {
+  /// stdout 先断（进程多半正在退）：短等退出码再结算，
+  /// 诊断能记到真退出码；等不到按未知退出码结算并强杀
+  /// 防挂死进程占槽。
+  void _onStdoutClosed(_PythonWorker worker, Process process) {
+    if (!identical(worker.process, process)) return;
+    unawaited(() async {
+      int? code;
+      try {
+        code = await process.exitCode.timeout(const Duration(seconds: 2));
+      } catch (_) {
+        try {
+          process.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      }
+      _onProcessGone(worker, process, exitCode: code);
+    }());
+  }
+
+  void _onProcessGone(_PythonWorker worker, Process process, {int? exitCode}) {
     if (!identical(worker.process, process)) return;
     worker.process = null;
     unawaited(worker.stdoutSub?.cancel());
     worker.stdoutSub = null;
+    unawaited(worker.stderrSub?.cancel());
+    worker.stderrSub = null;
+    final intentional = worker.intentionalKill;
+    worker.intentionalKill = false;
     final ready = worker.ready;
     worker.ready = null;
-    if (ready != null && !ready.isCompleted) {
-      ready.completeError(
-        PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
-      );
-    }
+    final ping = worker.ping;
+    worker.ping = null;
     final pending = worker.current;
     worker.current = null;
+    final starting =
+        (ready != null && !ready.isCompleted) ||
+        (ping != null && !ping.isCompleted);
+    // 退出记录+诊断日志：阶段分型（启动即退=运行时损坏
+    // 嫌疑，执行中退=脚本崩溃），我方主动杀不覆盖崩溃
+    // 记录。stderr 尾巴只进诊断记录，日志行不带原文
+    // （可能含地址/凭据），展示层脱敏。
+    if (!intentional) {
+      final phase = starting
+          ? 'startup'
+          : pending != null
+          ? 'running'
+          : 'idle';
+      _lastExit = PythonWorkerExitRecord(
+        exitCode: exitCode,
+        phase: phase,
+        siteName: pending?.siteName ?? '',
+        stderrTail: worker.stderrTail,
+        at: DateTime.now(),
+      );
+      DiaryService.add(
+        '[Python] worker 退出 phase=$phase exitCode=${exitCode ?? '?'}'
+        '${pending != null && pending.siteName.isNotEmpty ? ' site=${pending.siteName}' : ''}'
+        ' stderrBytes=${worker.stderrTail.length}',
+      );
+    }
+    if (ready != null && !ready.isCompleted) {
+      ready.completeError(
+        PythonSpiderHostFailure(
+          tr('内置 Python 运行时启动即退出（退出码 {0}），运行时可能损坏，请重装应用后重试', [exitCode ?? '?']),
+          kind: PythonHostFailureKind.runtimeBroken,
+          exitCode: exitCode,
+          processExited: true,
+        ),
+      );
+    }
+    if (ping != null && !ping.isCompleted) {
+      ping.completeError(
+        PythonSpiderHostFailure(
+          tr('内置 Python 运行时启动即退出（退出码 {0}），运行时可能损坏，请重装应用后重试', [exitCode ?? '?']),
+          kind: PythonHostFailureKind.runtimeBroken,
+          exitCode: exitCode,
+          processExited: true,
+        ),
+      );
+    }
     if (pending != null && !pending.completer.isCompleted) {
       pending.timer?.cancel();
       _breaker.recordFailure(pending.breakerKey);
+      // 启动阶段退（请求还没真正执行）按运行时损坏；
+      // 执行中退按脚本崩溃带站名。读操作上层会自动
+      // 重拉重试一次，仍失败才把此错给 UI。
       pending.completer.completeError(
-        PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+        starting
+            ? PythonSpiderHostFailure(
+                tr('内置 Python 运行时启动即退出（退出码 {0}），运行时可能损坏，请重装应用后重试', [
+                  exitCode ?? '?',
+                ]),
+                kind: PythonHostFailureKind.runtimeBroken,
+                exitCode: exitCode,
+                processExited: true,
+              )
+            : PythonSpiderHostFailure(
+                pending.siteName.isEmpty
+                    ? tr('Python 脚本执行中崩溃（退出码 {0}），请重试', [exitCode ?? '?'])
+                    : tr('站点「{0}」Python 脚本执行中崩溃（退出码 {1}），请重试', [
+                        pending.siteName,
+                        exitCode ?? '?',
+                      ]),
+                kind: PythonHostFailureKind.scriptCrash,
+                exitCode: exitCode,
+                processExited: true,
+              ),
       );
     }
     _pump(worker);
   }
 
   void _kill(_PythonWorker worker, Process process) {
+    worker.intentionalKill = true;
     try {
       process.kill(ProcessSignal.sigkill);
     } catch (_) {}
@@ -384,20 +814,25 @@ class DesktopPythonSpiderHost {
     } catch (failure) {
       if (identical(worker.current, pending)) worker.current = null;
       pending.timer?.cancel();
-      _breaker.recordFailure(pending.breakerKey);
+      // 进程退出时 _onProcessGone 已结算 pending 并记账，
+      // 这里只补未结算的（完整性预检/启动异常）。
       if (!pending.completer.isCompleted) {
+        _breaker.recordFailure(pending.breakerKey);
         pending.completer.completeError(
           failure is PythonSpiderHostFailure
               ? failure
-              : PythonSpiderHostFailure(tr('内置 Python 运行时启动失败，请重装应用后重试')),
+              : PythonSpiderHostFailure(
+                  tr('内置 Python 运行时启动失败，请重装应用后重试'),
+                  kind: PythonHostFailureKind.runtimeBroken,
+                  processExited: true,
+                ),
         );
       }
       _pump(worker);
       return;
     }
     // 启动期间已超时被摘除/杀进程：不再往死进程写请求。
-    if (!identical(worker.current, pending) ||
-        pending.completer.isCompleted) {
+    if (!identical(worker.current, pending) || pending.completer.isCompleted) {
       return;
     }
     final process = worker.process;
@@ -407,7 +842,11 @@ class DesktopPythonSpiderHost {
       _breaker.recordFailure(pending.breakerKey);
       if (!pending.completer.isCompleted) {
         pending.completer.completeError(
-          PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+          PythonSpiderHostFailure(
+            tr('内置 Python 运行时启动即退出，运行时可能损坏，请重装应用后重试'),
+            kind: PythonHostFailureKind.runtimeBroken,
+            processExited: true,
+          ),
         );
       }
       _pump(worker);
@@ -417,12 +856,18 @@ class DesktopPythonSpiderHost {
       process.stdin.writeln(jsonEncode(pending.payload));
       await process.stdin.flush();
     } catch (_) {
+      // 写 stdin 失败=进程已退且请求未送达，脚本没跑过，
+      // 读操作重试安全；分型按运行时损坏。
       if (identical(worker.current, pending)) worker.current = null;
       pending.timer?.cancel();
       _breaker.recordFailure(pending.breakerKey);
       if (!pending.completer.isCompleted) {
         pending.completer.completeError(
-          PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+          PythonSpiderHostFailure(
+            tr('内置 Python 运行时启动即退出，运行时可能损坏，请重装应用后重试'),
+            kind: PythonHostFailureKind.runtimeBroken,
+            processExited: true,
+          ),
         );
       }
       _kill(worker, process);
@@ -464,13 +909,94 @@ class DesktopPythonSpiderHost {
     String method = '',
     List<Object?> args = const [],
     String siteKey = '',
+    String siteName = '',
     Duration timeout = const Duration(seconds: 60),
+  }) {
+    return _guarded(
+      _requestWithRetry(
+        op,
+        scriptPath: scriptPath,
+        ext: ext,
+        method: method,
+        args: args,
+        siteKey: siteKey,
+        siteName: siteName,
+        timeout: timeout,
+      ),
+    );
+  }
+
+  Future<Object?> _requestWithRetry(
+    String op, {
+    String scriptPath = '',
+    String ext = '',
+    String method = '',
+    List<Object?> args = const [],
+    String siteKey = '',
+    String siteName = '',
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    try {
+      return await _requestOnce(
+        op,
+        scriptPath: scriptPath,
+        ext: ext,
+        method: method,
+        args: args,
+        siteKey: siteKey,
+        siteName: siteName,
+        timeout: timeout,
+      );
+    } on PythonSpiderHostFailure catch (failure) {
+      // 进程退出自动恢复：幂等读（home/category/detail/
+      // search/validate）重拉进程重试一次，孤儿进程/混版
+      // 一次性故障自愈，不再把「已退出」直接甩给用户；
+      // 播放取链等非幂等不盲重试。重试仍失败才报错。
+      // 串行口径不破：重试经同一队列/亲和槽重新入队。
+      final probe = _PendingRequest(
+        id: 0,
+        slot: 0,
+        breakerKey: '',
+        payload: const {},
+        op: op,
+        method: method,
+        siteName: siteName,
+      );
+      if (!failure.processExited || !probe.idempotentRead || _disposed) {
+        rethrow;
+      }
+      DiaryService.add(
+        '[Python] 进程退出后自动重试一次 op=$op method=$method'
+        '${siteName.isNotEmpty ? ' site=$siteName' : ''}',
+      );
+      return _requestOnce(
+        op,
+        scriptPath: scriptPath,
+        ext: ext,
+        method: method,
+        args: args,
+        siteKey: siteKey,
+        siteName: siteName,
+        timeout: timeout,
+        isRetry: true,
+      );
+    }
+  }
+
+  Future<Object?> _requestOnce(
+    String op, {
+    String scriptPath = '',
+    String ext = '',
+    String method = '',
+    List<Object?> args = const [],
+    String siteKey = '',
+    String siteName = '',
+    Duration timeout = const Duration(seconds: 60),
+    bool isRetry = false,
   }) {
     if (_disposed) {
       return _guarded(
-        Future.error(
-          PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
-        ),
+        Future.error(PythonSpiderHostFailure(tr('Python 运行时已退出，请重试'))),
       );
     }
     // validate 与正式调用分开熔断计数，同安卓口径。
@@ -478,10 +1004,12 @@ class DesktopPythonSpiderHost {
     final breakerKey = op == 'validate'
         ? 'validate|$scriptPath'
         : 'call|$affinityKey';
-    if (!_breaker.tryAcquire(breakerKey)) {
+    // 重试不重新过熔断门：首次失败可能已把探针重开，
+    // 再拦会把运行时损坏明示换成熔断话术；重试结果照常
+    // 记账（成功清零、失败维持）。
+    if (!isRetry && !_breaker.tryAcquire(breakerKey)) {
       final waitSeconds =
-          (_breaker.cooldownRemaining(breakerKey).inMilliseconds + 999) ~/
-          1000;
+          (_breaker.cooldownRemaining(breakerKey).inMilliseconds + 999) ~/ 1000;
       return _guarded(
         Future.error(
           PythonSpiderHostFailure(
@@ -493,9 +1021,7 @@ class DesktopPythonSpiderHost {
     if (!_gate.tryEnter()) {
       _breaker.release(breakerKey);
       return _guarded(
-        Future.error(
-          PythonSpiderHostFailure(tr('Python 爬虫执行队列已满，请稍后重试')),
-        ),
+        Future.error(PythonSpiderHostFailure(tr('Python 爬虫执行队列已满，请稍后重试'))),
       );
     }
     final id = _nextId++;
@@ -503,6 +1029,9 @@ class DesktopPythonSpiderHost {
       id: id,
       slot: spiderAffinitySlot(affinityKey, _workers.length),
       breakerKey: breakerKey,
+      op: op,
+      method: method,
+      siteName: siteName,
       payload: {
         'id': id,
         'op': op,
@@ -530,8 +1059,8 @@ class DesktopPythonSpiderHost {
     return future;
   }
 
-  Future<void> validate(String scriptPath) async {
-    await request('validate', scriptPath: scriptPath);
+  Future<void> validate(String scriptPath, {String siteName = ''}) async {
+    await request('validate', scriptPath: scriptPath, siteName: siteName);
   }
 
   /// 返回爬虫原始 JSON 字符串（与安卓通道 call 同契约）。
@@ -541,6 +1070,7 @@ class DesktopPythonSpiderHost {
     required String method,
     required List<Object?> args,
     String siteKey = '',
+    String siteName = '',
   }) async {
     final result = await request(
       'call',
@@ -549,12 +1079,19 @@ class DesktopPythonSpiderHost {
       method: method,
       args: args,
       siteKey: siteKey,
+      siteName: siteName,
     );
     return result?.toString() ?? '';
   }
 
+  /// 优雅关闭：结算在飞/排队请求，关 stdin 让宿主进程
+  /// 自己退出（desktop_host 读到 EOF 结束），2 秒不退
+  /// 再强杀。升级 exit 前必须走这里，不留孤儿进程锁
+  /// python-runtime 文件致覆盖安装混版。
   Future<void> dispose() async {
+    if (_disposed) return;
     _disposed = true;
+    _liveHosts.remove(this);
     for (final pending in _queue) {
       pending.timer?.cancel();
       if (!pending.completer.isCompleted) {
@@ -564,6 +1101,7 @@ class DesktopPythonSpiderHost {
       }
     }
     _queue.clear();
+    final waits = <Future<void>>[];
     for (final worker in _workers) {
       final pending = worker.current;
       worker.current = null;
@@ -574,8 +1112,23 @@ class DesktopPythonSpiderHost {
         );
       }
       final process = worker.process;
-      if (process != null) _kill(worker, process);
+      if (process == null) continue;
+      worker.intentionalKill = true;
+      waits.add(() async {
+        try {
+          await process.stdin.close();
+        } catch (_) {}
+        try {
+          await process.exitCode.timeout(const Duration(seconds: 2));
+        } catch (_) {
+          try {
+            process.kill(ProcessSignal.sigkill);
+          } catch (_) {}
+        }
+        _onProcessGone(worker, process);
+      }());
     }
+    await Future.wait(waits);
   }
 }
 

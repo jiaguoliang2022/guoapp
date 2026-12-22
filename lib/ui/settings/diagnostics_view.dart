@@ -11,6 +11,7 @@ import '../../diagnostics_report.dart';
 import '../../diary_service.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../python_spider_host.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
@@ -116,6 +117,50 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
     }
   }
 
+  /// PC Python 运行时状态：完整性/运行中 worker/最近退出
+  /// （退出码+stderr 尾巴脱敏）。运行时损坏时明示缺文件
+  /// 与重装引导，不让用户只看到「已退出」。
+  String _pythonRuntimeStatus() {
+    final diag = DesktopPythonSpiderHost.diagnostics();
+    final lines = <String>[];
+    if (!diag.found) {
+      lines.add(tr('未找到内置运行时，请重装应用恢复'));
+    } else if (diag.missingFiles.isNotEmpty) {
+      lines.add(
+        tr('运行时损坏，缺 {0}，请重装应用恢复', [diag.missingFiles.take(5).join(tr('、'))]),
+      );
+    } else if (diag.runningWorkers > 0) {
+      lines.add(tr('正常（{0} 个进程运行中）', [diag.runningWorkers]));
+    } else {
+      lines.add(tr('文件完整，未启动（打开 Python 站点时自动拉起）'));
+    }
+    final exit = diag.lastExit;
+    if (exit != null) {
+      final phase = switch (exit.phase) {
+        'startup' => tr('启动即退'),
+        'running' => tr('执行中退出'),
+        _ => tr('空闲时退出'),
+      };
+      lines.add(
+        tr('最近退出：{0}，退出码 {1}{2}', [
+          phase,
+          exit.exitCode ?? '?',
+          exit.siteName.isEmpty
+              ? ''
+              : tr('，站点「{0}」', [redactSensitiveText(exit.siteName)]),
+        ]),
+      );
+      final tail = exit.stderrTail.trim();
+      if (tail.isNotEmpty) {
+        final clipped = tail.length > 500
+            ? tail.substring(tail.length - 500)
+            : tail;
+        lines.add(tr('stderr 尾巴（已脱敏）：{0}', [redactSensitiveText(clipped)]));
+      }
+    }
+    return lines.join('\n');
+  }
+
   @override
   Widget build(BuildContext context) {
     final version = AppScope.of(context).version;
@@ -168,6 +213,11 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
                   title: tr('引擎'),
                   subtitle: tr('Python / JS / type4 引擎已内置，状态见模块中心'),
                 ),
+                if (isDesktopPlatform)
+                  SettingsTile(
+                    title: tr('Python 运行时'),
+                    subtitle: _pythonRuntimeStatus(),
+                  ),
                 SettingsTile(
                   title: tr('播放诊断'),
                   subtitle: video.isEmpty

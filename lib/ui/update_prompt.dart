@@ -485,7 +485,7 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
         ).showSnackBar(SnackBar(content: Text(tr('正在关闭并升级，完成后糖果会自动启动'))));
         await Future<void>.delayed(const Duration(milliseconds: 600));
       }
-      AppUpdater.exitForUpdate();
+      await AppUpdater.exitForUpdate();
       return;
     }
     if (!context.mounted) return;

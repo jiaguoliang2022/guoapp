@@ -48,6 +48,47 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#ExecutableName}"; Tasks: de
 Filename: "{app}\{#ExecutableName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+
+{ 307: 安装/卸载前清理本安装目录 python-runtime 下的子进程。
+  旧版 exit 硬退出留下的孤儿 Python 进程锁 dll/标准库文件，
+  覆盖安装混版后运行时启动即退。只杀 {app}\python-runtime\
+  目录边界内的进程（前缀含尾随反斜杠防同前缀目录误杀，
+  app 目录过短不执行），不碰其它 Python。 }
+procedure KillPythonRuntimeProcesses();
+var
+  Locator, Services, Processes, Process: Variant;
+  I: Integer;
+  AppDir, Prefix, ExePath: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  if Length(AppDir) < 4 then
+    Exit;
+  Prefix := Lowercase(AppDir) + '\python-runtime\';
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Services := Locator.ConnectServer('.', 'root\cimv2');
+    Processes := Services.ExecQuery(
+      'SELECT ProcessId, ExecutablePath FROM Win32_Process ' +
+      'WHERE ExecutablePath IS NOT NULL');
+    for I := 0 to Processes.Count - 1 do
+    begin
+      Process := Processes.ItemIndex(I);
+      ExePath := Lowercase(VarToStr(Process.ExecutablePath));
+      if Copy(ExePath, 1, Length(Prefix)) = Prefix then
+        Process.Terminate(0);
+    end;
+  except
+    { 清理失败不阻断安装：Inno 的 CloseApplications 与
+      升级助手的子进程清理仍是后备。 }
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  KillPythonRuntimeProcesses();
+  Result := '';
+end;
+
 var
   DeleteLocalData: Boolean;
 
@@ -128,6 +169,8 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then
+    KillPythonRuntimeProcesses();
   if CurUninstallStep <> usPostUninstall then
     Exit;
   DelTree(ExpandConstant('{localappdata}\{#AppId}'), True, True, True);

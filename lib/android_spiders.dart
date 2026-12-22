@@ -1577,7 +1577,7 @@ class AndroidSpiderService {
         throw AndroidSpiderFailure(tr('本机不支持 Python 爬虫，已跳过该站点'));
       }
       try {
-        await _host.validate(site.scriptPath);
+        await _host.validate(site.scriptPath, siteName: site.name);
       } on PythonSpiderHostFailure catch (failure) {
         throw AndroidSpiderFailure(failure.message);
       }
@@ -1825,6 +1825,7 @@ class AndroidSpiderService {
           method: method,
           args: args,
           siteKey: site.siteKey,
+          siteName: site.name,
         );
       } on PythonSpiderHostFailure catch (failure) {
         throw AndroidSpiderFailure(failure.message);
