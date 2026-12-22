@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
+<!-- mobile_scanner 在 macOS 已注册但扫码未放开（见
+     lib/remote/scan_push_page.dart _canScan）：这里没有
+     NSCameraUsageDescription、entitlements 也没有相机项，
+     真调相机会被 TCC 杀进程。放开扫码前先补齐两者。 -->
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>

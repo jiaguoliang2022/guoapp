@@ -8,13 +8,11 @@ const englishTexts = <String, String>{
   '已停止等待：在线仓库列表以当前显示为准':
       'Stopped waiting: the repository list shown is current',
   '已取消载入，当前接口未切换': 'Loading cancelled; current config unchanged',
-  '已取消载入本地资源，当前接口未切换':
-      'Local loading cancelled; current config unchanged',
+  '已取消载入本地资源，当前接口未切换': 'Local loading cancelled; current config unchanged',
   '正在停止…': 'Stopping…',
   '正在停止，当前请求结束后取消，当前接口保留…':
       'Stopping after the current request; current config is kept…',
-  '正在载入 {0}/{1}，点「停止载入」可取消':
-      'Loading {0}/{1}; choose Stop loading to cancel',
+  '正在载入 {0}/{1}，点「停止载入」可取消': 'Loading {0}/{1}; choose Stop loading to cancel',
   '正在载入，点「停止载入」可取消': 'Loading; choose Stop loading to cancel',
   '已取消，当前接口未切换，已载入 {0} 个，剩余 {1} 个未安装':
       'Cancelled; current config unchanged. {0} loaded, {1} not installed',
@@ -203,6 +201,24 @@ const englishTexts = <String, String>{
   '添加 Python 爬虫': 'Add Python spider',
   '添加 JS 爬虫': 'Add JS spider',
   '覆盖已有爬虫？': 'Overwrite existing spider?',
+  '文件读不到或写不进去（可能已被移动、被占用或没有权限）':
+      'Cannot read or write the file (it may have been moved, be in use, or lack permission)',
+  '文件格式不对，无法导入': 'Invalid file format; cannot import',
+  '导入时出错，请重试': 'Import failed; please try again',
+  '同批有 {0} 个同名爬虫，只导入最后一个':
+      '{0} spider(s) in this batch share a name; only the last was imported',
+  '找不到爬虫存放目录：{0}': 'Cannot find the spider folder: {0}',
+  '覆盖确认没能打开，同名爬虫未覆盖：{0}':
+      'Overwrite confirmation could not open; same-name spiders were not overwritten: {0}',
+  '该组合已被系统快捷键占用（切换页面/搜索/侧栏），请换一个':
+      'That combination is reserved by system shortcuts (page switch/search/sidebar); choose another',
+  '打开搜索（Ctrl+F 同样可用；详情/播放中不抢键）':
+      'Open search (Ctrl+F also works; not intercepted in detail/playback)',
+  '发现 / 推荐 / 我的 / 下载 / 设置（详情/播放中不抢键）':
+      'Discover / Recommend / Mine / Downloads / Settings (not intercepted in detail/playback)',
+  '{0}\n旧位置 {1} 也会扫描': '{0}\nLegacy location {1} is also scanned',
+  '这里扫描 Candy 文件夹里的 .zip 模块包（下载文件夹与文档文件夹下的 Candy 两个位置都扫，老包不丢），进这个页签会自动扫描；老包放在 Candy 文件夹、py/js 或其它子目录哪一层都能找到，新包请统一放下面这个 modules 文件夹。Python/JS 爬虫放进 Candy 文件夹的 py、js 子文件夹，在「模块 › 仓库与接口」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。':
+      'This scans .zip module packages in the Candy folders (both Downloads/Candy and Documents/Candy, so old packages are kept) and rescans when you open this tab. Old packages are found in the Candy folder, py/js, or any subfolder; put new packages in the modules folder below. Put Python/JS spiders in the py and js subfolders of a Candy folder and load them via Modules > Repository & sources > Local resources. Installed sites live in app-internal storage and do not appear here.',
   '{0} 已存在，继续会覆盖原文件。': '{0} already exists and will be overwritten.',
   '覆盖': 'Overwrite',
   '当前设备没有系统文件管理器': 'No system file manager on this device',
@@ -913,20 +929,9 @@ const englishTexts = <String, String>{
   '外观、播放、站源与网络': 'Appearance, playback, sources and network',
   '{0} · 轻点切换用户': '{0} · Tap to switch user',
   '{0} 部': '{0} dramas',
-  '验证码：{0}': 'Code: {0}',
-  '请输入设备上显示的 6 位验证码': 'Enter the 6-digit code shown on the device',
   '验证': 'Verify',
-  '验证通过': 'Verified',
-  '验证码不对，请核对设备上显示的数字': 'Wrong code. Check the digits shown on the device.',
-  '尝试次数过多，请稍后再试': 'Too many attempts. Try again later.',
-  '请求来源无效，请从扫码打开的页面操作':
-      'Invalid request origin. Use the page opened from the QR code.',
   '本机没有可用的输入法，已切换到字母键盘':
       'No input method available on this device. Switched to the letter keyboard.',
-  '请先输入设备上显示的 6 位验证码': 'Enter the 6-digit code shown on the device first',
-  '电视上显示的 6 位配对码': '6-digit pairing code shown on the TV',
-  '传输完成后会在此界面弹出确认，关闭窗口将停止接收。':
-      'A confirmation appears here when the transfer finishes. Closing this window stops receiving.',
   '切换地址 ({0}/{1})': 'Switch address ({0}/{1})',
   '设备注册未完成': 'Device registration incomplete',
   '{0} 已安装，但{1}；下次打开应用时会再次注册':
@@ -1215,10 +1220,6 @@ const englishTexts = <String, String>{
   '云端同步文件已损坏：用本机记录覆盖它，不读取云端文件':
       'The cloud sync file is corrupted: overwrite it with local records without reading it',
   '覆盖云端损坏文件？': 'Overwrite the corrupted cloud file?',
-  '电视已锁定，配对码与二维码不显示；解锁管理员后可管理手机遥控。':
-      'The TV is locked, so the pairing code and QR code are hidden; unlock the admin account to manage phone remote.',
-  '当前用户不是管理员，配对码与二维码不显示；切到管理员后可管理手机遥控。':
-      'The current user is not an admin, so the pairing code and QR code are hidden; switch to the admin account to manage phone remote.',
   '关闭后不显示发现页顶部的继续观看与今日推荐横幅':
       'When off, the Continue watching and Today\'s pick banner is hidden on Discover',
   '在主页导航显示历史': 'Show History in the main navigation',
@@ -1807,7 +1808,6 @@ const englishTexts = <String, String>{
   '反选': 'Invert',
   '加入下载': 'Add to downloads',
   '加入下载 · {0} 集': 'Add to downloads · {0} episodes',
-  '选集 · 共 {0} 集': 'Episodes · {0} total',
   '画质': 'Quality',
   '保存源站原始视频；指定画质不可用时自动换线路，仍不符会明确提示不静默降档。下载时请保持应用运行。':
       'Saves the original source video; if the chosen quality is unavailable it retries other routes and warns instead of silently downgrading. Keep the app running while downloading.',
@@ -1962,7 +1962,6 @@ const englishTexts = <String, String>{
   // 全表仍有数百条长尾缺译，英文界面下回退中文，待分批补。
   '听剧': 'Listen',
   '继续听': 'Keep listening',
-  '手机遥控': 'Phone remote',
   '观看统计': 'Watch stats',
   '热门剧': 'Popular dramas',
   '为你推荐': 'For you',
@@ -1982,18 +1981,11 @@ const englishTexts = <String, String>{
   '界面风格': 'Interface style',
   '链接导入': 'Import from link',
   '糖果设备': 'Candy device',
-  '糖果电视': 'Candy TV',
   '片源': 'Source',
   '爬虫站源': 'Spider source',
   '红果': 'Hongguo',
   '手动设备': 'Manual device',
-  '手动连接': 'Connect manually',
-  '配对': 'Pair',
-  '配对码': 'Pairing code',
   '连接': 'Connect',
-  '断开': 'Disconnect',
-  '寻找中': 'Searching',
-  '重新寻找': 'Search again',
   '歌单名称': 'Playlist name',
   '歌曲': 'Songs',
   '{0} 首': '{0} songs',
@@ -2016,8 +2008,6 @@ const englishTexts = <String, String>{
   '分钟': ' min',
   '0分钟': '0 min',
   '不到1': 'Under 1',
-  '音量加': 'Volume up',
-  '音量减': 'Volume down',
   '音量 {0}% · 增强': 'Volume {0}% · boost',
   '{0}月{1}日 · {2}': '{0}/{1} · {2}',
   '去发现页，挑一部喜欢的短剧。': 'Head to Discover and pick a drama you like.',
@@ -2205,34 +2195,8 @@ const englishTexts = <String, String>{
   '最常在 {0} 点看': 'Most often watches at {0}:00',
   '{0} 点 · {1} 部': '{0}:00 · {1} shows',
   '{0}常看': '{0} often watched',
-  '配对失败，请核对电视上的配对码': 'Pairing failed; check the pairing code on the TV',
-  '遥控失败（{0}）': 'Remote control failed ({0})',
-  '配对码不对或已失效，请重新配对': 'Pairing code is wrong or expired; please pair again',
-  '配对失败太多次，稍等一分钟再试':
-      'Too many failed pairing attempts; wait a minute and try again',
-  '电视上还没有在播放，先推一部剧过去':
-      'Nothing is playing on the TV yet; push a show over first',
-  '配对「{0}」': 'Pair \'{0}\'',
-  '电视地址（IP:端口）': 'TV address (IP:port)',
-  '地址格式不对，填 IP:端口': 'Address format is wrong; enter IP:port',
-  '等待手机遥控': 'Waiting for phone remote',
-  '本机接收遥控': 'Receive remote control on this device',
-  '在手机糖果「我的 → 手机遥控」里选这台设备，输入配对码：':
-      'In Candy on your phone, under \'Me → Phone Remote\', select this device and enter the pairing code:',
-  '地址：{0}': 'Address: {0}',
-  '已配对手机：{0}': 'Paired phone: {0}',
-  '接收已关闭，手机将找不到这台电视。': 'Receiving is off; phones will not find this TV.',
-  '开启后，另一台手机可以遥控这台设备播放。':
-      'When on, another phone can remote-control playback on this device.',
-  '同一 Wi-Fi 下的电视': 'TVs on the same Wi-Fi',
-  '没找到电视：确认电视已打开糖果并开启接收，手机和电视连同一个 Wi-Fi；也可以手动填地址。':
-      'No TV found: make sure Candy is open on the TV with receiving on, and that phone and TV are on the same Wi-Fi; or enter the address manually.',
-  '手动填地址': 'Enter address manually',
-  '电视待机中': 'TV is on standby',
-  '从下面推一部剧到电视上播': 'Push a show below to play on the TV',
   '后退 10 秒': 'Back 10 seconds',
   '前进 10 秒': 'Forward 10 seconds',
-  '推到电视播放': 'Push to TV to play',
   '已取消预约「{0}」（追剧保留）': 'Reservation for \'{0}\' cancelled (still following)',
   '设置预计上线日期': 'Set expected release date',
   '预计 {0}月{1}日上线': 'Expected {0}/{1}',
@@ -2264,7 +2228,6 @@ const englishTexts = <String, String>{
   '本机用户': 'Local user',
   '播放偏好': 'Playback preferences',
   '落雪音源 · 歌单与歌词': 'Luoxue sources · playlists and lyrics',
-  '配对码 · 手机控制播放': 'Pairing code · control playback from phone',
   '只留声音 · 后台继续': 'Audio only · continues in background',
   '下一季 · 更新提醒': 'Next season · update reminders',
   '时长 · 偏爱 · 日历': 'Time · favorites · calendar',
@@ -2322,7 +2285,6 @@ const englishTexts = <String, String>{
   '下载选中（{0}）': 'Download selected ({0})',
   '安装选中（{0}）': 'Install selected ({0})',
   '{0}% · 增强': '{0}% · Boost',
-  '推送到其他设备': 'Push to another device',
   '正在搜索同一 Wi-Fi 下的电视或盒子…': 'Searching for TVs or boxes on the same Wi-Fi…',
   '电视音量减小': 'TV volume down',
   '电视音量增大': 'TV volume up',
@@ -2653,27 +2615,13 @@ const englishTexts = <String, String>{
       'New videos start at this speed; player changes update it',
   '指定档位不可用时换线路重试，不静默降档':
       'Retries other routes if the chosen tier is unavailable, never silently downgrades',
-  '电视已解除配对，请重新输入配对码':
-      'The TV unpaired this phone; enter the pairing code again',
-  '与电视的连接已中断，确认电视已开机且同一 Wi-Fi':
-      'Connection to the TV was lost; check it is on and on the same Wi-Fi',
-  '电视上的用户、播放记录、收藏与设置将被手机的覆盖（电视显示形态保留）；若手机设了管理员密码，电视恢复后用那个密码登录。':
-      'Users, watch history, favorites and settings on the TV will be replaced by the phone\'s (TV display mode is kept). If the phone has an admin password, use it on the TV afterwards.',
-  '接口配置也会按手机的载入。': 'The source config will also load from the phone.',
-  '手机当前没有可推送的接口地址，本次只同步记录与设置。':
-      'The phone has no pushable source address; only history and settings will sync.',
-  '当前用户不是管理员，不能同步记录与设置；可只同步接口，或切到管理员再一键同步。':
-      'The current user is not an admin, so history and settings cannot sync. Sync the source only, or switch to the admin.',
-  '手机当前是本地文件接口，电视读不到；可先同步播放记录、收藏与设置，或在下方粘贴接口地址推送。':
-      'The phone uses a local-file source the TV cannot read. Sync history and settings, or paste a source address below.',
   '备份格式无效，请确认选的是糖果导出的备份包':
       'Invalid backup format; make sure this is a backup exported by Candy',
   '接口已载入，但播放记录与设置同步失败：{0}':
       'Source loaded, but history and settings failed to sync: {0}',
   '缺 https:// 会自动补，粘贴会自动清理空格；取消不改原内容':
       'Missing https:// is added automatically and pasted text is cleaned; cancel keeps the original',
-  '内容以圆点显示；取消不改原内容':
-      'Shown as dots; cancel keeps the original',
+  '内容以圆点显示；取消不改原内容': 'Shown as dots; cancel keeps the original',
   '取消不改原内容': 'Cancel keeps the original',
   '确定后：{0}': 'On confirm: {0}',
   '地址无效，未载入：当前接口不变，已输入保留，可改后再载入':
@@ -2702,32 +2650,195 @@ const englishTexts = <String, String>{
   '没有可下载的剧': 'No downloadable titles',
   '视频已保留': 'Video kept',
   '请先勾选要处理的剧': 'Select titles to process first',
-  '二维码 5 分钟内有效，成功推送后立即失效': 'QR code valid for 5 minutes; it expires right after a successful push',
+  '二维码 5 分钟内有效，成功推送后立即失效':
+      'QR code valid for 5 minutes; it expires right after a successful push',
   '二维码已过期，点刷新二维码重新生成': 'QR code expired. Refresh to generate a new one',
   '二维码已过期，请在电视上刷新后重新扫码': 'QR code expired. Refresh it on the TV and scan again',
   '刷新二维码': 'Refresh QR code',
   '发送 WebDAV 地址到糖果': 'Send WebDAV address to Candy',
   '发送模块地址到糖果': 'Send module address to Candy',
   '发送订阅地址到糖果': 'Send subscription address to Candy',
-  '地址不对，填 http 或 https 开头的地址': 'Invalid address. Enter an http or https address',
+  '地址不对，填 http 或 https 开头的地址':
+      'Invalid address. Enter an http or https address',
   '地址不对，请检查后重试': 'Invalid address. Check it and try again',
   '处理失败：{0}，可改了重试': 'Failed: {0}. Fix it and try again',
-  '已填入电视，请填账号密码后保存': 'Filled in on the TV. Enter the account and password, then save',
+  '已填入电视，请填账号密码后保存':
+      'Filled in on the TV. Enter the account and password, then save',
   '已填入电视，请点下一步安装': 'Filled in on the TV. Tap Next to install',
   '已填入电视，请点保存': 'Filled in on the TV. Tap Save',
   '手机已发送，电视处理中…': 'Sent from phone. The TV is processing…',
-  '接口地址不对，填 http 或 https 开头的 json 接口地址': 'Invalid config address. Enter an http or https JSON config address',
+  '接口地址不对，填 http 或 https 开头的 json 接口地址':
+      'Invalid config address. Enter an http or https JSON config address',
   '推送影视配置到糖果': 'Push video config to Candy',
-  '电视当前不能接收（需管理员未锁定）': 'The TV cannot receive right now (admin, unlocked required)',
+  '电视当前不能接收（需管理员未锁定）':
+      'The TV cannot receive right now (admin, unlocked required)',
   '电视正在处理上一个请求，请稍等': 'The TV is processing the previous request',
-  '电视状态已变化，本次发送已取消，请重新扫码': 'TV state changed. This send was cancelled; scan again',
-  '粘贴 WebDAV 地址，点发送后填入电视，再填账号密码保存。': 'Paste the WebDAV address and send it to the TV, then enter the account and password and save.',
-  '粘贴影视 json 接口地址，点发送后电视自动载入。仅载入信任的接口，换接口后旧接口站点消失。': 'Paste the video JSON config address and send it; the TV loads it automatically. Only load trusted configs; the old config sites will disappear.',
-  '粘贴模块 zip 或配置地址，点发送后填入电视，再点下一步安装。仅安装信任的模块。': 'Paste a module zip or config address and send it to the TV, then tap Next to install. Only install trusted modules.',
-  '粘贴订阅地址，点发送后填入电视，再点保存。': 'Paste the subscription address and send it to the TV, then tap Save.',
+  '电视状态已变化，本次发送已取消，请重新扫码':
+      'TV state changed. This send was cancelled; scan again',
+  '粘贴 WebDAV 地址，点发送后填入电视，再填账号密码保存。':
+      'Paste the WebDAV address and send it to the TV, then enter the account and password and save.',
+  '粘贴影视 json 接口地址，点发送后电视自动载入。仅载入信任的接口，换接口后旧接口站点消失。':
+      'Paste the video JSON config address and send it; the TV loads it automatically. Only load trusted configs; the old config sites will disappear.',
+  '粘贴模块 zip 或配置地址，点发送后填入电视，再点下一步安装。仅安装信任的模块。':
+      'Paste a module zip or config address and send it to the TV, then tap Next to install. Only install trusted modules.',
+  '粘贴订阅地址，点发送后填入电视，再点保存。':
+      'Paste the subscription address and send it to the TV, then tap Save.',
   '扫码': 'Scan',
   '扫码输入': 'Scan to enter',
-  '手机连同一 Wi-Fi，扫码后粘贴地址发送，电视自动处理，不用遥控器打字': 'Connect your phone to the same Wi-Fi, scan, paste the address and send it. The TV handles it automatically — no remote typing.',
-  '局域网接收未开启或没有局域网地址，无法扫码。请在设置里开启手机遥控接收，或改用遥控键盘输入': 'LAN receiving is off or no LAN address is available, so scanning is unavailable. Turn on phone-remote receiving in Settings, or use the remote keyboard.',
-  '二维码 {0}:{1} 后过期，成功发送后立即失效': 'QR code expires in {0}:{1}; it expires right after a successful send',
+  '手机连同一 Wi-Fi，扫码后粘贴地址发送，电视自动处理，不用遥控器打字':
+      'Connect your phone to the same Wi-Fi, scan, paste the address and send it. The TV handles it automatically — no remote typing.',
+  '局域网接收未开启或没有局域网地址，无法扫码。请在「扫码推送」页开启接收，或改用遥控键盘输入':
+      'LAN receiving is off or no LAN address is available, so scanning is unavailable. Turn on receiving on the Scan to Push page, or use the remote keyboard.',
+  '二维码 {0}:{1} 后过期，成功发送后立即失效':
+      'QR code expires in {0}:{1}; it expires right after a successful send',
+  '扫码推送': 'Scan to Push',
+  '当前用户不是管理员，不能同步记录与设置；可只推接口，或切到管理员再一键同步。': 'The current user is not an admin and cannot sync records/settings. Push source only, or switch to admin.',
+  '脚本文件为空，已拒绝': 'Script file is empty; rejected.',
+  '脚本文件超过 16MB，已拒绝': 'Script file is over 16 MB; rejected.',
+  '{0} 是保留文件名，不会生成站点，已拒绝；请改名后重试':
+      '{0} is a reserved file name and would not become a site; rejected. Rename it and retry.',
+  '{0} 不像爬虫脚本（未找到 Spider/homeContent 入口），落盘也不会出现在站源，已拒绝':
+      '{0} does not look like a spider script (no Spider/homeContent entry); it would not appear in sources, so it was rejected.',
+  '脚本 {0} 已保存但本地资源扫描未确认到它（目录可能不可读），未报成功；请在接收设备影视配置页点「本地资源」刷新确认后重试':
+      'Script {0} was saved but the local-resources scan did not confirm it (the folder may be unreadable); not reported as success. Refresh Local Resources on the receiving device source page and retry.',
+  '已保存但本地资源扫描未确认到它（目录可能不可读），请在影视配置页点「本地资源」刷新确认':
+      'Saved, but the local-resources scan did not confirm it (the folder may be unreadable). Refresh Local Resources on the source page.',
+  '已保存但本地资源扫描未确认到它（目录可能不可读），请点「本地资源」刷新确认':
+      'Saved, but the local-resources scan did not confirm it (the folder may be unreadable). Tap Local Resources to refresh.',
+  '{0} 已存在（含旧位置同名副本），继续会覆盖主目录文件，旧副本仍被遮蔽；删除时将一并删除全部副本。':
+      '{0} already exists (including a same-name copy in the legacy location). Continuing overwrites the main-folder file; the legacy copy stays shadowed and all copies are deleted together on delete.',
+  '文件 {0} 在 {1} 个位置都有副本，将全部删除，对应站点随之消失，不会复活。':
+      '{0} has copies in {1} locations. All will be deleted and the site will disappear without coming back.',
+  '接收设备当前不能接收（需管理员未锁定），请在接收设备切到管理员并解锁后重新连接':
+      'The receiving device cannot receive now (admin, unlocked required). Switch to admin and unlock there, then reconnect.',
+  '本机已锁定，二维码不显示；解锁管理员后可管理扫码推送。':
+      'This device is locked, so the QR code is hidden. Unlock as admin to manage scan push.',
+  '接收已关闭，手机扫码将连不上本机。':
+      'Receiving is off; phones cannot connect to this device by scanning.',
+  '本次从影视配置进入已临时开启接收，离开本页自动恢复原开关状态；手动拨开关则按开关状态保持。':
+      'Receiving was temporarily turned on from source config; leaving this page restores the previous switch state. Toggling the switch manually keeps that state.',
+  '推送到手机/电脑': 'Push to phone / computer',
+  '在手机/电脑打开「扫码推送」开启接收，把它二维码下的推送地址用遥控键盘填到下方连接，可推接口配置与记录设置；脚本文件请用手机/电脑推送。旧配对已作废，每次推送重新连接。':
+      'Open Scan to Push on the phone/computer and turn on receiving, then enter its push address below with the remote keyboard to push source config and records/settings. Push script files from a phone/computer. Old pairing is void; reconnect for each push.',
+  '填接收设备推送地址（二维码下方那串）':
+      'Enter the receiving device push address (under its QR code)',
+  '断开，重新连接': 'Disconnect and reconnect',
+  '收配置/记录/脚本 · 推配置/记录': 'Receive config/records/scripts · Push config/records',
+  '接收设备已有同名脚本 {0}（含旧位置同名副本），继续会覆盖主目录文件，旧副本仍被遮蔽；删除时将一并删除全部副本。':
+      'The receiving device already has a script named {0} (including a legacy-location copy). Continuing overwrites the main-folder file; the legacy copy stays shadowed and all copies are deleted together on delete.',
+  '海报、目录、榜单和继续观看详情缓存会重新加载':
+      'Posters, catalog, charts and continue-watching detail cache will reload',
+  '将清理海报图片、目录与榜单缓存、继续观看详情缓存、模块安装包暂存等可重新下载的缓存，之后会按需重新加载。\n不会删除观看历史、收藏、追剧、已下载的视频、设置与配置、已安装模块。':
+      'Clears re-downloadable cache such as posters, catalog/charts, continue-watching detail cache and module package staging; it reloads on demand.\nWatch history, favorites, following, downloaded videos, settings/config and installed modules are kept.',
+  '旧 PC 形态：首页 / 追剧 / 历史 / 我的（详情/播放中不抢键）':
+      'Legacy PC layout: Home / Following / History / Mine (not intercepted in detail/playback)',
+  '把 .json 配置或 .py/.js 爬虫文件拖进窗口即可导入；也可以在影视配置页粘贴接口地址载入、点「添加 Python/JS 爬虫」选文件；播放记录与设置在设置「备份」里导出/恢复。下方可手动填接收设备推送地址，把本机的配置、记录设置与脚本推到接收设备。':
+      'Drag a .json config or .py/.js spider file into the window to import. You can also paste a source address on the source config page, or add Python/JS spiders there; export/restore history and settings under Settings → Backup. Below, enter a receiving-device push address manually to push this device config, records/settings and scripts.',
+  '等待手机扫码推送': 'Waiting for phone scan push',
+  '本机接收推送': 'Receive pushes on this device',
+  '推送到电视/电脑': 'Push to TV / computer',
+  '扫一扫': 'Scan',
+  '推送': 'Push',
+  '同步': 'Sync',
+  '推送成功': 'Push succeeded',
+  '同步完成': 'Sync complete',
+  '脚本已推送': 'Script pushed',
+  '推送失败（{0}）': 'Push failed ({0})',
+  '手动粘贴推送地址': 'Paste push address manually',
+  '对准接收设备屏幕上的二维码': 'Point at the QR code on the receiving device',
+  '相机不可用，无法扫码。可改用手动粘贴推送地址。':
+      'Camera unavailable. Paste the push address manually instead.',
+  '相机权限被拒绝，无法扫码。可在系统设置里允许糖果使用相机后重试，或改用手动粘贴推送地址。':
+      'Camera permission denied. Allow Candy to use the camera in system settings, or paste the push address manually.',
+  '这不是糖果扫码推送二维码，请扫接收设备「扫码推送」页上的二维码':
+      'This is not a Candy scan-push QR code. Scan the QR code on the receiving device Scan to Push page.',
+  '在下方粘贴接收设备二维码下的推送地址，同样可以推送':
+      'Paste the push address shown under the QR code below to push.',
+  '连不上接收设备：{0}。确认同一 Wi-Fi 后重新扫码':
+      'Cannot reach the receiving device: {0}. Check both are on the same Wi-Fi and scan again.',
+  '{0}。二维码已失效，下次推送重新扫码':
+      '{0}. The QR code has expired; scan again for the next push.',
+  '推送接口到接收设备？': 'Push this source to the receiving device?',
+  '接收设备将载入这个接口，换接口后旧接口站点消失。':
+      'The receiving device will load this source; sites from the old source will disappear.',
+  '同步到接收设备？': 'Sync to the receiving device?',
+  '接收设备上的用户、播放记录、收藏与设置将被本机的覆盖（接收设备显示形态保留）；若本机设了管理员密码，接收端恢复后用那个密码登录。':
+      'Users, watch history, favorites and settings on the receiving device will be overwritten by this device (its display mode is kept). If this device has an admin password, use it to sign in there afterwards.',
+  '接口配置也会按本机的载入，旧接口站点消失。':
+      'The source config will also be loaded from this device; old source sites will disappear.',
+  '本机当前没有可推送的接口地址，本次只同步记录与设置。':
+      'This device has no pushable source address; only records and settings will sync.',
+  '选择要推送的 Python/JS 爬虫文件': 'Choose a Python/JS spider file to push',
+  '选择文件失败：{0}': 'Failed to choose file: {0}',
+  '只收 .py 或 .js 爬虫文件：{0}': 'Only .py or .js spider files: {0}',
+  '脚本文件为空或超过 16MB，已拒绝': 'Script file is empty or over 16 MB; rejected.',
+  '覆盖已有脚本？': 'Overwrite existing script?',
+  '接收设备已有同名脚本 {0}，继续会覆盖原文件。':
+      'The receiving device already has a script named {0}; continuing overwrites it.',
+  '覆盖推送': 'Overwrite and push',
+  '当前用户不是管理员，二维码不显示；切到管理员后可管理扫码推送。':
+      'The current user is not an admin, so the QR code is hidden. Switch to admin to manage scan push.',
+  '手机连同一 Wi-Fi，用糖果「我的 → 扫码推送」扫码，可推接口配置、播放记录/收藏/设置与 py/js 脚本文件':
+      'Connect your phone to the same Wi-Fi and scan with Candy Me → Scan to Push to push source config, history/favorites/settings, and py/js script files.',
+  '扫不开就换一个地址再扫：': 'If scanning fails, try another address:',
+  '备用地址：{0}': 'Alternate addresses: {0}',
+  '二维码 5 分钟内有效，成功推送后立即失效；旧配对已作废，每次推送重新扫码':
+      'QR code is valid for 5 minutes and expires after a successful push. Old pairing is void; scan again for each push.',
+  '没有局域网地址，无法生成二维码。确认已连 Wi-Fi/网线后重开接收。':
+      'No LAN address, so no QR code can be generated. Check Wi-Fi/Ethernet and restart receiving.',
+  '接收已关闭，手机扫码将连不上本机。若以前关过手机遥控，升级后扫码推送也沿用关闭，打开上方开关即可。':
+      'Receiving is off; phones cannot connect by scanning. If you turned off the old phone remote, scan push stays off after upgrading — turn on the switch above.',
+  '开启后，另一台手机可以扫码把配置、记录设置与脚本推到本机。':
+      'When on, another phone can scan to push config, records/settings and scripts to this device.',
+  '电脑导入（不用扫码）': 'Import on computer (no scanning)',
+  '在接收设备打开「扫码推送」，扫屏幕二维码后选择要推送的内容。旧配对已作废，每次推送重新扫码。':
+      'Open Scan to Push on the receiving device, scan its QR code, then choose what to push. Old pairing is void; scan again for each push.',
+  '已连上接收设备 {0}，选择要推送的内容；推送成功后二维码失效。':
+      'Connected to receiving device {0}. Choose what to push; the QR code expires after a successful push.',
+  '或粘贴推送地址（二维码下方那串）': 'Or paste the push address (under the QR code)',
+  '推送中，接收设备载入可能要一会…':
+      'Pushing; loading on the receiving device may take a while…',
+  '一键同步接口、记录与设置': 'Sync source, records & settings',
+  '只推我的接口': 'Push my source only',
+  '只同步记录设置': 'Sync records & settings only',
+  '当前用户不是管理员，不能同步记录与设置；可只推接口/脚本，或切到管理员再一键同步。':
+      'The current user is not an admin and cannot sync records/settings. Push source/scripts only, or switch to admin.',
+  '或粘贴接口地址推送': 'Or paste a source address to push',
+  '推送脚本文件（.py/.js）': 'Push script file (.py/.js)',
+  '脚本保存到接收设备 Candy/py 或 Candy/js 并刷新本地资源；当前接口不是本地资源时不自动换接口，在接收设备影视配置页点「本地资源」载入。':
+      'Scripts are saved to Candy/py or Candy/js on the receiving device and local resources refresh. If its current source is not local resources, it is not switched automatically; tap Local Resources on its source config page to load.',
+  '断开，重新扫码': 'Disconnect and scan again',
+  '二维码已失效，请重新扫接收设备上的二维码':
+      'QR code expired. Scan the QR code on the receiving device again.',
+  '接收设备正在处理上一个请求，请稍等':
+      'The receiving device is handling the previous request; please wait.',
+  '接收设备状态已变化，本次推送已取消，请重新扫码':
+      'The receiving device state changed; this push was cancelled. Scan again.',
+  '接收设备当前不能载入接口（需管理员未锁定）':
+      'The receiving device cannot load a source now (admin, unlocked required).',
+  '手机已推送接口，接收设备载入中…': 'Phone pushed a source; loading on the receiving device…',
+  '推送载入失败：{0}': 'Push loading failed: {0}',
+  '同步内容不对': 'Invalid sync content.',
+  '接收设备状态已变化，本次同步已取消，请重新扫码':
+      'The receiving device state changed; this sync was cancelled. Scan again.',
+  '接收设备当前不能同步（需管理员未锁定）':
+      'The receiving device cannot sync now (admin, unlocked required).',
+  '手机同步中…': 'Phone syncing…',
+  '同步失败：{0}': 'Sync failed: {0}',
+  '脚本文件不对，只收 .py 或 .js 文件':
+      'Invalid script file; only .py or .js files are accepted.',
+  '脚本文件内容损坏，请重新选择文件推送':
+      'Script file content is corrupt; choose the file again.',
+  '接收设备当前不能接收脚本（需管理员未锁定）':
+      'The receiving device cannot receive scripts now (admin, unlocked required).',
+  '手机已推送脚本 {0}，接收设备保存中…':
+      'Phone pushed script {0}; saving on the receiving device…',
+  '已有同名脚本 {0}，等手机确认是否覆盖':
+      'A script named {0} already exists; waiting for phone overwrite confirmation.',
+  '接收设备已有同名脚本 {0}': 'The receiving device already has a script named {0}.',
+  '脚本推送失败：{0}': 'Script push failed: {0}',
+  '本机当前不能接收脚本（需管理员未锁定）':
+      'This device cannot receive scripts now (admin, unlocked required).',
+  '脚本 {0} 已保存到 {1}/{2}，在影视配置页点「本地资源」即可载入':
+      'Script {0} saved to {1}/{2}. Tap Local Resources on the source config page to load it.',
 };

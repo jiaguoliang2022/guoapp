@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- TV 无相机、扫码推送只显示二维码等手机扫：剔除
+         main 与 mobile_scanner 插件声明的 CAMERA 权限与
+         camera feature，电视包不带相机权限（305 自查 F3）。
+         插件本体（MLKit barcode）是 Flutter 全局依赖、
+         GeneratedPluginRegistrant 全 flavor 注册，无法按
+         flavor 剔除包体；TV 端从不调用扫码（发送卡不渲染），
+         只是死代码体积。 -->
+    <uses-permission android:name="android.permission.CAMERA"
+        tools:node="remove"/>
+    <uses-feature android:name="android.hardware.camera"
+        tools:node="remove"/>
+</manifest>

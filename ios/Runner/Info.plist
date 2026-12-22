@@ -15,7 +15,9 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>手机遥控与投屏需要在同一 Wi-Fi 下找到你的电视和手机。</string>
+	<string>扫码推送与投屏需要在同一 Wi-Fi 下连接你的电视和手机。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>扫码推送需要用相机扫描电视屏幕上的二维码，把配置、记录设置与脚本推到电视。</string>
 	<key>CFBundleName</key>
 	<string>duanju_app</string>
 	<key>CFBundlePackageType</key>

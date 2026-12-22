@@ -41,6 +41,17 @@ const _skipDirectories = {
 /// index.js 形态不生成站点。
 const _skipFiles = {'__init__.py', '智能加载.py', 'smart_load.py'};
 
+/// 爬虫单文件上限，扫描/推送/拖放/添加统一口径（305 F1）：
+/// 此前推送与拖放收 16MiB、扫描跳过 >8MiB，推成功却在
+/// 站源里不可见。扫描只读头部 256KiB 嗅探，放宽到 16MiB
+/// 无整文件读入代价，故对齐上限而非收紧入口。
+const smartLoadScriptMaxBytes = 16 * 1024 * 1024;
+
+/// 保留文件名（包标记/基类/智能加载自身）：落盘也不会
+/// 生成站点，入口校验须与扫描同口径拒绝。
+bool isReservedSpiderFileName(String name) =>
+    _skipFiles.contains(name.toLowerCase());
+
 class SmartLoadSite {
   const SmartLoadSite({
     required this.key,
@@ -389,7 +400,7 @@ SmartLoadScan scanSmartLoadDirectoryDetailed(Directory root) {
     try {
       final file = File(path);
       final length = file.lengthSync();
-      if (length == 0 || length > 8 * 1024 * 1024) continue;
+      if (length == 0 || length > smartLoadScriptMaxBytes) continue;
       final handle = file.openSync();
       try {
         head = utf8.decode(

@@ -8,7 +8,7 @@ import '../../follow_updater.dart';
 import '../../listen/listen_page.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../../remote/remote_page.dart';
+import '../../remote/scan_push_page.dart';
 import '../../reserve/reserve_page.dart';
 import '../../stats/watch_stats_page.dart';
 import '../app_scope.dart';
@@ -63,11 +63,9 @@ class MinePage extends StatelessWidget {
       child: ListenableBuilder(
         listenable: store,
         // 版式认 tvLayout：PC A 方案走 TV「我的」版式。
-        builder: (context, _) => switch (
-          AppScope.tvLayoutOf(context)
-              ? FormFactor.television
-              : AppScope.formFactorOf(context)
-        ) {
+        builder: (context, _) => switch (AppScope.tvLayoutOf(context)
+            ? FormFactor.television
+            : AppScope.formFactorOf(context)) {
           FormFactor.phone => _phone(context),
           FormFactor.pad || FormFactor.window => _wide(context),
           FormFactor.television => _television(context),
@@ -171,8 +169,8 @@ class MinePage extends StatelessWidget {
   void _openStats(BuildContext context) =>
       openPage<void>(context, (_) => WatchStatsPage(store: store));
 
-  void _openRemote(BuildContext context) =>
-      openPage<void>(context, (_) => RemotePage(store: store));
+  void _openScanPush(BuildContext context) =>
+      openPage<void>(context, (_) => ScanPushPage(store: store));
 
   /// 入口分组（短剧之家「我的」）：我的 / 娱乐 / 设置，玻璃分组卡 +
   /// 彩色圆图标 + 行分隔；经典模式保持单卡列表。听歌在娱乐组；
@@ -279,11 +277,11 @@ class MinePage extends StatelessWidget {
             onTap: () => _openListen(context),
           ),
           _Entry(
-            icon: Icons.settings_remote_outlined,
-            title: tr('手机遥控'),
+            icon: Icons.qr_code_2_rounded,
+            title: tr('扫码推送'),
             color: const Color(0xFF14B8A6),
             v3: _v3,
-            onTap: () => _openRemote(context),
+            onTap: () => _openScanPush(context),
           ),
         ],
       ),
@@ -529,7 +527,7 @@ class MinePage extends StatelessWidget {
 
 /// TV「我的」显式分区（糖葫芦版式自写）：最近观看行
 /// （≤6 海报 + 全部）/ 瓷砖行一（用户/[模块]/追剧/听歌）/
-/// 瓷砖行二（手机遥控/听剧/预约/观看统计）三段节点表，
+/// 瓷砖行二（扫码推送/听剧/预约/观看统计）三段节点表，
 /// 方向键只走表：行内逐格、上下按列比例落相邻行、上边缘
 /// 交壳层回顶栏、左边缘交壳层回侧栏、右/下边缘停住。
 /// 无最近观看时首段为空、入口落用户瓷砖（壳层 entryFocus）。
@@ -579,9 +577,7 @@ class _TelevisionMineState extends State<_TelevisionMine> {
         ? pcTvGridColumns(contentWidth)
         : ((contentWidth + 20) / 175).floor().clamp(5, 10);
     const gap = 20.0;
-    final inset = pcTv
-        ? V3.pageInset(FormFactor.television)
-        : televisionInset;
+    final inset = pcTv ? V3.pageInset(FormFactor.television) : televisionInset;
     final padding = EdgeInsets.fromLTRB(inset, 14, inset, 27);
     final history = store.history;
     final recent = history.take(columns - 1).toList();
@@ -725,13 +721,13 @@ class _TelevisionMineState extends State<_TelevisionMine> {
                   children: [
                     Expanded(
                       child: _TelevisionEntry(
-                        icon: Icons.settings_remote_outlined,
+                        icon: Icons.qr_code_2_rounded,
                         v3: page._v3,
                         color: const Color(0xFF14B8A6),
                         focusNode: _entryNode('remote'),
-                        title: tr('手机遥控'),
-                        subtitle: tr('扫码推送配置 · 配对码遥控'),
-                        onTap: () => page._openRemote(context),
+                        title: tr('扫码推送'),
+                        subtitle: tr('收配置/记录/脚本 · 推配置/记录'),
+                        onTap: () => page._openScanPush(context),
                       ),
                     ),
                     Expanded(

@@ -1,7 +1,7 @@
 name: duanju_app
 description: 独立运行的多端短剧应用
 publish_to: none
-version: 2.6.10+304
+version: 2.6.11+305
 
 environment:
   sdk: '>=3.12.0 <4.0.0'
@@ -34,6 +34,11 @@ dependencies:
   dynamic_color: ^2.1.0
   url_launcher: ^6.3.3
   qr_flutter: ^4.1.0
+  # 手机扫 TV 扫码推送二维码（305）：单依赖，Android 用
+  # CameraX+MLKit 内置模型（无 GMS 也能扫，包体约 +3~10MB），
+  # iOS/macOS 用 AVFoundation；Windows/Linux 无插件，扫码
+  # 入口只在 Android/iOS 显示，PC 走拖放/导入等价路径。
+  mobile_scanner: ^7.5.1
   lpinyin: ^2.0.3
   google_mlkit_translation: 0.15.1
   # 旧借力/小智 token 系统凭据库清理（见 lib/legacy_secret_cleanup.dart）

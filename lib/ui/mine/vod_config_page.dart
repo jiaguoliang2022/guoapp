@@ -15,7 +15,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../smart_load.dart';
 import '../../source_modules.dart';
-import '../../remote/remote_page.dart';
+import '../../remote/scan_push_page.dart';
 import '../app_scope.dart';
 import '../modules/module_install.dart';
 import '../settings/settings_rows.dart';
@@ -91,8 +91,11 @@ class _VodConfigPageState extends State<VodConfigPage> {
   // busy 时控件保焦拦动作，不禁用正聚焦控件掉焦。
   bool get _canManage => _store.profile.admin && !_store.locked;
 
-  VoidCallback? _guard(VoidCallback action) =>
-      !_canManage ? null : _busy ? () {} : action;
+  VoidCallback? _guard(VoidCallback action) => !_canManage
+      ? null
+      : _busy
+      ? () {}
+      : action;
 
   // 删项还焦落点：本地爬虫/历史接口落相邻行，无存活落
   // 添加/载入钮；清除接口后清除钮消失、输入框已空载入钮
@@ -226,9 +229,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
         await onIndex(input);
         if (_cancelRequested) {
           if (mounted) {
-            setState(
-              () => _error = tr('已停止等待：在线仓库列表以当前显示为准'),
-            );
+            setState(() => _error = tr('已停止等待：在线仓库列表以当前显示为准'));
           }
         } else {
           _show(tr('在线仓库已切换'));
@@ -262,9 +263,11 @@ class _VodConfigPageState extends State<VodConfigPage> {
       final isLocalFile = !isUrl && isLocalConfigInput(input);
       var address = input;
       if (isLocalFile) {
+        final rootPaths = await localResourceRootPaths();
         final resolved = resolveLocalConfigInput(
           input,
-          await localResourceRootPath(),
+          rootPaths.first,
+          rootPaths: rootPaths,
         );
         if (resolved == null) {
           if (mounted) {
@@ -572,14 +575,27 @@ class _VodConfigPageState extends State<VodConfigPage> {
   Future<void> _deleteLocalSite(SmartLoadSite site) async {
     if (!_canManage || _busy) return;
     final idsBefore = [
-      for (final item in _localScan?.sites ?? const <SmartLoadSite>[])
-        item.key,
+      for (final item in _localScan?.sites ?? const <SmartLoadSite>[]) item.key,
     ];
+    // 同名查全部扫描目录（305 P2-5）：主目录遮蔽旧目录
+    // 同名副本，只删主目录旧脚本会复活成站点；一并删。
+    final copies = localScriptCopies(
+      _localScan?.effectiveRootPaths ?? [site.path],
+      isPython: site.isPython,
+      name: site.relativePath.split('/').last,
+    );
     final accepted = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(tr('删除本地爬虫？')),
-        content: Text(tr('文件 {0} 会被删除，对应站点随之消失。', [site.relativePath])),
+        content: Text(
+          copies.length > 1
+              ? tr('文件 {0} 在 {1} 个位置都有副本，将全部删除，对应站点随之消失，不会复活。', [
+                  site.relativePath,
+                  copies.length,
+                ])
+              : tr('文件 {0} 会被删除，对应站点随之消失。', [site.relativePath]),
+        ),
         actions: [
           TextButton(
             autofocus: true,
@@ -595,7 +611,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
     );
     if (accepted != true || !mounted) return;
     try {
-      await File(site.path).delete();
+      final targets = copies.isEmpty ? [File(site.path)] : copies;
+      for (final target in targets) {
+        if (await target.exists()) await target.delete();
+      }
     } catch (failure) {
       _show(tr('删除失败：{0}', [failure]));
       return;
@@ -703,17 +722,27 @@ class _VodConfigPageState extends State<VodConfigPage> {
       _show(tr('所选文件里没有 .{0} 爬虫文件，已跳过 {1} 个', [extension, skipped]));
       return;
     }
-    final rootPath = await localResourceRootPath();
+    final rootPaths = await localResourceRootPaths();
+    final rootPath = rootPaths.first;
     final existing = [
       for (final file in matching)
-        if (File('$rootPath/$extension/${file.name}').existsSync()) file.name,
+        if (localScriptCopies(
+          rootPaths,
+          isPython: isPython,
+          name: file.name,
+        ).isNotEmpty)
+          file.name,
     ];
     if (existing.isNotEmpty && mounted) {
       final accepted = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: Text(tr('覆盖已有爬虫？')),
-          content: Text(tr('{0} 已存在，继续会覆盖原文件。', [existing.join(tr('、'))])),
+          content: Text(
+            tr('{0} 已存在（含旧位置同名副本），继续会覆盖主目录文件，旧副本仍被遮蔽；删除时将一并删除全部副本。', [
+              existing.join(tr('、')),
+            ]),
+          ),
           actions: [
             TextButton(
               autofocus: true,
@@ -730,6 +759,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
       if (accepted != true || !mounted) return;
     }
     var added = 0;
+    final addedNames = <String>[];
     final failures = <String>[];
     for (final file in matching) {
       try {
@@ -740,11 +770,25 @@ class _VodConfigPageState extends State<VodConfigPage> {
           bytes: await file.read(),
         );
         added++;
+        addedNames.add(file.name);
       } catch (failure) {
         failures.add('${file.name}：$failure');
       }
     }
     await _reloadLocalScan();
+    // 落盘后校验真进扫描（305 F1）：没进的报错不报成功。
+    final scanAfterAdd = _localScan;
+    if (scanAfterAdd != null) {
+      for (final name in addedNames) {
+        if (!scanContainsLocalScript(
+          scanAfterAdd,
+          isPython: isPython,
+          name: name,
+        )) {
+          failures.add('$name：${tr('已保存但本地资源扫描未确认到它（目录可能不可读），请点「本地资源」刷新确认')}');
+        }
+      }
+    }
     if (added > 0) {
       // 自动载入：不管当前接口是不是本地资源，添加完直接
       // 切换载入，站点立刻可用，不停在「未载入」。
@@ -1069,17 +1113,21 @@ class _VodConfigPageState extends State<VodConfigPage> {
                         ),
                       ),
                       // 扫码首选（303）：TV 原地弹窗扫码自动载入，
-                      // 不再跳遥控页；手机/PC 保留原推送页。
+                      // 不再跳推送页；手机/PC 保留扫码推送页。
                       if (AppScope.of(context).television)
                         ScanInputButton(
                           store: _store,
                           filled: true,
                           enabled: _canManage && !_busy,
                           title: tr('推送影视配置到糖果'),
-                          hint: tr('粘贴影视 json 接口地址，点发送后电视自动载入。仅载入信任的接口，换接口后旧接口站点消失。'),
+                          hint: tr(
+                            '粘贴影视 json 接口地址，点发送后电视自动载入。仅载入信任的接口，换接口后旧接口站点消失。',
+                          ),
                           placeholder: 'https://…/config.json',
                           validate: isValidConfigPushUrl,
-                          invalidMessage: tr('接口地址不对，填 http 或 https 开头的 json 接口地址'),
+                          invalidMessage: tr(
+                            '接口地址不对，填 http 或 https 开头的 json 接口地址',
+                          ),
                           onSubmit: (url) async {
                             _controller.text = url;
                             if (mounted) {
@@ -1090,23 +1138,23 @@ class _VodConfigPageState extends State<VodConfigPage> {
                               });
                             }
                             try {
-                            final onIndex = widget.onIndexAddress;
-                            if (onIndex != null && _isIndexAddress(url)) {
-                              await onIndex(url);
-                              return tr('在线仓库已切换');
-                            }
-                            final message = await loadVodConfigUrl(
-                              _repository,
-                              _store,
-                              url,
-                              shouldCancel: () =>
-                                  RemoteReceiver
-                                      .instance
-                                      .scanCancelRequested ||
-                                  _cancelRequested,
-                            );
-                            await _reload();
-                            return message;
+                              final onIndex = widget.onIndexAddress;
+                              if (onIndex != null && _isIndexAddress(url)) {
+                                await onIndex(url);
+                                return tr('在线仓库已切换');
+                              }
+                              final message = await loadVodConfigUrl(
+                                _repository,
+                                _store,
+                                url,
+                                shouldCancel: () =>
+                                    RemoteReceiver
+                                        .instance
+                                        .scanCancelRequested ||
+                                    _cancelRequested,
+                              );
+                              await _reload();
+                              return message;
                             } finally {
                               if (mounted) {
                                 setState(() {
@@ -1124,18 +1172,15 @@ class _VodConfigPageState extends State<VodConfigPage> {
                           child: OutlinedButton.icon(
                             onPressed: _guard(
                               () => Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => RemotePage(
-                                        store: _store,
-                                        configPush: true,
-                                      ),
-                                    ),
+                                MaterialPageRoute<void>(
+                                  builder: (_) => ScanPushPage(
+                                    store: _store,
+                                    configPush: true,
                                   ),
+                                ),
+                              ),
                             ),
-                            icon: const Icon(
-                              Icons.qr_code_2_rounded,
-                              size: 18,
-                            ),
+                            icon: const Icon(Icons.qr_code_2_rounded, size: 18),
                             label: Text(tr('扫码推送')),
                           ),
                         ),
@@ -1302,13 +1347,17 @@ class _VodConfigPageState extends State<VodConfigPage> {
                               ]),
                             },
                             onTap: () {
-                                    _controller.value = TextEditingValue(
-                                      text: config.relativePath,
-                                      selection: TextSelection.collapsed(
-                                        offset: config.relativePath.length,
-                                      ),
-                                    );
-                                  },
+                              // 填绝对路径（305 P1-3）：只填相对
+                              // 路径会按主目录/猜兄弟目录解析，
+                              // 旧目录 config 在 mac 容器/Win
+                              // 重定向下找不到或载错文件。
+                              _controller.value = TextEditingValue(
+                                text: config.path,
+                                selection: TextSelection.collapsed(
+                                  offset: config.path.length,
+                                ),
+                              );
+                            },
                           ),
                       ],
                     ),
@@ -1358,13 +1407,13 @@ class _VodConfigPageState extends State<VodConfigPage> {
                             // 点选只填入输入框，确认后点「载入接口」才换接口，
                             // 避免误触直接把当前站点全换掉。
                             onTap: () {
-                                    _controller.value = TextEditingValue(
-                                      text: address,
-                                      selection: TextSelection.collapsed(
-                                        offset: address.length,
-                                      ),
-                                    );
-                                  },
+                              _controller.value = TextEditingValue(
+                                text: address,
+                                selection: TextSelection.collapsed(
+                                  offset: address.length,
+                                ),
+                              );
+                            },
                           ),
                       ],
                     ),
@@ -1513,114 +1562,120 @@ class _LocalFileBrowserState extends State<LocalFileBrowser> {
         if (!didPop) Navigator.pop(context, <File>[]);
       },
       child: AlertDialog(
-      title: Text(
-        tr(
-          widget.extension == 'py' ? '选择 Python 爬虫文件（可多选）' : '选择 JS 爬虫文件（可多选）',
+        title: Text(
+          tr(
+            widget.extension == 'py'
+                ? '选择 Python 爬虫文件（可多选）'
+                : '选择 JS 爬虫文件（可多选）',
+          ),
         ),
-      ),
-      content: SizedBox(
-        width: double.maxFinite,
-        height: MediaQuery.sizeOf(context).height * 0.6,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _path,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall,
-            ),
-            Row(
-              children: [
-                TextButton.icon(
-                  onPressed: _path == _root
-                      ? null
-                      : () => _load(Directory(_path).parent.path),
-                  icon: const Icon(Icons.arrow_upward_rounded),
-                  label: Text(tr('上级目录')),
-                ),
-                TextButton(
-                  onPressed: _files.isEmpty
-                      ? null
-                      : () => setState(
-                          () =>
-                              _selected.addAll(_files.map((file) => file.path)),
-                        ),
-                  child: Text(tr('全选本夹 {0} 个', [_files.length])),
-                ),
-              ],
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _error.isNotEmpty
-                  ? Center(
-                      child: Text(
-                        tr('读不了这个目录：{0}。请给糖果开「全部文件访问」，或用系统选择器。', [_error]),
-                      ),
-                    )
-                  : _dirs.isEmpty && _files.isEmpty
-                  ? Center(
-                      child: Text(tr('这个文件夹里没有 .{0} 文件', [widget.extension])),
-                    )
-                  : ListView(
-                      children: [
-                        for (final (index, dir) in _dirs.indexed)
-                          ListTile(
-                            focusNode: index == 0 ? _firstEntryFocus : null,
-                            autofocus: _remoteForm(context) && index == 0,
-                            leading: const Icon(Icons.folder_rounded),
-                            title: Text(dir.path.split('/').last),
-                            trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: () => _load(dir.path),
-                          ),
-                        for (final (index, file) in _files.indexed)
-                          CheckboxListTile(
-                            focusNode: _dirs.isEmpty && index == 0
-                                ? _firstEntryFocus
-                                : null,
-                            autofocus: _remoteForm(context) && _dirs.isEmpty && index == 0,
-                            value: _selected.contains(file.path),
-                            title: Text(file.path.split('/').last),
-                            secondary: Icon(
-                              widget.extension == 'py'
-                                  ? Icons.terminal_rounded
-                                  : Icons.javascript_rounded,
+        content: SizedBox(
+          width: double.maxFinite,
+          height: MediaQuery.sizeOf(context).height * 0.6,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _path,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+              Row(
+                children: [
+                  TextButton.icon(
+                    onPressed: _path == _root
+                        ? null
+                        : () => _load(Directory(_path).parent.path),
+                    icon: const Icon(Icons.arrow_upward_rounded),
+                    label: Text(tr('上级目录')),
+                  ),
+                  TextButton(
+                    onPressed: _files.isEmpty
+                        ? null
+                        : () => setState(
+                            () => _selected.addAll(
+                              _files.map((file) => file.path),
                             ),
-                            onChanged: (checked) => setState(() {
-                              if (checked ?? false) {
-                                _selected.add(file.path);
-                              } else {
-                                _selected.remove(file.path);
-                              }
-                            }),
                           ),
-                      ],
-                    ),
-            ),
-          ],
+                    child: Text(tr('全选本夹 {0} 个', [_files.length])),
+                  ),
+                ],
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _error.isNotEmpty
+                    ? Center(
+                        child: Text(
+                          tr('读不了这个目录：{0}。请给糖果开「全部文件访问」，或用系统选择器。', [_error]),
+                        ),
+                      )
+                    : _dirs.isEmpty && _files.isEmpty
+                    ? Center(
+                        child: Text(tr('这个文件夹里没有 .{0} 文件', [widget.extension])),
+                      )
+                    : ListView(
+                        children: [
+                          for (final (index, dir) in _dirs.indexed)
+                            ListTile(
+                              focusNode: index == 0 ? _firstEntryFocus : null,
+                              autofocus: _remoteForm(context) && index == 0,
+                              leading: const Icon(Icons.folder_rounded),
+                              title: Text(dir.path.split('/').last),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => _load(dir.path),
+                            ),
+                          for (final (index, file) in _files.indexed)
+                            CheckboxListTile(
+                              focusNode: _dirs.isEmpty && index == 0
+                                  ? _firstEntryFocus
+                                  : null,
+                              autofocus:
+                                  _remoteForm(context) &&
+                                  _dirs.isEmpty &&
+                                  index == 0,
+                              value: _selected.contains(file.path),
+                              title: Text(file.path.split('/').last),
+                              secondary: Icon(
+                                widget.extension == 'py'
+                                    ? Icons.terminal_rounded
+                                    : Icons.javascript_rounded,
+                              ),
+                              onChanged: (checked) => setState(() {
+                                if (checked ?? false) {
+                                  _selected.add(file.path);
+                                } else {
+                                  _selected.remove(file.path);
+                                }
+                              }),
+                            ),
+                        ],
+                      ),
+              ),
+            ],
+          ),
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(tr('系统选择器')),
-        ),
-        TextButton(
-          focusNode: _cancelFocus,
-          onPressed: () => Navigator.pop(context, <File>[]),
-          child: Text(tr('取消')),
-        ),
-        FilledButton(
-          onPressed: _selected.isEmpty
-              ? null
-              : () => Navigator.pop(context, [
-                  for (final path in _selected) File(path),
-                ]),
-          child: Text(tr('添加 {0} 个', [_selected.length])),
-        ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('系统选择器')),
+          ),
+          TextButton(
+            focusNode: _cancelFocus,
+            onPressed: () => Navigator.pop(context, <File>[]),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: _selected.isEmpty
+                ? null
+                : () => Navigator.pop(context, [
+                    for (final path in _selected) File(path),
+                  ]),
+            child: Text(tr('添加 {0} 个', [_selected.length])),
+          ),
+        ],
       ),
     );
   }

@@ -26,7 +26,7 @@ Future<String?> showScanInputDialog(
   final receiver = RemoteReceiver.instance;
   // 确保局域网服务在跑（尊重设置里手动关闭：关了就不开，
   // 弹窗里明说改用遥控键盘，不摆假二维码）。
-  await receiver.sync(store: store, television: true, openDrama: null);
+  await receiver.sync(store: store, television: true);
   if (!context.mounted) return null;
   final session = receiver.beginScanInput(
     title: title,
@@ -121,7 +121,7 @@ class _ScanInputDialogState extends State<_ScanInputDialog> {
             const SizedBox(height: 16),
             if (session == null || urls.isEmpty)
               Text(
-                tr('局域网接收未开启或没有局域网地址，无法扫码。请在设置里开启手机遥控接收，或改用遥控键盘输入'),
+                tr('局域网接收未开启或没有局域网地址，无法扫码。请在「扫码推送」页开启接收，或改用遥控键盘输入'),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: theme.colorScheme.error),
               )
@@ -223,9 +223,7 @@ class _ScanInputDialogState extends State<_ScanInputDialog> {
               Navigator.pop(context);
             },
             child: Text(
-              session != null && session.submitting
-                  ? tr('停止载入')
-                  : tr('取消'),
+              session != null && session.submitting ? tr('停止载入') : tr('取消'),
             ),
           ),
         ),

@@ -1,204 +1,89 @@
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
+import '../lan_util.dart' show isPrivateIpv4;
 
-import '../lan_util.dart' show lanTokenMatches;
-import '../models.dart';
-
-/// 手机遥控电视的局域网协议（借鉴唐三果 PhoneConsole 的思路，全新实现）。
+/// 扫码推送协议（305）：手机扫 TV/PC 屏幕上的一次性二维码，
+/// 在同一局域网把影视配置地址、播放记录/收藏/设置、py/js
+/// 脚本文件推到接收端。旧手机遥控（配对码/持久令牌/广播
+/// 发现/推剧播放）已删除，旧配对令牌一律作废，需重新扫码。
 ///
-/// 发现：电视端每 2 秒 UDP 广播到 [remoteBeaconPort]，
-/// 载荷 {app:'candy-remote', v:1, name, port}。
-/// 配对：电视屏幕显示 6 位配对码，手机 POST /pair 换取令牌；
-/// 之后 GET /state、POST /cmd 都带 x-remote-token 头。
-/// 仅限局域网私网地址，配对失败多次会短暂锁定。
-///
-/// 自动连接（配对记忆）不能一上来就把持久令牌发给广播里自称
-/// 是电视的地址：伪造广播可把手机引到攻击者主机骗走令牌。
-/// 手机先 POST /verify 发随机 nonce，电视回 HMAC 证明（密钥
-/// 即令牌本身，手机不发送令牌）；证明绑定 nonce+设备 id+
-/// 目标 host:port，服务端用连接的 localAddress/localPort
-/// 计算，攻击者把挑战转发给真电视也会因 host 不符被识破。
-/// 验证通过后才带令牌请求。
-const remoteBeaconPort = 48766;
-const remoteAppTag = 'candy-remote';
+/// 二维码内容是接收端局域网地址 `http://<私网IP>:<端口>/config?t=<令牌>`：
+/// 系统相机扫开是填配置地址的网页（configPushPageHtml），
+/// 糖果内扫码解析出同一地址后直达推送页，用同一令牌调
+/// /config、/sync、/script。令牌一次性、5 分钟过期、成功
+/// 即作废可刷新；与 303 各入口扫码输入会话令牌隔离，
+/// 互不能冒用。仅私网/回环来源可达（服务端校验）。
 
-/// 电视身份证明：HMAC-SHA256(key=配对令牌)。
-String remoteVerifyProof({
-  required String token,
-  required String nonce,
-  required String deviceId,
-  required String host,
-  required int port,
-}) => Hmac(sha256, utf8.encode(token))
-    .convert(utf8.encode('candy-remote-verify:v1:$nonce:$deviceId:$host:$port'))
-    .toString();
-
-/// 令牌代次指纹：电视解除配对轮换令牌后指纹随之变化，手机
-/// 据此区分「真电视令牌已轮换」与「对端根本不是那台电视」。
-/// 截断到 16 位十六进制，只作代次标识不作凭证。
-String remoteTokenEpoch({required String token, required String deviceId}) =>
-    Hmac(sha256, utf8.encode(token))
-        .convert(utf8.encode('candy-remote-epoch:v1:$deviceId'))
-        .toString()
-        .substring(0, 16);
-
-/// 常量时间比较证明/指纹（长度不同直接不等）。
-bool remoteProofMatches(String submitted, String expected) =>
-    lanTokenMatches(submitted, expected);
-
-/// 遥控指令。open 携带 drama（手机选剧推到电视播）。
-enum RemoteCommand {
-  play,
-  pause,
-  toggle,
-  next,
-  previous,
-  seekBy,
-  seekTo,
-  episode,
-  volume,
-  mute,
-  speed,
-  open;
-
-  static RemoteCommand? byName(String? name) {
-    for (final value in values) {
-      if (value.name == name) return value;
-    }
-    return null;
-  }
-}
-
-/// 电视端当前播放状态快照，手机面板轮询展示。
-class RemoteState {
-  const RemoteState({
-    required this.idle,
-    this.title = '',
-    this.dramaId = '',
-    this.cover = '',
-    this.episodeLabel = '',
-    this.episodeIndex = 0,
-    this.episodeCount = 0,
-    this.positionSeconds = 0,
-    this.durationSeconds = 0,
-    this.playing = false,
-    this.volume = 100,
-    this.speed = 1,
-    this.listenOnly = false,
-  });
-
-  /// 没有正在播放的内容（只能推剧或等电视端开播）。
-  final bool idle;
-  final String title;
-  final String dramaId;
-  final String cover;
-  final String episodeLabel;
-  final int episodeIndex;
-  final int episodeCount;
-  final double positionSeconds;
-  final double durationSeconds;
-  final bool playing;
-  final double volume;
-  final double speed;
-  final bool listenOnly;
-
-  Map<String, dynamic> toJson() => {
-    'idle': idle,
-    'title': title,
-    'dramaId': dramaId,
-    'cover': cover,
-    'episodeLabel': episodeLabel,
-    'episodeIndex': episodeIndex,
-    'episodeCount': episodeCount,
-    'positionSeconds': positionSeconds,
-    'durationSeconds': durationSeconds,
-    'playing': playing,
-    'volume': volume,
-    'speed': speed,
-    'listenOnly': listenOnly,
-  };
-
-  factory RemoteState.fromJson(Map<String, dynamic> json) => RemoteState(
-    idle: json['idle'] == true,
-    title: json['title'] as String? ?? '',
-    dramaId: json['dramaId'] as String? ?? '',
-    cover: json['cover'] as String? ?? '',
-    episodeLabel: json['episodeLabel'] as String? ?? '',
-    episodeIndex: (json['episodeIndex'] as num?)?.toInt() ?? 0,
-    episodeCount: (json['episodeCount'] as num?)?.toInt() ?? 0,
-    positionSeconds: (json['positionSeconds'] as num?)?.toDouble() ?? 0,
-    durationSeconds: (json['durationSeconds'] as num?)?.toDouble() ?? 0,
-    playing: json['playing'] == true,
-    volume: (json['volume'] as num?)?.toDouble() ?? 100,
-    speed: (json['speed'] as num?)?.toDouble() ?? 1,
-    listenOnly: json['listenOnly'] == true,
-  );
-}
-
-/// 一次指令请求体：{cmd, value?, drama?}。
-class RemoteRequest {
-  const RemoteRequest({required this.command, this.value, this.drama});
-
-  final RemoteCommand command;
-
-  /// seekBy 秒数 / seekTo 秒数 / episode 集下标 / volume 增量 / speed 倍速。
-  final double? value;
-  final Drama? drama;
-
-  Map<String, dynamic> toJson() => {
-    'cmd': command.name,
-    if (value != null) 'value': value,
-    if (drama != null) 'drama': drama!.toJson(),
-  };
-
-  static RemoteRequest? fromJson(Map<String, dynamic> json) {
-    final command = RemoteCommand.byName(
-      json['cmd'] is String ? json['cmd'] as String : null,
-    );
-    if (command == null) return null;
-    Drama? drama;
-    final rawDrama = json['drama'];
-    if (rawDrama is Map) {
-      try {
-        drama = Drama.fromJson(Map<String, dynamic>.from(rawDrama));
-      } catch (_) {
-        return null;
-      }
-      if (drama.id.isEmpty) drama = null;
-    }
-    if (command == RemoteCommand.open && drama == null) return null;
-    final rawValue = json['value'];
-    final value = rawValue is num ? rawValue.toDouble() : null;
-    // 1e999 等会解成 Infinity，后续 round/clamp 直接抛错。
-    if (value != null && !value.isFinite) return null;
-    return RemoteRequest(command: command, value: value, drama: drama);
-  }
-}
-
-/// 发现到的一台可遥控设备。
-class RemoteDevice {
-  const RemoteDevice({
-    required this.name,
+/// 手机糖果内扫码解析出的推送目标。
+class ScanPushTarget {
+  const ScanPushTarget({
     required this.host,
     required this.port,
-    this.id = '',
+    required this.token,
   });
 
-  final String name;
-  // 电视持久设备 id：IP/端口变了也能认出是同一台，配对免重扫。
-  final String id;
   final String host;
   final int port;
+  final String token;
 
   String get address => '$host:$port';
 
   @override
   bool operator ==(Object other) =>
-      other is RemoteDevice && other.host == host && other.port == port;
+      other is ScanPushTarget &&
+      other.host == host &&
+      other.port == port &&
+      other.token == token;
 
   @override
-  int get hashCode => Object.hash(host, port);
+  int get hashCode => Object.hash(host, port, token);
+}
+
+/// 解析扫码/手动粘贴的推送地址：只认接收端二维码的形态
+/// （http + 私网/回环 IP + /config 路径 + t 令牌），其它
+/// 二维码（网址、文本、303 扫码输入码）一律拒绝，不把
+/// 令牌或数据发给不明地址。
+ScanPushTarget? parseScanPushUrl(String raw) {
+  final uri = Uri.tryParse(raw.trim());
+  if (uri == null || uri.scheme != 'http' || uri.path != '/config') {
+    return null;
+  }
+  final host = uri.host;
+  if (!isPrivateIpv4(host) && host != '127.0.0.1') return null;
+  final token = uri.queryParameters['t'] ?? '';
+  if (token.length < 16 || token.length > 128) return null;
+  final port = uri.hasPort ? uri.port : 80;
+  if (port <= 0 || port > 65535) return null;
+  return ScanPushTarget(host: host, port: port, token: token);
+}
+
+/// 脚本推送单文件上限：与扫描 smartLoadScriptMaxBytes、
+/// PC 拖放 dropScriptMaxBytes 同口径 16MiB（用例守三处相等）。
+const scriptPushMaxBytes = 16 * 1024 * 1024;
+
+/// 脚本文件名校验：只收纯文件名（带路径分隔符/穿越段/
+/// 隐藏文件/控制字符一律拒绝，不静默取 basename），
+/// 扩展名只认 .py/.js。返回是否 Python，非法返回 null。
+bool? scriptPushIsPython(String name) {
+  if (name.isEmpty || name.length > 128) return null;
+  if (name.contains('/') || name.contains(r'\')) return null;
+  if (name.startsWith('.') || name.trim() != name) return null;
+  if (name.codeUnits.any((unit) => unit < 0x20 || unit == 0x7f)) {
+    return null;
+  }
+  final lower = name.toLowerCase();
+  if (lower.endsWith('.py') && name.length > 3) return true;
+  if (lower.endsWith('.js') && name.length > 3) return false;
+  return null;
+}
+
+/// 同名脚本已存在：接收端不覆盖先回此信号，手机端明示
+/// 确认后带 overwrite 重发（令牌在确认前不作废）。
+class ScriptAlreadyExists implements Exception {
+  const ScriptAlreadyExists(this.name);
+  final String name;
+  @override
+  String toString() => name;
 }
 
 /// 扫码推送的影视接口地址校验：只收 http/https 且有主机名，
@@ -227,13 +112,13 @@ button:disabled{opacity:.5}#msg{margin-top:16px;line-height:1.6;white-space:pre-
 <h1>推送影视配置到糖果</h1>
 <p class="hint">粘贴影视 json 接口地址，点推送后本机自动载入。仅载入信任的接口，换接口后旧接口站点消失。</p>
 <input id="url" type="url" inputmode="url" placeholder="https://…/config.json" autocomplete="off">
-<button id="go">推送到电视</button>
+<button id="go">推送到接收设备</button>
 <div id="msg"></div>
 <script>
 const t=new URLSearchParams(location.search).get('t')||'';
 const url=document.getElementById('url'),go=document.getElementById('go'),msg=document.getElementById('msg');
 go.onclick=async()=>{const v=url.value.trim();if(!v){msg.textContent='先填接口地址';return;}
-go.disabled=true;msg.textContent='正在推送，电视载入中…';
+go.disabled=true;msg.textContent='正在推送，接收设备载入中…';
 try{const r=await fetch('/config?t='+encodeURIComponent(t),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:v})});
 const d=await r.json().catch(()=>({}));msg.textContent=d.message||(r.ok?'推送成功':'推送失败，请重试');}
 catch(e){msg.textContent='连不上：确认手机和接收设备同一 Wi-Fi，再扫一次屏幕上的二维码。';}
@@ -289,9 +174,9 @@ String normalizeScanInputUrl(String raw) {
     return text;
   }
   final host = text.split('/').first.split(':').first;
-  final lan = host == 'localhost' ||
-      RegExp(r'^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)')
-          .hasMatch(host);
+  final lan =
+      host == 'localhost' ||
+      RegExp(r'^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)').hasMatch(host);
   return '${lan ? 'http' : 'https'}://$text';
 }
 

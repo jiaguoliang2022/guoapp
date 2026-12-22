@@ -30,7 +30,7 @@ void main() {
     HttpOverrides.global = null;
     final store = await openStore();
     final receiver = RemoteReceiver.instance;
-    await receiver.sync(store: store, television: true, openDrama: null);
+    await receiver.sync(store: store, television: true);
     addTearDown(receiver.stop);
     if (!receiver.running) {
       // CI 无局域网地址时服务起不来：会话必须为 null 不摆假码。

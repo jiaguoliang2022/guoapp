@@ -1,5 +1,4 @@
 import 'package:duanju_app/models.dart';
-import 'package:duanju_app/remote/remote_client.dart';
 import 'package:duanju_app/remote/remote_protocol.dart';
 import 'package:duanju_app/reserve/reservation_book.dart';
 import 'package:duanju_app/stats/watch_log.dart';
@@ -111,31 +110,24 @@ void main() {
     });
   });
 
-  group('remote protocol', () {
-    test('state and request round trip', () {
-      const state = RemoteState(
-        idle: false,
-        title: '测试剧',
-        episodeIndex: 2,
-        episodeCount: 10,
-        playing: true,
+  group('scan push protocol', () {
+    test('push url parsing only accepts receiver qr shape', () {
+      final target = parseScanPushUrl(
+        'http://192.168.1.8:48768/config?t=abcdefghijklmnopqrstuvwx',
       );
-      final parsed = RemoteState.fromJson(state.toJson());
-      expect(parsed.title, '测试剧');
-      expect(parsed.episodeCount, 10);
-      expect(parsed.playing, isTrue);
-
-      final request = RemoteRequest.fromJson({'cmd': 'episode', 'value': 5});
-      expect(request?.command, RemoteCommand.episode);
-      expect(request?.value, 5);
-      expect(RemoteRequest.fromJson({'cmd': 'open'}), isNull);
-      expect(RemoteRequest.fromJson({'cmd': 'nope'}), isNull);
-    });
-
-    test('manual address parsing', () {
-      expect(RemoteClient.parseAddress('192.168.1.8:48767')?.port, 48767);
-      expect(RemoteClient.parseAddress('192.168.1.8'), isNull);
-      expect(RemoteClient.parseAddress('x:y'), isNull);
+      expect(target?.host, '192.168.1.8');
+      expect(target?.port, 48768);
+      // 公网地址、303 扫码输入码、短令牌一律拒绝。
+      expect(
+        parseScanPushUrl('http://8.8.8.8:48768/config?t=abcdefghijklmnopqrstuvwx'),
+        isNull,
+      );
+      expect(
+        parseScanPushUrl('http://192.168.1.8:48768/input?t=abcdefghijklmnopqrstuvwx'),
+        isNull,
+      );
+      expect(parseScanPushUrl('http://192.168.1.8:48768/config?t=short'), isNull);
+      expect(parseScanPushUrl('https://example.com'), isNull);
     });
   });
 }

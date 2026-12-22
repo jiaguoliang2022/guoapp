@@ -1,6 +1,6 @@
 import 'dart:io';
 
-/// 局域网地址判定与本机地址枚举（手机遥控用）。
+/// 局域网地址判定与本机地址枚举（扫码推送/换机迁移用）。
 
 bool isPrivateIpv4(String address) {
   final parts = address.split('.');

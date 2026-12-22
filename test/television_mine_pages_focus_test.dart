@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:duanju_app/listen/listen_page.dart';
 import 'package:duanju_app/local_profiles.dart';
 import 'package:duanju_app/models.dart';
-import 'package:duanju_app/remote/remote_page.dart';
+import 'package:duanju_app/remote/scan_push_page.dart';
 import 'package:duanju_app/reserve/reservation_book.dart';
 import 'package:duanju_app/reserve/reserve_page.dart';
 import 'package:duanju_app/stats/watch_stats_page.dart';
@@ -15,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 
-/// 我的页四子页（听剧/预约/观看统计/手机遥控）TV 六键闭环：
+/// 我的页四子页（听剧/预约/观看统计/扫码推送）TV 六键闭环：
 /// 进页首焦、逐格移动、行尾钮左右可达、空态落点、统计纯
 /// 展示段滚到底。手机形态不自动聚焦（不动口径）。
 Future<void> _pump(WidgetTester tester) async {
@@ -294,24 +294,25 @@ void main() {
     );
   }, timeout: const Timeout(Duration(seconds: 90)));
 
-  testWidgets('手机遥控 TV：首焦接收开关；非管理员空态有落点', (tester) async {
+  testWidgets('扫码推送 TV：首焦接收开关；非管理员空态有落点', (tester) async {
     final store = await openStore();
-    await _open(tester, RemotePage(store: store));
+    await _open(tester, ScanPushPage(store: store));
     expect(_hasRealFocus, isTrue, reason: '进页首焦');
     expect(_primaryIn<Switch>(), isTrue, reason: '首焦落接收开关');
-    final switchFocus = _primary;
     await _key(tester, LogicalKeyboardKey.arrowDown);
     expect(_hasRealFocus, isTrue, reason: '接收关闭时下键不掉 scope');
-    expect(_primary, switchFocus, reason: '无下项时停住不乱跳');
+    // 305 F2 段表化：下键落发送端地址字段（此前几何够不着
+    // 停在开关，发送半边遥控不可达）。
+    expect(_primary?.debugLabel, 'scan-push-manual-url', reason: '下键落发送端地址');
 
     final viewer = await openStore(viewerPreferences);
-    await _open(tester, RemotePage(store: viewer));
+    await _open(tester, ScanPushPage(store: viewer));
     expect(find.textContaining('当前用户不是管理员'), findsOneWidget);
     expect(_hasRealFocus, isTrue, reason: '非管理员空态落点不掉 scope');
     expect(_primaryIn<Switch>(), isFalse, reason: '禁用开关不落焦');
   }, timeout: const Timeout(Duration(seconds: 90)));
 
-  testWidgets('手机遥控 TV：非管理员切回管理员后还焦接收开关', (tester) async {
+  testWidgets('扫码推送 TV：非管理员切回管理员后还焦接收开关', (tester) async {
     // 管理员无密码版访客配置：切回管理员不用 PIN。
     final store = await openStore({
       'profiles': jsonEncode([
@@ -325,7 +326,7 @@ void main() {
       ]),
       'activeProfile': 'viewer',
     });
-    await _open(tester, RemotePage(store: store));
+    await _open(tester, ScanPushPage(store: store));
     expect(find.textContaining('当前用户不是管理员'), findsOneWidget);
     expect(_hasRealFocus, isTrue, reason: '空态落点不掉 scope');
     expect(_primaryIn<Switch>(), isFalse, reason: '禁用开关不落焦');
