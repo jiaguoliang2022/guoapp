@@ -541,7 +541,6 @@ jobs:
       - name: Windows update helper smoke (blocking)
         # 308 根治：助手冒烟改阻塞（此前 continue-on-error，
         # 抽取脚本 pwsh 引号坏了也照常发版，等于没验）。
-        # 失败拦 supplement release，修好再发。
         timeout-minutes: 10
         shell: pwsh
         run: |
@@ -594,6 +593,653 @@ jobs:
           if (-not (Test-Path $py)) { throw "installed python.exe missing: $py" }
           if (-not (Test-Path $hostScript)) { throw "installed desktop_host.py missing: $hostScript" }
           $probe = Join-Path $env:RUNNER_TEMP 'candy-python-probe.py'
-          $src = Get-Content 'lib/app_updater.dart' -Raw -Encoding utf8
-          if ($src -notmatch "(?s)windowsUpdateHelperScript\(\) => r'''(.*?)''';") { throw 'helper script not found' }
-          $matches[1] | Set-Content -Path "$env:RUNNER_TEMP\candy-update-helper.ps1" -Encoding utf8
+          @'
+          import json, os, subprocess, sys
+          runtime, py, host = sys.argv[1], sys.argv[2], sys.argv[3]
+          env = {k: v for k, v in os.environ.items()
+                 if k.upper() not in ("PYTHONHOME", "PYTHONPATH",
+                                      "PYTHONSTARTUP", "PYTHONEXECUTABLE")}
+          env.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
+                     PYTHONNOUSERSITE="1")
+          proc = subprocess.run(
+              [py, "-s", "-u", host], input='{"id": 1, "op": "ping"}\n',
+              capture_output=True, text=True, timeout=60,
+              cwd=runtime, env=env)
+          print(proc.stdout)
+          print(proc.stderr, file=sys.stderr)
+          if proc.returncode != 0:
+              raise SystemExit(f"host exit={proc.returncode}")
+          lines = [json.loads(x) for x in proc.stdout.splitlines() if x.strip()]
+          if not any(x.get("id") == 0 and x.get("ok") for x in lines):
+              raise SystemExit("host ready line missing")
+          if not any(x.get("id") == 1 and x.get("ok") for x in lines):
+              raise SystemExit("host ping not ok")
+          imports = subprocess.run(
+              [py, "-s", "-u", "-c",
+               "import requests, Crypto, lxml, pyquery, bs4, json5; "
+               "import sys; sys.path.insert(0, 'host'); "
+               "import cachetools, ujson, jsonpath; "
+               "from base.htmlParser import jsoup; print('imports ok')"],
+              capture_output=True, text=True, timeout=60,
+              cwd=runtime, env=env)
+          print(imports.stdout)
+          print(imports.stderr, file=sys.stderr)
+          if imports.returncode != 0 or "imports ok" not in imports.stdout:
+              raise SystemExit(f"imports exit={imports.returncode}")
+          print("python runtime smoke ok")
+          '@ | Set-Content -Path $probe -Encoding utf8
+          python $probe $runtime $py $hostScript
+          if ($LASTEXITCODE -ne 0) { throw "python runtime smoke failed exit=$LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: dist/windows/*
+          if-no-files-found: error
+          retention-days: 1
+
+  ios:
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.platforms == 'all'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      PACKAGE_VERSION_SUFFIX: ${{ needs.prepare.outputs.suffix }}
+      PACKAGE_BUILD_NUMBER: ${{ needs.prepare.outputs.ios_build_number }}
+      BUILD_CHANNEL: ${{ needs.prepare.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - *setup-python
+      - *setup-go
+      - *setup-flutter
+      - *cache-pub
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cocoapods
+            ios/Pods
+            macos/Pods
+          key: pods-${{ runner.os }}-${{ hashFiles('ios/Podfile', 'macos/Podfile', 'macos/Podfile.lock', 'pubspec.lock') }}
+          restore-keys: pods-${{ runner.os }}-
+      - name: Check Xcode and CocoaPods
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphoneos --find clang
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
+          go version
+          flutter --version
+          flutter precache --ios
+      - name: Build unsigned iOS packages
+        run: python scripts/build_ios.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned
+          path: dist/ios/*
+          if-no-files-found: error
+          retention-days: 1
+
+  macos:
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.platforms == 'all'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      PACKAGE_VERSION_SUFFIX: ${{ needs.prepare.outputs.suffix }}
+      BUILD_CHANNEL: ${{ needs.prepare.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - *setup-python
+      - *setup-go
+      - *setup-flutter
+      - *cache-pub
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cocoapods
+            ios/Pods
+            macos/Pods
+          key: pods-${{ runner.os }}-${{ hashFiles('ios/Podfile', 'macos/Podfile', 'macos/Podfile.lock', 'pubspec.lock') }}
+          restore-keys: pods-${{ runner.os }}-
+      - name: Check Xcode and CocoaPods
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
+          python -m pip install dmgbuild Pillow
+          go version
+          flutter --version
+          flutter precache --macos
+      - name: Build macOS packages
+        run: python scripts/build_macos.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/macos/*
+          if-no-files-found: error
+          retention-days: 1
+
+  linux:
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.platforms == 'all'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      PACKAGE_VERSION_SUFFIX: ${{ needs.prepare.outputs.suffix }}
+      BUILD_CHANNEL: ${{ needs.prepare.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - *setup-python
+      - *setup-go
+      - *setup-flutter
+      - *cache-pub
+      - name: Install Linux build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev \
+            libepoxy-dev libjson-glib-dev libsecret-1-dev \
+            libva2 libva-drm2 libva-wayland2 libva-x11-2 libasound2 libpulse0 \
+            libx265-dev libvidstab-dev libxvidcore4 patchelf file
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+          flutter precache --linux
+      - name: Build Linux AppImage
+        run: python scripts/build_linux.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/linux/*
+          if-no-files-found: error
+          retention-days: 1
+
+  smoke-android:
+    # 启动冒烟（真检查，非假冒烟）：把本次构建的 x86_64 发布包
+    # 装进模拟器，验证安装成功、MainActivity 前台、进程存活、
+    # logcat 无 FATAL 崩溃，截图与 logcat 留档 1 天供排查。
+    # 抓的是原生 .so 加载失败、清单/Activity 损坏、首启崩溃这类
+    # 单元测试测不到的问题。
+    #
+    # 详情/播放冒烟当前做不了，不假冒，卡点：
+    # 1. 无 integration_test 依赖与目录，UI 无稳定 semantics 定位，
+    #    adb 坐标点击随布局/分辨率漂移，红绿都不可信。
+    # 2. 详情/播放依赖红果真实数据与 CDN，CI 海外出口大概率被
+    #    地域/风控拒绝，失败分不清代码坏还是网络坏。
+    # 3. 模拟器无硬件解码，Exo/mpv 起播行为与真机不一致。
+    # 正路（后续批次）：integration_test + 本地假站源 fixture
+    # （固定目录/详情/m3u8 分片）做详情+起播冒烟。
+    #
+    # 首版不进 release needs：模拟器启动本身 flaky（KVM/镜像），
+    # 先跑稳若干轮再决定是否阻塞发版；job 失败在运行详情可见，
+    # 不静默、不 continue-on-error 掩盖。
+    # android-tv 只出电视 arm64/armeabi 包、没有 x86_64 模拟器包，
+    # 冒烟脚本无包可装，跳过本 job（硬跑必红、只会误导排查）。
+    needs: [prepare, android]
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.platforms != 'android-tv'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # 冒烟脚本在仓库里（scripts/smoke_android.sh），先 checkout
+      # 本次构建的 sha 再下 APK，避免脚本与被测包版本漂移。
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: smoke-apk
+      - name: 启用 KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: 模拟器安装并启动
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          # 单行调用仓库脚本：emulator-runner 的 script 逐行分开
+          # 执行、变量不跨行，内联多行会让 $apk 变空、adb exit 1。
+          script: bash scripts/smoke_android.sh
+      - name: 留档截图与 logcat
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-android
+          path: |
+            smoke.png
+            smoke-logcat.txt
+          if-no-files-found: ignore
+          retention-days: 1
+
+  release:
+    # checks/checks-go 阻塞出包（测试红不发版）：与五平台并行跑，
+    # 平台构建通常更慢，release 等测试一般不额外拉长总时长。
+    needs: [prepare, checks, checks-go, analyze, android, windows, ios, macos, linux]
+    # !cancelled() 保证整轮被手动/并发取消时不误发布；其余 needs
+    # 逐个要求 success，测试/分析/任一平台失败或取消都拦发版。
+    # macos 尽力而为（Jordan 2026-12-15 22:17 拍板）：仍在
+    # needs 里等它出结果（成功带 dmg），但取消/失败不拦发版，
+    # 缺 dmg 时其余平台照常发、下载页与说明标注待补。
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare.outputs.should_build == 'true'
+      && needs.checks.result == 'success'
+      && needs.checks-go.result == 'success'
+      && needs.analyze.result == 'success'
+      && needs.android.result == 'success'
+      && (needs.prepare.outputs.platforms != 'all'
+        || (needs.windows.result == 'success'
+          && needs.ios.result == 'success'
+          && needs.linux.result == 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+      # 只拉五平台安装包 artifact：android-mapping（子目录
+      # mapping.txt）与 smoke-android（截图/logcat）同轮存在，
+      # 无 pattern 全拉会污染 Release 资产（子目录还会让
+      # gh release create release/* 报错）。
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{android,windows,ios-unsigned,macos,linux}'
+          path: release
+          merge-multiple: true
+      # upload-artifact 的 if-no-files-found 只保证每个平台至少一个文件；
+      # 发布前核对产物白名单与数量：正式版全端应为 11 个资产
+      # （10 个安装包 + altstore.json；缺 macOS dmg 时 10 个），
+      # android-tv 只推电视版应恰好 2 个电视包、无手机/桌面包。
+      # altstore.json 在发布步才生成，本步数到的是安装包
+      # （含 dmg 10 个 / 缺 dmg 9 个），按 +1 对账最终资产数。
+      # 出现 mapping/smoke/截图等非安装包文件或数量不对，
+      # 直接报错拦发，不让污染资产进 Release。
+      - name: 校验产物齐全
+        env:
+          PLATFORMS: ${{ needs.prepare.outputs.platforms }}
+        run: |
+          set -euo pipefail
+          ls -l release
+          missing=0
+          shopt -s nullglob
+          files=(release/*)
+          # 白名单：只允许各平台安装包与 altstore.json，
+          # 子目录一律拒绝（mapping 在子目录里）。
+          for file in "${files[@]}"; do
+            name=$(basename "$file")
+            if [ ! -f "$file" ]; then
+              echo "::error::产物含非文件条目 $name，拒绝发布。"
+              missing=1
+              continue
+            fi
+            case "$name" in
+              guoapp-*-arm64-v8a.apk|guoapp-*-armeabi-v7a.apk|guoapp-*-x86_64.apk|\
+              guoapp-*-windows-x64-setup.exe|guoapp-*-windows-x64.zip|\
+              guoapp-*-ios-unsigned.ipa|guoapp-*-macos-universal.dmg|\
+              guoapp-*-linux-x86_64.AppImage|altstore.json) ;;
+              *)
+                echo "::error::产物含非安装包文件 $name，拒绝发布。"
+                missing=1
+                ;;
+            esac
+          done
+          count=${#files[@]}
+          if [ "$PLATFORMS" = "android" ]; then
+            # 安卓先行：手机 3 + 电视 2，其他平台后补同一 Release。
+            patterns=('*-arm64-v8a.apk' '*-armeabi-v7a.apk' '*-x86_64.apk' 'guoapp-tv-*-arm64-v8a.apk' 'guoapp-tv-*-armeabi-v7a.apk')
+            expected=5
+          elif [ "$PLATFORMS" = "android-mobile" ]; then
+            patterns=('*-arm64-v8a.apk' '*-armeabi-v7a.apk' '*-x86_64.apk')
+            if compgen -G 'release/*-tv-*.apk' >/dev/null; then
+              echo "::error::仅安卓手机版不应包含电视包。"
+              missing=1
+            fi
+            expected=3
+          elif [ "$PLATFORMS" = "android-tv" ]; then
+            # 只推电视版：恰好电视 arm64 + armeabi 两个包，
+            # 手机包与桌面/iOS 包一个都不许混进来（混入会让
+            # 下载页/更新清单误以为本版有手机/桌面新版）。
+            patterns=('guoapp-tv-*-arm64-v8a.apk' 'guoapp-tv-*-armeabi-v7a.apk')
+            if compgen -G 'release/guoapp-[0-9]*.apk' >/dev/null; then
+              echo "::error::仅电视版不应包含手机包。"
+              missing=1
+            fi
+            for desktop in 'release/*.exe' 'release/*.zip' 'release/*.ipa' \
+              'release/*.dmg' 'release/*.AppImage' 'release/altstore.json'; do
+              if compgen -G "$desktop" >/dev/null; then
+                echo "::error::仅电视版不应包含桌面/iOS 产物 $desktop。"
+                missing=1
+              fi
+            done
+            expected=2
+          else
+            patterns=('*-arm64-v8a.apk' '*-windows-x64-setup.exe' '*-windows-x64.zip' '*-ios-unsigned.ipa' '*-linux-x86_64.AppImage')
+            if compgen -G 'release/*-macos-universal.dmg' >/dev/null; then
+              # 10 安装包 + 发布步生成的 altstore.json = 11 资产。
+              expected=10
+            else
+              echo "::warning::本版缺 macOS dmg（尽力而为），其余平台照常发布，下载页标注待补。"
+              # 9 安装包 + altstore.json = 10 资产。
+              expected=9
+            fi
+          fi
+          for pattern in "${patterns[@]}"; do
+            if ! compgen -G "release/$pattern" >/dev/null; then
+              echo "::error::缺少产物 $pattern，拒绝发布半套包。"
+              missing=1
+            fi
+          done
+          # 逐变体恰好一个：总数对上也防同变体重复顶替缺失变体
+          # （如两个手机 arm64 顶掉电视 armeabi）。
+          exact_one() {
+            local matches=(release/$1)
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "::error::产物 $1 应恰好 1 个，实际 ${#matches[@]} 个，拒绝发布。"
+              missing=1
+            fi
+          }
+          if [ "$PLATFORMS" != "android-tv" ]; then
+            exact_one 'guoapp-[0-9]*-arm64-v8a.apk'
+            exact_one 'guoapp-[0-9]*-armeabi-v7a.apk'
+            exact_one 'guoapp-[0-9]*-x86_64.apk'
+          fi
+          if [ "$PLATFORMS" != "android-mobile" ]; then
+            exact_one 'guoapp-tv-*-arm64-v8a.apk'
+            exact_one 'guoapp-tv-*-armeabi-v7a.apk'
+          fi
+          if [ "$PLATFORMS" = "all" ]; then
+            exact_one 'guoapp-*-windows-x64-setup.exe'
+            exact_one 'guoapp-*-windows-x64.zip'
+            exact_one 'guoapp-*-ios-unsigned.ipa'
+            exact_one 'guoapp-*-linux-x86_64.AppImage'
+          fi
+          if [ "$count" -ne "$expected" ]; then
+            echo "::error::产物数量 $count 与期望 $expected 不符（platforms=$PLATFORMS；全端含 altstore.json 应为 11/10 个资产、仅电视版应为 2 个），拒绝发布。"
+            missing=1
+          fi
+          exit "$missing"
+      - name: 发布 Release
+        if: needs.prepare.outputs.release_type == 'release' || needs.prepare.outputs.release_type == 'supplement'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          PLATFORMS: ${{ needs.prepare.outputs.platforms }}
+          SIGNING_CERT_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [ "$PLATFORMS" = "android" ]; then
+            cat > notes.md <<EOF
+          版本 ${VERSION}。本次先发布安卓手机与电视版，Windows/iOS/macOS/Linux 后补到本 Release。安装包内置红果站源，其余站源在 设置 › 站源 › 模块管理 的模块商店安装。
+
+          Android 手机：
+          - *-arm64-v8a.apk：适用于较新的安卓设备
+          - *-armeabi-v7a.apk：适用于较老的安卓设备
+          - *-x86_64.apk：适用于模拟器
+
+          Android 电视：
+          - guoapp-tv-*-arm64-v8a.apk：电视首选
+          - guoapp-tv-*-armeabi-v7a.apk：老电视/盒子
+
+          国内下载加速：在任意安装包直链前加上镜像前缀即可下载，例如 https://gh-proxy.org/、https://gh-proxy.com/、https://edgeone.gh-proxy.org/、https://ghfast.top/ 。
+
+          Android 签名证书 SHA-256：${SIGNING_CERT_SHA256}
+          EOF
+          elif [ "$PLATFORMS" = "android-mobile" ]; then
+            cat > notes.md <<EOF
+          版本 ${VERSION}。本次仅发布安卓手机版。安装包内置红果站源，其余站源在 设置 › 站源 › 模块管理 的模块商店安装。
+
+          Android 手机：
+          - *-arm64-v8a.apk：适用于较新的安卓设备
+          - *-armeabi-v7a.apk：适用于较老的安卓设备
+          - *-x86_64.apk：适用于模拟器
+
+          国内下载加速：在任意安装包直链前加上镜像前缀即可下载，例如 https://gh-proxy.org/、https://gh-proxy.com/、https://edgeone.gh-proxy.org/、https://ghfast.top/ 。
+
+          Android 签名证书 SHA-256：${SIGNING_CERT_SHA256}
+          EOF
+          elif [ "$PLATFORMS" = "android-tv" ]; then
+            cat > notes.md <<EOF
+          版本 ${VERSION}。本次仅发布电视版（安卓电视/盒子），不含手机与桌面版；手机与桌面保持上一正式版不变，无需更新。安装包内置红果站源，其余站源在 设置 › 站源 › 模块管理 的模块商店安装。
+
+          Android 电视：
+          - guoapp-tv-*-arm64-v8a.apk：电视首选
+          - guoapp-tv-*-armeabi-v7a.apk：老电视/盒子
+
+          国内下载加速：在任意安装包直链前加上镜像前缀即可下载，例如 https://gh-proxy.org/、https://gh-proxy.com/、https://edgeone.gh-proxy.org/、https://ghfast.top/ 。
+
+          Android 签名证书 SHA-256：${SIGNING_CERT_SHA256}
+          EOF
+          else
+          cat > notes.md <<EOF
+          版本 ${VERSION}。安装包内置红果站源，其余站源在 设置 › 站源 › 模块管理 的模块商店安装。
+
+          Android：
+          - *-arm64-v8a.apk：适用于较新的安卓设备
+          - *-armeabi-v7a.apk：适用于较老的安卓设备，电视推荐使用此版本
+          - *-x86_64.apk：适用于模拟器
+
+          iOS：
+          - *-ios-unsigned.ipa：未签名 IPA，可用相关工具安装
+          - AltStore / SideStore 更新源：https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/altstore.json
+
+          Windows：
+          - *-windows-x64-setup.exe：安装包，默认安装到当前用户，无需管理员权限；安装时可改为所有用户
+          - *-windows-x64.zip：便携版，解压后运行 guoapp.exe；设置、记录、海报缓存和默认下载都保存在程序旁的 userdata 目录，升级时把旧版的 userdata 目录复制过来即可
+
+          macOS：
+          - *-macos-universal.dmg：适用于 macOS 12 及以上的 Apple 芯片和 Intel 电脑，打开后拖入 Applications；未经公证，首次打开前在终端执行 xattr -dr com.apple.quarantine /Applications/小果影视.app
+
+          Linux：
+          - *-linux-x86_64.AppImage：适用于 x86_64 Linux 桌面（glibc 2.35 及以上），赋予执行权限（chmod +x）后运行
+
+          国内下载加速：在任意安装包直链前加上镜像前缀即可下载，例如 https://gh-proxy.org/、https://gh-proxy.com/、https://edgeone.gh-proxy.org/、https://ghfast.top/ 。
+
+          Android 签名证书 SHA-256：${SIGNING_CERT_SHA256}
+          EOF
+          fi
+          changes="$(awk -v heading="## ${VERSION}" '
+            $0 == heading { found = 1; next }
+            found && /^## / { exit }
+            found && !started && /^[[:space:]]*$/ { next }
+            found { started = 1; print }
+          ' CHANGELOG.md)"
+          printf '%s' "$changes" > changes.md
+          if [ -n "$changes" ]; then
+            { printf '更新内容：\n\n%s\n\n' "$changes"; cat notes.md; } > notes.tmp
+            mv notes.tmp notes.md
+          fi
+          if compgen -G 'release/*-ios-unsigned.ipa' >/dev/null; then
+            python scripts/altstore_source.py \
+              --channel stable \
+              --ipa release \
+              --tag "$TAG" \
+              --repository "$GITHUB_REPOSITORY" \
+              --output release/altstore.json \
+              --notes-file changes.md
+          fi
+          if ! compgen -G 'release/*-macos-universal.dmg' >/dev/null; then
+            sed -i -E 's|^([[:space:]]*)- \*-macos-universal\.dmg.*|\1- 本版 macOS dmg 待补，其余平台不受影响|' notes.md
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # supplement：补资产到已有 Release（安卓先行后补全端）。
+            gh release upload "$TAG" release/* --clobber
+          else
+            gh release create "$TAG" release/* --target "$SHA" --title "糖果 ${VERSION%%+*}" --notes-file notes.md
+          fi
+      - name: 同步下载页与更新清单
+        if: needs.prepare.outputs.release_type == 'release' || needs.prepare.outputs.release_type == 'supplement'
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          DOWNLOAD_PAGE_PASSWORD: ${{ secrets.DOWNLOAD_PAGE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # 构建期间 main 可能被新提交推进（手动提交/上游同步），单次
+          # push 会 non-fast-forward 失败，且 Release 已发布、整轮无法
+          # 重跑（prepare 拦已发布版本），下载页就永远同步不上。
+          # 这里基于最新 main 重新生成并重试推送。
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -B main origin/main
+            python3 scripts/build_pages.py
+            git add docs/
+            if git diff --cached --quiet; then
+              echo "下载页已是最新，无需同步。"
+              exit 0
+            fi
+            git commit -m "docs: sync download page to ${{ needs.prepare.outputs.version }}"
+            if git push "https://jiaguoliang2022:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" main; then
+              exit 0
+            fi
+            echo "推送被拒（main 可能刚被推进），第 $attempt 次重试前重新生成。"
+          done
+          echo "::error::下载页同步推送连续 3 次失败，请手动运行 scripts/build_pages.py 后提交 docs/。"
+          exit 1
+      - name: 推送到 Telegram 频道
+        # Release 已发布时，即使下载页同步失败也要发通知。
+        if: ${{ !cancelled() && needs.prepare.outputs.release_type == 'release' }}
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PLATFORMS: ${{ needs.prepare.outputs.platforms }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "未配置 Telegram，跳过推送。"
+            exit 0
+          fi
+          changes="$(cat changes.md 2>/dev/null || true)"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
+          if [ "$PLATFORMS" = "android-tv" ]; then
+            text="糖果 ${VERSION%%+*} 电视版已发布（本次仅电视版，手机与桌面保持上一正式版）"
+          else
+            text="糖果 ${VERSION%%+*} 已发布"
+          fi
+          if [ -n "$changes" ]; then
+            text="$(printf '%s\n\n更新内容：\n\n%s' "$text" "${changes:0:3500}")"
+          fi
+          text="$(printf '%s\n\n下载：%s' "$text" "$url")"
+          curl -fsS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${text}" >/dev/null
+      - name: 发布 Pre-release
+        if: needs.prepare.outputs.release_type == 'pre-release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          SHORT_SHA: ${{ needs.prepare.outputs.short_sha }}
+          BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
+          SIGNING_CERT_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          last_stable=$(git tag -l 'app-v*' --sort=-creatordate | head -n1 || true)
+          if [ -n "$last_stable" ]; then
+            commits=$(git log --no-merges --pretty=format:'- %h %s' "${last_stable}..${SHA}" -n 30 || true)
+          else
+            commits=$(git log --no-merges --pretty=format:'- %h %s' "$SHA" -n 20 || true)
+          fi
+
+          cat > notes.md <<EOF
+          由 \`main\` 分支构建的滚动测试版（版本基线 ${VERSION}，日期 ${BUILD_DATE}，提交 \`${SHORT_SHA}\`）。
+          与正式版使用相同包名和签名证书，可直接覆盖正式版或旧测试版安装；若需回退到低构建号正式版请先卸载或等待下一个正式版发布。
+          安装包内置红果站源，其余站源在 设置 › 站源 › 模块管理 的模块商店安装。
+
+          Android：
+          - *-arm64-v8a.apk：适用于较新的安卓设备
+          - *-armeabi-v7a.apk：适用于较老的安卓设备，电视推荐使用此版本
+          - *-x86_64.apk：适用于模拟器
+
+          iOS：
+          - *-ios-unsigned.ipa：未签名 IPA，可用相关工具安装
+          - AltStore / SideStore 更新源：https://github.com/${GITHUB_REPOSITORY}/releases/download/app-pre-release/altstore.json
+
+          Windows：
+          - *-windows-x64-setup.exe：安装包，默认安装到当前用户，无需管理员权限；安装时可改为所有用户
+          - *-windows-x64.zip：便携版，解压后运行 guoapp.exe；设置、记录、海报缓存和默认下载都保存在程序旁的 userdata 目录
+
+          macOS：
+          - *-macos-universal.dmg：适用于 macOS 12 及以上的 Apple 芯片和 Intel 电脑，打开后拖入 Applications；未经公证，首次打开前在终端执行 xattr -dr com.apple.quarantine /Applications/小果影视.app
+
+          Linux：
+          - *-linux-x86_64.AppImage：适用于 x86_64 Linux 桌面（glibc 2.35 及以上），赋予执行权限（chmod +x）后运行
+
+          国内下载加速：在任意安装包直链前加上镜像前缀即可下载，例如 https://gh-proxy.org/、https://gh-proxy.com/、https://edgeone.gh-proxy.org/、https://ghfast.top/ 。
+
+          Android 签名证书 SHA-256：${SIGNING_CERT_SHA256}
+
+          <!-- pre-release-sha:${SHA} -->
+          EOF
+
+          if [ -n "$commits" ]; then
+            {
+              if [ -n "$last_stable" ]; then
+                printf '相对正式版 `%s` 的近期提交：\n\n%s\n\n' "$last_stable" "$commits"
+              else
+                printf '近期提交：\n\n%s\n\n' "$commits"
+              fi
+              cat notes.md
+            } > notes.tmp
+            mv notes.tmp notes.md
+          fi
+
+          python scripts/altstore_source.py \
+            --channel nightly \
+            --ipa release \
+            --tag app-pre-release \
+            --repository "$GITHUB_REPOSITORY" \
+            --output release/altstore.json \
+            --description "每夜测试版，版本基线 ${VERSION}，日期 ${BUILD_DATE}，提交 ${SHORT_SHA}。"
+
+          if ! compgen -G 'release/*-macos-universal.dmg' >/dev/null; then
+            sed -i -E 's|^([[:space:]]*)- \*-macos-universal\.dmg.*|\1- 本版 macOS dmg 待补，其余平台不受影响|' notes.md
+          fi
+          git tag -f app-pre-release "$SHA"
+          git push origin refs/tags/app-pre-release --force
+
+          title="小果影视 ${VERSION} 每夜测试版（${BUILD_DATE}）"
+          if gh release view app-pre-release >/dev/null 2>&1; then
+            gh release view app-pre-release --json assets --jq '.assets[].name' | while IFS= read -r asset; do
+              if [ -n "$asset" ]; then
+                gh release delete-asset app-pre-release "$asset" --yes
+              fi
+            done
+            gh release upload app-pre-release release/* --clobber
+            gh release edit app-pre-release --prerelease --title "$title" --notes-file notes.md
+          else
+            gh release create app-pre-release release/* --target "$SHA" --prerelease --title "$title" --notes-file notes.md
+          fi
