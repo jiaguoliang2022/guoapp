@@ -51,6 +51,34 @@ int nearestMenuIndex(List<Object> values, num selected) {
   return best;
 }
 
+/// 底栏浮层锚定：卡片中心对齐来源钮中心，钳进屏内边距；
+/// 来源钮位置未知时贴左（倍速/清晰度）或贴右（设置/音量）。
+/// 308 前直开子菜单一律贴左下 420 宽，右下音量钮弹出的
+/// 档位面板与钮脱节占屏（Jordan PC 截图），故按来源锚定。
+double anchoredPopoverLeft({
+  required double screenWidth,
+  required double inset,
+  required double cardWidth,
+  double? originCenterX,
+  bool alignRight = false,
+}) {
+  final maxLeft = math.max(inset, screenWidth - inset - cardWidth);
+  final left = originCenterX == null
+      ? (alignRight ? maxLeft : inset)
+      : originCenterX - cardWidth / 2;
+  return left.clamp(inset, maxLeft).toDouble();
+}
+
+/// 竖向音量滑杆落点：轨道顶=max、底=0，拖/点位置换算音量。
+double volumeFromSliderDy({
+  required double dy,
+  required double height,
+  required double max,
+}) {
+  if (height <= 0 || max <= 0) return 0;
+  return ((1 - dy / height) * max).clamp(0.0, max).toDouble();
+}
+
 /// TV 播放设置卡的行（弹幕设置、片头尾、倍速、清晰度、
 /// 比例、音量、定时）。弹幕开关只留右侧「弹」钮与底栏
 /// 弹幕钮（糖葫芦图），设置卡不再放第三个开关入口。
@@ -214,6 +242,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   final _listenButton = FocusNode();
   final _immersiveButton = FocusNode();
   final _volumeButton = FocusNode();
+  // 音量浮层滑杆单焦点：上下/左右调值、确认静音、返回关，
+  // 不再是档位列表逐格移焦（308 紧凑竖滑杆）。
+  final _volumeSlider = FocusNode(debugLabel: 'tv-player-volume');
+  final _volumePopoverKey = GlobalKey<_VolumePopoverState>();
   final _fullscreenButton = FocusNode();
   final _miniButton = FocusNode(debugLabel: 'tv-player-mini');
   final _sourceButton = FocusNode();
@@ -473,6 +505,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _listenButton,
       _immersiveButton,
       _volumeButton,
+      _volumeSlider,
       _fullscreenButton,
       _miniButton,
       _sourceButton,
@@ -774,6 +807,12 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         _panelZone = 0;
         _panelIndex = _indexAt(offset);
       });
+      return;
+    }
+    if (_menu == _Menu.volume && _pcOverCard) {
+      // 音量浮层上滚轮 ±5（与悬停音量钮同口径），不滚列表。
+      _session.changeVolume(down ? -5 : 5);
+      _volumePopoverKey.currentState?.refresh();
       return;
     }
     if ((_settings || _menu != null) && _pcOverCard) {
@@ -1509,10 +1548,28 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     if (!mounted || menu == null || _danmakuDialog) return;
     final node = FocusManager.instance.primaryFocus;
     if (node != null && node is! FocusScopeNode && node != _surface) return;
+    if (menu == _Menu.volume) {
+      if (focusNodeAttached(_volumeSlider)) _volumeSlider.requestFocus();
+      return;
+    }
     final values = _values(menu);
     if (values.isEmpty) return;
     _ensureOptionNodes(values.length);
     _options[_menuSelectedIndex(menu, values)].requestFocus();
+  }
+
+  /// 底栏直开钮再点一次关浮层（点外/Esc 之外同钮切换，
+  /// 与设置钮 toggle 同口径）；设置卡内开子菜单不走这里。
+  void _toggleMenu(_Menu menu, {required FocusNode origin}) {
+    if (_menu == menu) {
+      // 设置卡内开的同名子菜单点底栏钮也关回卡，不重开。
+      _closeMenu();
+    } else {
+      // 底栏直开与设置卡互斥：不清 _settings 卡会锚到
+      // 设置钮、关菜单又跳回卡，与点按的钮脱节。
+      if (_settings) setState(() => _settings = false);
+      _openMenu(menu, origin: origin);
+    }
   }
 
   void _openMenu(_Menu menu, {FocusNode? origin}) {
@@ -1533,6 +1590,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _menu == menu) {
+        if (menu == _Menu.volume) {
+          // 滑杆落当前值：焦点在滑杆上，上下直接调值。
+          if (focusNodeAttached(_volumeSlider)) {
+            _volumeSlider.requestFocus();
+          }
+          return;
+        }
         // 上个菜单的滚动位置不带过来；落焦后 onFocusChange
         // 会把选中档滚入可见区。落点按回调时的档位表算，
         // 开菜单到首帧之间档位变了也不落错档/越界。
@@ -2453,6 +2517,29 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       if (down) _closeMenu();
       return KeyEventResult.handled;
     }
+    if (menu == _Menu.volume) {
+      // 六键闭环：上下/左右 ±5 实时生效不移焦（焦点恒在
+      // 滑杆，不陷档位列表），确认静音切换，返回/Esc 关
+      // 并还焦来源钮；长按方向 repeat 连调。
+      if (_arrows.contains(key)) {
+        _session.changeVolume(
+          key == LogicalKeyboardKey.arrowUp ||
+                  key == LogicalKeyboardKey.arrowRight
+              ? 5
+              : -5,
+        );
+        _volumePopoverKey.currentState?.refresh();
+        return KeyEventResult.handled;
+      }
+      if (_confirms.contains(key)) {
+        if (down) {
+          _session.toggleMute();
+          _volumePopoverKey.currentState?.refresh();
+        }
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
     if (!_arrows.contains(key)) return KeyEventResult.ignored;
     // 按键可能赶在档位表变化后的重建之前：先同步档位表，
     // 移动起点用归位后的下标，不拿旧表下标越界/落错档。
@@ -2802,7 +2889,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       _speedButton,
                       _speedText,
                       tr('倍速'),
-                      () => _openMenu(_Menu.speed, origin: _speedButton),
+                      () => _toggleMenu(_Menu.speed, origin: _speedButton),
                     ),
                     const SizedBox(width: 12),
                     _pill(
@@ -2811,7 +2898,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                           ? '${_session.actualQuality}P'
                           : _session.qualityLabel,
                       tr('清晰度'),
-                      () => _openMenu(_Menu.quality, origin: _qualityButton),
+                      () => _toggleMenu(_Menu.quality, origin: _qualityButton),
                     ),
                     const SizedBox(width: 12),
                     _round(
@@ -2823,7 +2910,12 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       color: danmakuOn ? const Color(0xFFE5484D) : null,
                     ),
                     const Spacer(),
-                    _pill(_episodesButton, tr('选集'), tr('选集'), _openPanel),
+                    _pill(
+                      _episodesButton,
+                      tr('选集'),
+                      tr('选集'),
+                      () => _panel ? _closePanel() : _openPanel(),
+                    ),
                     const SizedBox(width: 12),
                     _round(
                       _listenButton,
@@ -2853,7 +2945,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     ),
                     if (_pc) ...[
                       const SizedBox(width: 12),
-                      // 音量钮：点开音量档位菜单（滑杆式逐档+静音），
+                      // 音量钮：点开钮上方紧凑竖滑杆浮层（拖/滚轮
+                      // ±5/静音/百分比，再点钮或点外/Esc 关），
                       // 滚轮悬停直接调，M 静音、上下键绑定见键盘层；
                       // 音量持久化在 session.setVolume，系统音量不动。
                       Listener(
@@ -2862,17 +2955,28 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                             _session.changeVolume(
                               event.scrollDelta.dy < 0 ? 5 : -5,
                             );
+                            _volumePopoverKey.currentState?.refresh();
                             _reveal();
                           }
                         },
-                        child: _round(
-                          _volumeButton,
-                          _session.player.state.volume == 0
-                              ? Icons.volume_off_rounded
-                              : Icons.volume_up_rounded,
-                          tr('音量 {0}%', [_session.player.state.volume.round()]),
-                          () => _openMenu(_Menu.volume, origin: _volumeButton),
-                          size: 48,
+                        // 图标/百分比随音量流刷新（滚轮/M 键改值
+                        // 时 session 不发 notify，旧口径会 stale）。
+                        child: StreamBuilder<double>(
+                          stream: _session.player.stream.volume,
+                          builder: (context, _) => _round(
+                            _volumeButton,
+                            _session.player.state.volume == 0
+                                ? Icons.volume_off_rounded
+                                : Icons.volume_up_rounded,
+                            tr('音量 {0}%', [
+                              _session.player.state.volume.round(),
+                            ]),
+                            () => _toggleMenu(
+                              _Menu.volume,
+                              origin: _volumeButton,
+                            ),
+                            size: 48,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -2956,25 +3060,58 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     );
   }
 
-  /// 播放设置卡（同树卡片非 Dialog）：右下主行上方，子菜单
+  /// 来源钮中心横坐标（页面坐标系）：浮层锚定用。钮未
+  /// 挂载/无尺寸返回 null，调用方贴边兜底。
+  double? _originCenterX(FocusNode? node) {
+    final box = node?.context?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    final page = context.findRenderObject();
+    final origin = page is RenderBox && page.attached
+        ? page.localToGlobal(Offset.zero).dx
+        : 0.0;
+    return box.localToGlobal(box.size.center(Offset.zero)).dx - origin;
+  }
+
+  /// 播放设置卡（同树卡片非 Dialog）：底栏上方，子菜单
   /// 在卡内渲染替换行列表，关子菜单回卡连调多项。
+  /// 锚定（308 排查）：浮层中心对齐来源钮——倍速/清晰度
+  /// 直开贴各自钮上方收窄 248，音量紧凑 96 贴音量钮上方，
+  /// 设置卡/卡内子菜单贴设置钮上方（PC 360/TV 420，片头尾
+  /// 时间轴需宽）；此前一律 420 贴左下，音量与右下钮脱节。
   Widget _settingsCard(_Menu? menu) {
     final size = MediaQuery.sizeOf(context);
-    // 底栏直开的子菜单贴左下（倍速/清晰度钮上方），设置
-    // 卡贴右下（设置钮上方）。
     final direct = menu != null && !_settings;
+    final available = math.max(0.0, size.width - _inset * 2);
+    final width = math.min(
+      menu == _Menu.volume
+          ? 96.0
+          : direct
+          ? 248.0
+          : _pc
+          ? 360.0
+          : 420.0,
+      available,
+    );
+    final origin = direct ? _menuOrigin : _settingsButton;
     return Positioned(
-      left: direct ? _inset : null,
-      right: direct ? null : _inset,
+      left: anchoredPopoverLeft(
+        screenWidth: size.width,
+        inset: _inset,
+        cardWidth: width,
+        originCenterX: _originCenterX(origin),
+        alignRight: !direct || menu == _Menu.volume,
+      ),
       bottom: size.height < 600 ? 112 : 126,
-      width: math.min(420, size.width - _inset * 2),
+      width: width,
       child: MouseRegion(
         onEnter: _pc ? (_) => _pcOverCard = true : null,
         onExit: _pc ? (_) => _pcOverCard = false : null,
         child: _MenuEnter(
           key: ValueKey<Object>(menu ?? 'settings'),
           child: Container(
-            padding: const EdgeInsets.all(12),
+            padding: menu == _Menu.volume
+                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 12)
+                : const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: V3.bgCard.withValues(alpha: .95),
               borderRadius: BorderRadius.circular(V3.radiusCard),
@@ -3678,7 +3815,23 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     );
   }
 
+  /// 音量浮层（308）：紧凑竖向滑杆，百分比在上、静音钮在
+  /// 下。鼠标拖/点轨道设值、滚轮 ±5（_pcWheel 卡上分支）、
+  /// 静音钮点按切换；TV 六键走 _menuKey（上下调值、确认
+  /// 静音、返回关）。值经 session.setVolume 持久化（静音
+  /// 保留静音前音量，与 M 键同口径）。点外/Esc 关闭由
+  /// _tapSurface/_menuKey 既有分层处理，单击不暂停不变。
+  /// 浮层自带状态订阅音量流：拖动只刷新浮层不整页重建
+  /// （session 音量变更不发 notify，靠 player 音量流）。
+  Widget _volumeBody() => _VolumePopover(
+    key: _volumePopoverKey,
+    session: _session,
+    focusNode: _volumeSlider,
+    focusRingVisible: _focusRingVisible,
+  );
+
   Widget _menuBody(_Menu menu) {
+    if (menu == _Menu.volume) return _volumeBody();
     if (menu == _Menu.skip) return _skipMenuBody();
     final values = _values(menu);
     // 档位开着变多时先补节点/归位焦点，下面的 _options[index]
@@ -4354,7 +4507,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           outroSeconds: range.outroSeconds,
           durationSeconds: duration.inSeconds,
         );
-        // 卡内渲染：卡宽 420 减内边距正好旧宽 396，不再自带外壳。
+        // 卡内渲染：随设置卡宽（TV 420/PC 360）减内边距，不自带外壳。
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4701,6 +4854,235 @@ class _Shade extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// 音量浮层本体：订阅 player 音量流自刷新（外部 M 键/滚轮
+/// 改值也同步百分比与滑块），拖/点/静音后本地立即刷新，
+/// 不等流事件。换线换 player 时重订阅。
+class _VolumePopover extends StatefulWidget {
+  const _VolumePopover({
+    super.key,
+    required this.session,
+    required this.focusNode,
+    required this.focusRingVisible,
+  });
+  final PlaybackSession session;
+  final FocusNode focusNode;
+  final bool focusRingVisible;
+
+  @override
+  State<_VolumePopover> createState() => _VolumePopoverState();
+}
+
+class _VolumePopoverState extends State<_VolumePopover> {
+  StreamSubscription<double>? _volumeSub;
+  Player? _bound;
+
+  void refresh() {
+    if (mounted) setState(() {});
+  }
+
+  void _subscribe() {
+    final player = widget.session.player;
+    if (identical(player, _bound)) return;
+    _bound = player;
+    unawaited(_volumeSub?.cancel());
+    _volumeSub = player.stream.volume.listen((_) => refresh());
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _subscribe();
+  }
+
+  @override
+  void didUpdateWidget(_VolumePopover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _subscribe();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_volumeSub?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    final volume = session.player.state.volume.clamp(0.0, session.volumeMax);
+    final muted = volume == 0;
+    void setFromDy(double dy, double height) {
+      // 轨道上下各留 12（滑块半径），落点按轨道段换算，
+      // 点轨道顶正好 max、底正好 0。
+      session.setVolume(
+        volumeFromSliderDy(
+          dy: dy - 12,
+          height: height - 24,
+          max: session.volumeMax,
+        ).roundToDouble(),
+      );
+      refresh();
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '${volume.round()}%',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Semantics(
+          label: tr('音量'),
+          value: '${volume.round()}%',
+          increasedValue:
+              '${(volume + 5).clamp(0, session.volumeMax).round()}%',
+          decreasedValue:
+              '${(volume - 5).clamp(0, session.volumeMax).round()}%',
+          onIncrease: () {
+            session.changeVolume(5);
+            refresh();
+          },
+          onDecrease: () {
+            session.changeVolume(-5);
+            refresh();
+          },
+          child: ListenableBuilder(
+            listenable: widget.focusNode,
+            builder: (context, _) {
+              final focused =
+                  widget.focusNode.hasPrimaryFocus && widget.focusRingVisible;
+              return Focus(
+                focusNode: widget.focusNode,
+                child: Container(
+                  width: 52,
+                  height: 156,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: focused
+                        ? Border.all(color: Colors.white, width: 2)
+                        : Border.all(color: Colors.transparent, width: 2),
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final height = constraints.maxHeight;
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapDown: (details) =>
+                            setFromDy(details.localPosition.dy, height),
+                        onVerticalDragStart: (details) =>
+                            setFromDy(details.localPosition.dy, height),
+                        onVerticalDragUpdate: (details) =>
+                            setFromDy(details.localPosition.dy, height),
+                        child: CustomPaint(
+                          painter: _VolumeTrackPainter(
+                            fraction: session.volumeMax <= 0
+                                ? 0
+                                : volume / session.volumeMax,
+                            hundredFraction: session.volumeMax > 100
+                                ? 100 / session.volumeMax
+                                : null,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 4),
+        // 静音钮只给鼠标/触摸点按，不进六键焦点链（确认键
+        // 已是静音切换，避免上下调值与移焦打架）。
+        Semantics(
+          label: muted ? tr('取消静音') : tr('静音'),
+          button: true,
+          excludeSemantics: true,
+          child: ExcludeFocus(
+            child: IconButton(
+              onPressed: () {
+                session.toggleMute();
+                refresh();
+              },
+              tooltip: muted ? tr('取消静音') : tr('静音'),
+              icon: Icon(
+                muted
+                    ? Icons.volume_off_rounded
+                    : volume < 50
+                    ? Icons.volume_down_rounded
+                    : Icons.volume_up_rounded,
+              ),
+              iconSize: 24,
+              color: Colors.white,
+              style: IconButton.styleFrom(
+                fixedSize: const Size.square(44),
+                overlayColor: Colors.transparent,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 竖向音量轨道：底轨+已填段+滑块圆点；音量增强时在
+/// 100% 处画刻度，区分正常区与增强区。
+class _VolumeTrackPainter extends CustomPainter {
+  const _VolumeTrackPainter({
+    required this.fraction,
+    required this.hundredFraction,
+  });
+  final double fraction;
+  final double? hundredFraction;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const pad = 12.0;
+    final x = size.width / 2;
+    final top = pad;
+    final bottom = size.height - pad;
+    final track = Paint()
+      ..color = Colors.white.withValues(alpha: .25)
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(x, top), Offset(x, bottom), track);
+    final y = bottom - (bottom - top) * fraction.clamp(0.0, 1.0);
+    if (y < bottom) {
+      canvas.drawLine(
+        Offset(x, y),
+        Offset(x, bottom),
+        Paint()
+          ..color = Colors.white
+          ..strokeWidth = 5
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+    if (hundredFraction case final hundred?) {
+      final tickY = bottom - (bottom - top) * hundred;
+      canvas.drawLine(
+        Offset(x - 9, tickY),
+        Offset(x + 9, tickY),
+        Paint()
+          ..color = Colors.white.withValues(alpha: .55)
+          ..strokeWidth = 2,
+      );
+    }
+    canvas.drawCircle(Offset(x, y), 9, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(_VolumeTrackPainter oldDelegate) =>
+      fraction != oldDelegate.fraction ||
+      hundredFraction != oldDelegate.hundredFraction;
 }
 
 class _MenuEnter extends StatelessWidget {

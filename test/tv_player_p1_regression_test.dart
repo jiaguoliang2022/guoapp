@@ -770,4 +770,63 @@ void main() {
     expect(find.text('选集'), findsOneWidget, reason: '上键呼回播控');
     await _finish(tester, session);
   });
+
+  testWidgets('308 TV音量紧凑滑杆：六键上下调值不陷焦点、确认静音、返回回设置卡', (tester) async {
+    final session = await _pumpPlayer(
+      tester,
+      detail: DramaDetail(drama('show', title: '测试剧'), _episodes(3)),
+      index: 0,
+    );
+    session.setVolume(80);
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('播放设置'));
+    await _settle(tester);
+    expect(find.text('音量'), findsOneWidget, reason: '设置卡音量行');
+    await tester.tap(find.text('音量'));
+    await _settle(tester);
+    // 紧凑滑杆落当前值，无旧档位列表；焦点在滑杆单节点。
+    expect(find.text('80%'), findsOneWidget, reason: '落当前值');
+    expect(find.text('30%'), findsNothing, reason: '无档位列表');
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'tv-player-volume',
+      reason: '焦点落滑杆',
+    );
+    // 浮层贴右下设置区上方，不占屏中/左下。
+    expect(tester.getCenter(find.text('80%')).dx, greaterThan(1920 - 500));
+    // 上下/左右 ±5 实时生效，焦点恒在滑杆不陷列表。
+    await _key(tester, _d);
+    expect(session.player.state.volume, 75, reason: '下键-5');
+    await _key(tester, _d);
+    expect(session.player.state.volume, 70, reason: '下键连调');
+    await _key(tester, _u);
+    expect(session.player.state.volume, 75, reason: '上键+5');
+    await _key(tester, _r);
+    expect(session.player.state.volume, 80, reason: '右键+5');
+    await _key(tester, _l);
+    expect(session.player.state.volume, 75, reason: '左键-5');
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'tv-player-volume',
+      reason: '调值不移焦',
+    );
+    expect(find.text('75%'), findsOneWidget, reason: '百分比同步');
+    expect(session.paused, isFalse, reason: '调音量不暂停');
+    // 确认静音/恢复。
+    await _key(tester, LogicalKeyboardKey.enter);
+    expect(session.player.state.volume, 0, reason: '确认静音');
+    await _key(tester, LogicalKeyboardKey.enter);
+    expect(session.player.state.volume, 75, reason: '确认恢复');
+    // 返回关滑杆回设置卡，焦点回音量行；再返回关卡。
+    await _key(tester, LogicalKeyboardKey.escape);
+    await _settle(tester);
+    expect(find.text('片头尾'), findsOneWidget, reason: '回设置卡');
+    expect(_focusedTexts(), contains('音量'), reason: '还焦音量行');
+    expect(_focusedTexts(), contains('75%'), reason: '行值已刷新');
+    await _key(tester, LogicalKeyboardKey.escape);
+    await _settle(tester);
+    expect(find.text('片头尾'), findsNothing, reason: '关设置卡');
+    expect(tester.takeException(), isNull);
+    await _finish(tester, session);
+  });
 }

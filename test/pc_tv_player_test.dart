@@ -358,4 +358,163 @@ void main() {
       await tester.pump();
     },
   );
+
+  test('308 浮层锚定钳制与竖滑杆换算', () {
+    // 来源钮在右下：96 宽卡中心对齐钮中心，不再贴左下。
+    expect(
+      anchoredPopoverLeft(
+        screenWidth: 1280,
+        inset: 40,
+        cardWidth: 96,
+        originCenterX: 1100,
+        alignRight: true,
+      ),
+      1052,
+    );
+    // 钮贴右缘时钳进边距，卡不溢出屏外。
+    expect(
+      anchoredPopoverLeft(
+        screenWidth: 1280,
+        inset: 40,
+        cardWidth: 248,
+        originCenterX: 1270,
+      ),
+      1280 - 40 - 248,
+    );
+    // 钮贴左缘同理；位置未知按 alignRight 贴边兜底。
+    expect(
+      anchoredPopoverLeft(
+        screenWidth: 1280,
+        inset: 40,
+        cardWidth: 248,
+        originCenterX: 60,
+      ),
+      40,
+    );
+    expect(
+      anchoredPopoverLeft(
+        screenWidth: 1280,
+        inset: 40,
+        cardWidth: 96,
+        alignRight: true,
+      ),
+      1280 - 40 - 96,
+    );
+    // 滑杆顶=max、底=0、中点一半，增强上限 200 同理。
+    expect(volumeFromSliderDy(dy: 0, height: 132, max: 100), 100);
+    expect(volumeFromSliderDy(dy: 132, height: 132, max: 100), 0);
+    expect(volumeFromSliderDy(dy: 66, height: 132, max: 200), 100);
+    expect(volumeFromSliderDy(dy: -20, height: 132, max: 100), 100);
+    expect(volumeFromSliderDy(dy: 200, height: 132, max: 100), 0);
+  });
+
+  testWidgets(
+    '308 PC音量钮上方紧凑竖滑杆：锚定/滚轮±5/拖/静音/Esc/点外关',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    (tester) async {
+      final rig = await _pumpPcPlayer(tester);
+      rig.session.setVolume(80);
+      // FakePlayer 不发音量流，鼠标移动触发重建刷新钮标签
+      // （真机靠 player 音量流 StreamBuilder 刷新）。
+      await _mouseMove(tester, const Offset(300, 200));
+      final button = find.bySemanticsLabel('音量 80%');
+      expect(button, findsOneWidget);
+      final buttonCenter = tester.getCenter(button);
+      await tester.tap(button);
+      await _settle(tester);
+      // 紧凑滑杆落当前值，无旧档位面板（30%/50% 档位文案）。
+      expect(find.text('80%'), findsOneWidget, reason: '百分比落当前值');
+      expect(find.text('30%'), findsNothing, reason: '无档位面板');
+      expect(find.text('50%'), findsNothing, reason: '无档位面板');
+      final percentCenter = tester.getCenter(find.text('80%'));
+      expect(
+        (percentCenter.dx - buttonCenter.dx).abs(),
+        lessThan(48),
+        reason: '浮层锚定音量钮上方，不脱节到左下',
+      );
+      expect(percentCenter.dy, lessThan(buttonCenter.dy - 100));
+      expect(rig.session.paused, isFalse, reason: '开浮层不暂停');
+
+      // 浮层上滚轮 +5（指针保持在浮层上，移开会触发
+      // MouseRegion onExit 清 _pcOverCard，与真机一致）。
+      final hover = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await hover.addPointer(location: percentCenter - const Offset(40, 0));
+      await hover.moveTo(percentCenter);
+      await tester.pump();
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: percentCenter,
+          scrollDelta: const Offset(0, -120),
+        ),
+      );
+      await tester.pump();
+      await hover.removePointer();
+      await tester.pump();
+      expect(rig.player.state.volume, 85, reason: '浮层滚轮+5');
+      expect(find.text('85%'), findsOneWidget);
+
+      // 拖滑杆：中心下拖 33（轨道 132 的四分之一）落 25%。
+      final sliderCenter = tester.getCenter(find.bySemanticsLabel('音量'));
+      await tester.dragFrom(sliderCenter, const Offset(0, 33));
+      await _settle(tester);
+      expect(rig.player.state.volume, closeTo(25, 2), reason: '拖滑杆设值');
+
+      // 静音钮切换，恢复拖后音量。
+      await tester.tap(find.bySemanticsLabel('静音'));
+      await _settle(tester);
+      expect(rig.player.state.volume, 0, reason: '静音钮');
+      expect(find.text('0%'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('取消静音'));
+      await _settle(tester);
+      expect(rig.player.state.volume, closeTo(25, 2), reason: '取消静音恢复');
+
+      // Esc 关浮层不退页不暂停；再开后点画面外关，单击不暂停。
+      final settled = rig.player.state.volume.round();
+      await _key(tester, LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(find.text('$settled%'), findsNothing, reason: 'Esc 关浮层');
+      expect(find.byType(TelevisionPlayerPage), findsOneWidget);
+      expect(rig.session.paused, isFalse);
+      await tester.tap(find.bySemanticsLabel('音量 $settled%'));
+      await _settle(tester);
+      expect(find.text('$settled%'), findsOneWidget, reason: '再开浮层');
+      await _mouseTap(tester, const Offset(200, 300));
+      expect(find.text('$settled%'), findsNothing, reason: '点外关浮层');
+      expect(rig.session.paused, isFalse, reason: '单击不暂停定版');
+
+      // 倍速直开浮层贴倍速钮收窄，再点钮关。
+      await tester.tap(find.text('1.0x'));
+      await _settle(tester);
+      expect(find.textContaining('自定义'), findsOneWidget, reason: '倍速浮层');
+      expect(
+        tester.getTopLeft(find.textContaining('自定义')).dx,
+        lessThan(300),
+        reason: '倍速浮层锚定左下钮且收窄',
+      );
+      await tester.tap(find.text('1.0x'));
+      await _settle(tester);
+      expect(find.textContaining('自定义'), findsNothing, reason: '再点钮关');
+
+      // 设置卡开着点底栏倍速钮：直开锚倍速钮且清设置卡，
+      // Esc 关菜单不跳回设置卡。
+      await tester.tap(find.bySemanticsLabel('播放设置'));
+      await _settle(tester);
+      expect(find.text('片头尾'), findsOneWidget, reason: '设置卡开');
+      await tester.tap(find.text('1.0x'));
+      await _settle(tester);
+      expect(find.textContaining('自定义'), findsOneWidget, reason: '直开倍速');
+      expect(find.text('片头尾'), findsNothing, reason: '设置卡已清');
+      expect(
+        tester.getTopLeft(find.textContaining('自定义')).dx,
+        lessThan(300),
+        reason: '锚倍速钮不锚设置钮',
+      );
+      await _key(tester, LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(find.textContaining('自定义'), findsNothing, reason: 'Esc 关倍速');
+      expect(find.text('片头尾'), findsNothing, reason: '不跳回设置卡');
+      expect(tester.takeException(), isNull);
+      await _finish(tester, rig);
+    },
+  );
 }
