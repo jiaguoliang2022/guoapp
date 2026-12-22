@@ -665,10 +665,21 @@ try {
     $exitCode = 0
     Log 'portable zip applied'
   } else {
-    $p = Start-Process -FilePath $Package -ArgumentList @(
+    $setupArgs = @(
       '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
       '/CLOSEAPPLICATIONS', '/NOCANCEL', "/DIR=`"$appDir`""
-    ) -Wait -PassThru
+    )
+    # 装在 Program Files 需管理员：未提权静默安装必失败被吞
+    # （Jordan 实测目录 C:\Program Files\com.jiaguoliang.candy）。
+    # 提权拉起让 UAC 明示，用户点允许后装回运行目录。
+    $needsAdmin = $appDir.StartsWith($env:ProgramFiles, [StringComparison]::OrdinalIgnoreCase) -or
+      (${env:ProgramFiles(x86)} -and $appDir.StartsWith(${env:ProgramFiles(x86)}, [StringComparison]::OrdinalIgnoreCase))
+    if ($needsAdmin) {
+      Log 'program files install, elevating via RunAs (UAC)'
+      $p = Start-Process -FilePath $Package -ArgumentList $setupArgs -Verb RunAs -Wait -PassThru
+    } else {
+      $p = Start-Process -FilePath $Package -ArgumentList $setupArgs -Wait -PassThru
+    }
     $exitCode = $p.ExitCode
     Log "installer exit=$exitCode dir=$appDir"
     if ($exitCode -ne 0) { $reason = "installer failed" }

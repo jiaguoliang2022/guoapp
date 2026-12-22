@@ -24,6 +24,7 @@ void main() {
     expect(script, contains('version not upgraded'));
     expect(script, contains('kill leftover'));
     expect(script, contains('copy retry'));
+    expect(script, contains('-Verb RunAs'));
   });
 
   test('版本 build 比较与 Go 清单同口径', () {
