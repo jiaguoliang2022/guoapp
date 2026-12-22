@@ -156,6 +156,63 @@ def install_dependencies_cross(platform, runtime_dir):
     )
 
 
+# 瘦身白名单护栏（308 复盘）：host 启动 import 链上的标准库
+# 与 host 文件永不删。Windows 标准库在 Lib/ 且文件系统大小写
+# 不敏感，lib/thread* 曾误删 Lib/threading.py 致 PC 运行时
+# 启动即退出码 1（307 包实锤）；任何瘦身 pattern 命中受保护
+# 路径一律跳过，pattern 写错也不伤必备文件。
+_PROTECTED_BASENAMES = {
+    "threading.py", "os.py", "json", "traceback.py", "tempfile.py",
+    "hashlib.py", "inspect.py", "ast.py", "contextlib.py",
+    "desktop_host.py", "spider_runner.py",
+}
+
+
+def _protected(runtime_dir, path):
+    rel = os.path.relpath(path, runtime_dir).replace(os.sep, "/")
+    parts = rel.split("/")
+    if parts[0] == "host":
+        return True
+    if parts[0].lower() == "lib" and len(parts) > 1 and parts[1].endswith(".py"):
+        return True
+    return os.path.basename(path) in _PROTECTED_BASENAMES
+
+
+def verify_runtime(runtime_dir, platform):
+    """出包前必备文件清单校验（308 防线）：slim 后逐项核，
+    缺任一直接失败拦构建，不等装机才发现。清单与 Dart 侧
+    完整性校验（python_spider_host）+ CI 真 ping import
+    全依赖三处对齐：host import 链标准库 + 预装依赖。"""
+    if platform == "host-only":
+        return
+    major, minor = PBS_PYTHON.split(".")[:2]
+    if platform.startswith("windows"):
+        stdlib = "Lib"
+        site = "Lib/site-packages"
+        required = ["python.exe", f"python{major}{minor}.dll"]
+    else:
+        stdlib = f"lib/python{major}.{minor}"
+        site = f"{stdlib}/site-packages"
+        required = ["bin/python3"]
+    required += [
+        f"{stdlib}/threading.py", f"{stdlib}/os.py",
+        f"{stdlib}/encodings/__init__.py", f"{stdlib}/json/__init__.py",
+        f"{stdlib}/traceback.py", f"{stdlib}/tempfile.py",
+        f"{site}/requests/__init__.py", f"{site}/bs4/__init__.py",
+        f"{site}/Crypto/__init__.py", f"{site}/pyquery/__init__.py",
+        f"{site}/lxml/__init__.py", f"{site}/json5/__init__.py",
+        "host/desktop_host.py", "host/spider_runner.py",
+        "host/base/spider.py", "host/base/htmlParser.py",
+        "host/base/__init__.py", "host/jsonpath.py",
+        "host/cachetools.py", "host/ujson.py",
+    ]
+    missing = [r for r in required
+               if not os.path.isfile(os.path.join(runtime_dir, r))]
+    if missing:
+        raise SystemExit(f"python-runtime 必备文件缺失（{platform}）：{missing}")
+    print("runtime required files ok", platform)
+
+
 def slim(runtime_dir):
     """瘦身：删头文件、测试套件、tk/idle 等爬虫用不到的大块，
     stripped 包约 140MB -> 约 90MB。保留 ssl/sqlite/ctypes 等标准库扩展。"""
@@ -172,6 +229,8 @@ def slim(runtime_dir):
     ]
     for pattern in patterns:
         for path in glob.glob(os.path.join(runtime_dir, pattern)):
+            if _protected(runtime_dir, path):
+                continue
             shutil.rmtree(path, ignore_errors=True)
     # Windows 布局标准库在 Lib/（大小写不敏感文件系统上
     # lib/thread* 会误删 Lib/threading.py——308 CI 真 ping
@@ -187,6 +246,8 @@ def slim(runtime_dir):
     for pattern in (("lib/libtk*", "lib/libtcl*", "lib/tcl*", "lib/tk*",
                      "lib/itcl*", "lib/thread*") if unix_layout else ()):
         for path in glob.glob(os.path.join(runtime_dir, pattern)):
+            if _protected(runtime_dir, path):
+                continue
             if os.path.isdir(path):
                 shutil.rmtree(path, ignore_errors=True)
             else:
@@ -266,6 +327,7 @@ def build(platform, out_dir, keep_archive=False, name="python-runtime"):
                 )
 
     slim(runtime_dir)
+    verify_runtime(runtime_dir, platform)
     manifest = {
         "python": PBS_PYTHON if platform != "host-only" else sys.version.split()[0],
         "platform": platform,
