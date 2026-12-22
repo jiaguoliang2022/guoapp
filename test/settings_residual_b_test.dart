@@ -289,13 +289,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await _pump(tester);
     // 脏：输入地址后返回弹确认，初始落取消。
-    // CI 负载下转场/异步构建可能晚于固定 pump：等 tile 可点、子页输入框出现。
+    // CI 负载下转场/异步构建可能晚于固定 pump：tile 可点后
+    // 只点一次再有界轮询输入框；每 250ms 重点会点中转场中
+    // 的子页/遮罩把子页关回去（CI shard2 实测 EditableText
+    // 找不到）。2 秒仍无输入框且 tile 仍可点才补点一次。
     for (var i = 0; i < 40 && find.byType(EditableText).evaluate().isEmpty; i++) {
-      final tile = find.text('WebDAV 云同步');
-      if (tile.evaluate().isNotEmpty) {
-        await tester.ensureVisible(tile.first);
-        await tester.pump();
-        await tester.tap(tile.first, warnIfMissed: false);
+      if (i % 8 == 0) {
+        final tile = find.text('WebDAV 云同步').hitTestable();
+        if (tile.evaluate().isNotEmpty) {
+          await tester.ensureVisible(tile.first);
+          await tester.pump();
+          await tester.tap(tile.first, warnIfMissed: false);
+        }
       }
       await tester.pump(const Duration(milliseconds: 250));
     }

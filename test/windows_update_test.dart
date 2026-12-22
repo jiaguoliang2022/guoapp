@@ -36,6 +36,31 @@ void main() {
     expect(script, contains('runtime check ok'));
   });
 
+  test('307 setup.iss 静态校验：注释配平/禁用标识符/类型陷阱', () {
+    // 本地无 iscc，CI windows job 才编译 Inno；三轮打包失败
+    // （{ } 注释被 {app} 提前闭合、VarToStr 不存在、Lowercase
+    // 收 Variant Type mismatch）都在此静态拦下，checks 分片
+    // 先红、不等 windows job。
+    final iss = File('windows/installer/setup.iss').readAsStringSync();
+    final code = iss.split('[Code]').last;
+    // [Code] 段禁用 { } 注释（正文 {app} 等常量会提前闭合），
+    // 只许 (* *) 注释且配平。
+    for (final line in code.split('\n')) {
+      expect(line.trimLeft().startsWith('{'), isFalse, reason: line);
+    }
+    expect('(*'.allMatches(code).length, '*)'.allMatches(code).length);
+    // Inno Pascal Script 不存在的标识符与 Variant 类型陷阱。
+    for (final banned in ['VarToStr', 'Variant', 'CreateOleObject']) {
+      expect(code, isNot(contains(banned)), reason: banned);
+    }
+    // 清理只杀 app 目录 python-runtime 前缀（尾随反斜杠边界），
+    // PowerShell 按 ExecutablePath 前缀匹配，不误杀其它 Python。
+    expect(code, contains(r"'\python-runtime\'"));
+    expect(code, contains('StartsWith('));
+    expect(code, contains('Stop-Process'));
+    expect(code, contains('PrepareToInstall'));
+  });
+
   test('版本 build 比较与 Go 清单同口径', () {
     expect(compareUpdateBuilds('2.6.10+304', '2.6.11+305'), lessThan(0));
     expect(compareUpdateBuilds('2.6.12+306', '2.6.11+305'), greaterThan(0));
