@@ -49,11 +49,11 @@ Filename: "{app}\{#ExecutableName}"; Description: "{cm:LaunchProgram,{#StringCha
 
 [Code]
 
-{ 307: 安装/卸载前清理本安装目录 python-runtime 下的子进程。
+(* 307: 安装/卸载前清理本安装目录 python-runtime 下的子进程。
   旧版 exit 硬退出留下的孤儿 Python 进程锁 dll/标准库文件，
-  覆盖安装混版后运行时启动即退。只杀 {app}\python-runtime\
+  覆盖安装混版后运行时启动即退。只杀 app 目录\python-runtime\
   目录边界内的进程（前缀含尾随反斜杠防同前缀目录误杀，
-  app 目录过短不执行），不碰其它 Python。 }
+  app 目录过短不执行），不碰其它 Python。 *)
 procedure KillPythonRuntimeProcesses();
 var
   Locator, Services, Processes, Process: Variant;
@@ -78,8 +78,8 @@ begin
         Process.Terminate(0);
     end;
   except
-    { 清理失败不阻断安装：Inno 的 CloseApplications 与
-      升级助手的子进程清理仍是后备。 }
+    (* 清理失败不阻断安装：Inno 的 CloseApplications 与
+      升级助手的子进程清理仍是后备。 *)
   end;
 end;
 
