@@ -6,6 +6,7 @@ import 'package:duanju_app/ui/settings/settings_page.dart';
 import 'package:duanju_app/ui/settings/settings_rows.dart';
 import 'package:duanju_app/ui/users/user_editor.dart';
 import 'package:duanju_app/ui/widgets/focus_ring.dart';
+import 'package:duanju_app/ui/widgets/group_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -277,9 +278,14 @@ void main() {
     await _openSettings(tester, formFactor: FormFactor.phone);
     await tester.tap(find.text('备份'));
     await _pump(tester);
-    await tester.ensureVisible(find.byKey(const ValueKey('sync-webdav')));
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('sync-webdav')));
+    // 直调 tile onTap 打开子页：308 备份组首卡扫码推送后
+    // WebDAV tile 下移，CI 上 ensureVisible+tap 命中不稳
+    // （三轮同红 EditableText 找不到，本地绿）；本例验的是
+    // 子页脏确认流程，tile 命中几何有其它用例覆盖。
+    tester
+        .widget<SettingsTile>(find.byKey(const ValueKey('sync-webdav')))
+        .onTap
+        ?.call();
     await _pump(tester);
     expect(find.text('WebDAV 云同步'), findsWidgets, reason: '子页打开');
     // 干净：顶栏返回直接退，不弹窗。
@@ -295,17 +301,18 @@ void main() {
     // 只点一次再有界轮询输入框；每 250ms 重点会点中转场中
     // 的子页/遮罩把子页关回去（CI shard2 实测 EditableText
     // 找不到）。2 秒仍无输入框且 tile 仍可点才补点一次。
-    for (var i = 0; i < 40 && find.byType(EditableText).evaluate().isEmpty; i++) {
-      if (i % 8 == 0) {
-        // 按 key 找 tile：同名文本还有子页标题/搜索索引，
-        // 308 备份组首卡扫码推送后 tile 下移，文本首个
-        // hitTestable 在 CI 会点中转场中的子页标题。
-        final tile = find.byKey(const ValueKey('sync-webdav')).hitTestable();
-        if (tile.evaluate().isNotEmpty) {
-          await tester.ensureVisible(tile.first);
-          await tester.pump();
-          await tester.tap(tile.first, warnIfMissed: false);
-        }
+    // 有界轮询打开：openPage 连点闸按真实时间 400ms
+    // 去重，假时间 pump 不推进真实时钟，刚退回就重开
+    // 会被吞（CI 三轮同红、本地全文件同红实测）；每轮
+    // 重调直到输入框出现，闸放行后下一帧即有输入框，
+    // 不会重复 push。
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 500)),
+    );
+    for (var i = 0; i < 60 && find.byType(EditableText).evaluate().isEmpty; i++) {
+      final tile = find.byKey(const ValueKey('sync-webdav'));
+      if (tile.evaluate().isNotEmpty) {
+        tester.widget<SettingsTile>(tile).onTap?.call();
       }
       await tester.pump(const Duration(milliseconds: 250));
     }
