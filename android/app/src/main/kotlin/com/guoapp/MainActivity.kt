@@ -40,6 +40,7 @@ import android.util.Rational
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.OrientationEventListener
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.WindowManager
 import android.provider.Settings
@@ -89,6 +90,12 @@ class MainActivity : FlutterActivity() {
     private var permissions: PermissionBridge? = null
     private var spiderBridge: SpiderBridge? = null
     private var televisionMode = false
+    // 120Hz 双路投票（305）：preferredDisplayModeId 之外再给
+    // Flutter Surface 投一票 setFrameRate，部分 ROM 只认
+    // 其中一路。目标刷新率与 Surface 都存下来，Surface
+    // 重建/回前台时重投（个别 ROM 会清投票）。
+    private var highRefreshRate = 0f
+    private var flutterSurface: Surface? = null
     private var orientationListener: OrientationEventListener? = null
     private var orientationMode = "auto"
     private var heldOrientationMode: String? = null
@@ -396,6 +403,25 @@ class MainActivity : FlutterActivity() {
             params.preferredDisplayModeId = best.modeId
             window.attributes = params
         }
+        // 第二路：Surface.setFrameRate（API 30+）。只投与
+        // preferredDisplayModeId 同一档刷新率，两路不打架；
+        // TV 模式上面已 return（电视刷新率由播放器帧率
+        // 策略管），本投票仅安卓手机/平板形态。
+        highRefreshRate = best.refreshRate
+        applySurfaceFrameRate()
+    }
+
+    private fun applySurfaceFrameRate() {
+        if (televisionMode || highRefreshRate <= 0f) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val surface = flutterSurface ?: return
+        if (!surface.isValid) return
+        runCatching {
+            surface.setFrameRate(
+                highRefreshRate,
+                Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+            )
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -474,6 +500,28 @@ class MainActivity : FlutterActivity() {
     override fun onFlutterSurfaceViewCreated(flutterSurfaceView: FlutterSurfaceView) {
         super.onFlutterSurfaceViewCreated(flutterSurfaceView)
         flutterSurfaceView.holder.addCallback(SurfaceResizeRedrawWait())
+        // Surface 每次创建/销毁都同步引用并重投刷新率：
+        // preferHighRefreshRate 在 onCreate 跑时 Surface 可能
+        // 还没建好，只靠那一次会漏投。
+        flutterSurfaceView.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                flutterSurface = holder.surface
+                applySurfaceFrameRate()
+            }
+
+            override fun surfaceChanged(
+                holder: SurfaceHolder,
+                format: Int,
+                width: Int,
+                height: Int,
+            ) {
+                flutterSurface = holder.surface
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                if (flutterSurface == holder.surface) flutterSurface = null
+            }
+        })
     }
 
     private class SurfaceResizeRedrawWait : SurfaceHolder.Callback2 {
@@ -506,6 +554,8 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         if (televisionMode) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // 回前台重投 Surface 刷新率票（个别 ROM 切后台清投票）。
+        applySurfaceFrameRate()
         // 从画中画展开回前台时按真实状态对账：个别机型展开后
         // onPictureInPictureModeChanged 不回调，Dart 会一直停在小窗视图。
         if (pictureInPictureSupported() && !isInPictureInPictureMode) {

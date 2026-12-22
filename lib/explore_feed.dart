@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'core_bridge.dart';
+import 'detail_cache_service.dart';
 import 'drama_feed.dart';
 import 'local_store.dart';
 import 'models.dart';
@@ -25,6 +26,7 @@ class ExploreFeed extends ChangeNotifier {
     repository.catalogUpdates.addListener(_metadataChanged);
     _open();
     _storeSignature = _captureStoreSignature();
+    _prefetchContinue();
   }
   final AppRepository repository;
   final LocalStore store;
@@ -42,6 +44,7 @@ class ExploreFeed extends ChangeNotifier {
   String? _resumeTab;
   int _resumeRevision = -1;
   WatchEntry? _resumeEntry;
+  String _prefetchSignature = '';
   bool _disposed = false;
 
   Listenable get structure => _structure;
@@ -342,9 +345,42 @@ class ExploreFeed extends ChangeNotifier {
     return page;
   }
 
+  /// 继续观看预取：大卡片（当前站源最近观看）排队首，
+  /// 继续观看横滑带其余按最近顺序 FIFO 入队（并发 2、
+  /// 不丢弃，见 DetailPrefetchQueue），点开时详情+选集
+  /// 已落盘可秒开。名单签名不变不重复排队；缓存还新
+  /// 时服务层跳过实际拉取。手机/PC/TV 共用本 feed，
+  /// 三形态同一名单、同一播放面。
+  void _prefetchContinue() {
+    // 继续观看预取是预加载的一种：用户关了「预加载接
+    // 下来 5 集」就不在后台打站源拉详情（305 自查 F3）。
+    // 签名不落盘，重新打开开关时 _storeChanged 会再排。
+    if (_disposed || store.locked) return;
+    if (!store.playbackPreferences.preload) {
+      _prefetchSignature = '';
+      return;
+    }
+    final history = store.history.take(12).toList();
+    if (history.isEmpty) return;
+    final resume = history
+        .where((entry) => entry.drama.source == store.source)
+        .firstOrNull;
+    final entries = [
+      ?resume,
+      for (final entry in history)
+        if (entry.drama.id != resume?.drama.id) entry,
+    ];
+    final signature =
+        '${store.profile.id}|${entries.map((e) => e.drama.id).join(',')}';
+    if (signature == _prefetchSignature) return;
+    _prefetchSignature = signature;
+    DetailCacheService.forStore(store, repository).prefetchContinue(entries);
+  }
+
   void _storeChanged() {
     final beforeSource = _catalog?.source.id;
     _open();
+    _prefetchContinue();
     final nextSignature = _captureStoreSignature();
     if (_catalog?.source.id != beforeSource ||
         nextSignature != _storeSignature) {

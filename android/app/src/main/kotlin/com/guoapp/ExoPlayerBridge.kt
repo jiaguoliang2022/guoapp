@@ -462,12 +462,17 @@ private class ExoPlayerInstance(
         if (software) {
             renderersFactory.setMediaCodecSelector(SoftwarePreferredCodecSelector)
         }
+        // 起播/再缓冲门槛压低（305 借鉴 Mnyyds/guoapp）：
+        // bufferForPlayback 500→200ms、再缓冲 2500→800ms，
+        // 首帧与卡顿恢复更快出画。代价是弱网下缓冲垫更薄、
+        // 再缓冲次数可能变多，靠持续缓冲 10 秒看门狗提前
+        // 换线兜底；弱网真机对比待验（见 305 汇报）。
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 if (lowMemory) 15_000 else 30_000,
                 if (lowMemory) 45_000 else 90_000,
-                500,
-                2_500,
+                200,
+                800,
             )
             .setTargetBufferBytes(if (lowMemory) 24 * 1024 * 1024 else 64 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)

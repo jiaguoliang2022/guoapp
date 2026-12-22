@@ -416,3 +416,168 @@ func TestCoverCacheApplyBudgetPrunes(t *testing.T) {
 		t.Fatalf("超大预算应钳制 limit=%d entries=%d", cache.limit, cache.entriesLimit)
 	}
 }
+
+// 305 封面键：去 query 签名后签名轮换仍同键；同 path 不同剧
+// 靠 id 前缀区分不误命中；路径变了按 id 前缀兜底旧封面；
+// 旧键存量精确兜底。无 id 退回旧键。
+func TestCoverKeyStripsQuerySignatureAndScopesByID(t *testing.T) {
+	cache := newNativeCoverCache(t.TempDir(), &Downloader{})
+	keyOf := func(drama LibraryDrama) string {
+		key, _, _, ok := cache.coverKey(drama)
+		if !ok {
+			t.Fatalf("coverKey failed for %+v", drama)
+		}
+		if len(key) != 64 {
+			t.Fatalf("key len = %d, want 64: %s", len(key), key)
+		}
+		return key
+	}
+	base := LibraryDrama{
+		ID: "hongguo:1", Source: "hongguo",
+		Cover: "https://cdn.example.com/poster/a.jpg?sign=old&expires=1",
+	}
+	signed := base
+	signed.Cover = "https://cdn.example.com/poster/a.jpg?sign=new&expires=2#frag"
+	if keyOf(base) != keyOf(signed) {
+		t.Fatal("签名 query 变化不应改变封面键")
+	}
+	other := base
+	other.ID = "hongguo:2"
+	if keyOf(base) == keyOf(other) {
+		t.Fatal("同 path 不同剧不应同键（防误命中）")
+	}
+	if coverIDPrefix("hongguo", base.ID) == coverIDPrefix("hongguo", other.ID) {
+		t.Fatal("同 path 不同剧 id 前缀不应相同")
+	}
+	moved := base
+	moved.Cover = "https://cdn2.example.com/other/b.jpg?sign=x"
+	if keyOf(base) == keyOf(moved) {
+		t.Fatal("path 变化应换键（靠前缀兜底而非同键）")
+	}
+	if !strings.HasPrefix(keyOf(moved), coverIDPrefix("hongguo", base.ID)) {
+		t.Fatal("同剧换 path 后键应保留 id 前缀供兜底")
+	}
+	noID := LibraryDrama{Source: "hongguo", Cover: base.Cover}
+	_, cover, referer, ok := cache.coverKey(noID)
+	if !ok || keyOf(noID) != coverKeyDigest("hongguo", cover, referer) {
+		t.Fatal("无 id 应退回旧键")
+	}
+	if coverIDPrefix("hongguo", "") != "" {
+		t.Fatal("无 id 不应有前缀兜底")
+	}
+}
+
+func TestCoverCacheIDPrefixAndLegacyFallback(t *testing.T) {
+	cache := newNativeCoverCache(t.TempDir(), &Downloader{})
+	if err := os.MkdirAll(cache.directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cache.scanned = true
+	now := time.Now()
+	seed := func(key string, updatedAt time.Time) string {
+		data := []byte("fake-jpeg-" + key[:8])
+		path := cache.coverPath(key, false)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cache.entries[key] = nativeCoverEntry{
+			size: int64(len(data)), updatedAt: updatedAt,
+			usedAt: updatedAt, heicKnown: true,
+		}
+		cache.size += int64(len(data))
+		return path
+	}
+
+	// 同剧旧路径封面在缓存里，新地址签名+path 都变了：
+	// cachedPaths 与 loadAddress 都应按 id 前缀兜底命中，
+	// loadAddress 不走网络（Downloader 无 client 也能返回）。
+	oldDrama := LibraryDrama{
+		ID: "hongguo:7", Source: "hongguo",
+		Cover: "https://cdn.example.com/old.jpg?sign=1",
+	}
+	oldKey, _, _, ok := cache.coverKey(oldDrama)
+	if !ok {
+		t.Fatal("coverKey failed")
+	}
+	oldPath := seed(oldKey, now)
+	newDrama := oldDrama
+	newDrama.Cover = "https://cdn2.example.com/new.jpg?sign=2"
+	paths := cache.cachedPaths([]LibraryDrama{newDrama})
+	if paths[newDrama.ID+"\x00"+newDrama.Cover] != oldPath {
+		t.Fatalf("cachedPaths 未按 id 前缀兜底: %v", paths)
+	}
+	gotPath, gotKey, err := cache.loadAddress(context.Background(), newDrama, false)
+	if err != nil || gotPath != oldPath || gotKey != oldKey {
+		t.Fatalf("loadAddress 未按 id 前缀兜底: path=%s key=%s err=%v", gotPath, gotKey, err)
+	}
+	// 别的剧同 path 不能蹭这张封面。
+	stranger := LibraryDrama{
+		ID: "hongguo:8", Source: "hongguo",
+		Cover: "https://cdn.example.com/old.jpg?sign=9",
+	}
+	if paths := cache.cachedPaths([]LibraryDrama{stranger}); len(paths) != 0 {
+		t.Fatalf("同 path 不同剧误命中: %v", paths)
+	}
+
+	// 旧键存量：升级前按 source+完整 URL+referer 落的盘，
+	// 签名未变时精确兜底命中，不重下。
+	legacyDrama := LibraryDrama{
+		ID: "hongguo:9", Source: "hongguo",
+		Cover: "https://cdn.example.com/legacy.jpg?sign=1",
+	}
+	_, cover, referer, ok := cache.coverKey(legacyDrama)
+	if !ok {
+		t.Fatal("coverKey failed")
+	}
+	legacyPath := seed(coverKeyDigest("hongguo", cover, referer), now)
+	paths = cache.cachedPaths([]LibraryDrama{legacyDrama})
+	if paths[legacyDrama.ID+"\x00"+legacyDrama.Cover] != legacyPath {
+		t.Fatalf("cachedPaths 未命中旧键存量: %v", paths)
+	}
+
+	// 前缀兜底取同剧最新一张，过期条目不兜底。
+	staleDrama := LibraryDrama{
+		ID: "hongguo:10", Source: "hongguo",
+		Cover: "https://cdn.example.com/stale.jpg",
+	}
+	staleKey, _, _, _ := cache.coverKey(staleDrama)
+	seed(staleKey, now.Add(-nativeCoverTTL-time.Hour))
+	movedStale := staleDrama
+	movedStale.Cover = "https://cdn.example.com/stale2.jpg"
+	if paths := cache.cachedPaths([]LibraryDrama{movedStale}); len(paths) != 0 {
+		t.Fatalf("过期封面不应前缀兜底: %v", paths)
+	}
+}
+
+// 前缀兜底新旧优先于 HEIC：更新的 HEIC 新海报不能被
+// 更旧的非 HEIC 旧海报压住（305 自查 F3）；同龄时才
+// 偏好已知非 HEIC（列表可直出 .img）。
+func TestBestCoverKeyPrefixRecencyBeatsHEIC(t *testing.T) {
+	cache := newNativeCoverCache(t.TempDir(), &Downloader{})
+	now := time.Now()
+	prefix := "abcd1234"
+	seed := func(key string, updatedAt time.Time, heic bool) {
+		cache.entries[key] = nativeCoverEntry{
+			size: 10, updatedAt: updatedAt, usedAt: updatedAt,
+			heic: heic, heicKnown: true,
+		}
+	}
+	// 旧非 HEIC + 新 HEIC：取新的 HEIC，不出旧海报。
+	seed(prefix+"old-jpeg", now.Add(-time.Hour), false)
+	seed(prefix+"new-heic", now, true)
+	if got := cache.bestCoverKeyLocked("miss", "", prefix, now); got != prefix+"new-heic" {
+		t.Fatalf("更新的 HEIC 应胜过更旧的非 HEIC: %s", got)
+	}
+	// 旧 HEIC + 新非 HEIC：照样取新的。
+	seed(prefix+"newer-jpeg", now.Add(time.Minute), false)
+	if got := cache.bestCoverKeyLocked("miss", "", prefix, now.Add(2*time.Minute)); got != prefix+"newer-jpeg" {
+		t.Fatalf("更新的非 HEIC 应胜过更旧的 HEIC: %s", got)
+	}
+	// 同龄 tie-break：已知非 HEIC 胜。
+	cache.entries = map[string]nativeCoverEntry{}
+	seed(prefix+"same-heic", now, true)
+	seed(prefix+"same-jpeg", now, false)
+	if got := cache.bestCoverKeyLocked("miss", "", prefix, now); got != prefix+"same-jpeg" {
+		t.Fatalf("同龄应偏好已知非 HEIC: %s", got)
+	}
+}

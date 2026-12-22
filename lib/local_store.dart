@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app_language.dart';
 import 'app_permissions.dart';
 import 'catalog_sort.dart' show normalizedSearchText;
+import 'detail_cache.dart';
 import 'diary_service.dart';
 import 'download_preferences.dart';
 import 'drama_skip_range.dart';
@@ -1088,6 +1089,7 @@ class LocalStore extends ChangeNotifier {
   bool get televisionKeyboard => _backupFlag('televisionKeyboard');
   bool get historyTab => _backupFlag('historyTab');
   bool get exploreBanner => _backupFlag('exploreBanner');
+
   /// 原版界面已删除，只留新版：存档/备份里的 v3Ui=false 忽略。
   bool get v3Ui => true;
 
@@ -1412,6 +1414,9 @@ class LocalStore extends ChangeNotifier {
               isIncognito(nextTransient)
           ? nextTransient
           : null;
+      // 开无痕即清详情缓存（305 P2-7）：此前缓存的选集
+      // 不能在无痕下继续秒开留痕。
+      if (value != 'off') await _clearDetailCache([_current]);
       _notify();
     });
   }
@@ -1466,6 +1471,7 @@ class LocalStore extends ChangeNotifier {
       _setting('televisionKeyboard', value);
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
+
   /// 纯黑开关已删除（见 [pureBlack]）：保留签名兼容旧调用，
   /// 不再落盘，避免把清掉的幽灵键写回来。
   Future<void> setPureBlack(bool value) => Future<void>.value();
@@ -1596,6 +1602,9 @@ class LocalStore extends ChangeNotifier {
       for (final key in [
         'sideBarExpanded',
         'sideBarHidden',
+        // 旧 PC 形态保险开关：重置全部设置恢复新版式，
+        // 不能重置完还停在旧形态（305 P2）。
+        'pcLegacyLayout',
         'miniEdgeSnap',
         'miniEdgePause',
         'installedModuleSort',
@@ -1608,6 +1617,9 @@ class LocalStore extends ChangeNotifier {
         'showLoginModules',
         'bossKey',
         'bossKeyEnabled',
+        // 扫码推送接收开关恢复默认（TV 自动开、PC/手机关），
+        // 重置后不留手动开启的接收端（305 P3）。
+        'remoteReceiverEnabled',
       ]) {
         await preferences.remove(key);
       }
@@ -1977,6 +1989,18 @@ class LocalStore extends ChangeNotifier {
     });
   }
 
+  /// 详情缓存失效（305 P2-7）：清历史/开无痕/同步恢复
+  /// 覆盖后，继续观看秒开缓存不能再拿旧记录选集播。
+  /// 只清可再生缓存，失败不挡主操作。
+  Future<void> _clearDetailCache([List<String>? profileIds]) async {
+    try {
+      await DetailCacheStore.clearAll(
+        files,
+        profileIds ?? [for (final profile in _profiles) profile.id],
+      );
+    } catch (_) {}
+  }
+
   Future<void> clearHistory() {
     final epoch = _epoch;
     return _queue(() async {
@@ -1986,6 +2010,7 @@ class LocalStore extends ChangeNotifier {
       await _saveHistory(
         _history.values.where((entry) => !listed.contains(entry.drama.id)),
       );
+      await _clearDetailCache([_current]);
       _notify();
     });
   }
@@ -2243,9 +2268,7 @@ class LocalStore extends ChangeNotifier {
   /// 等 _writes 会等到自己头上死锁。
   Future<String> _exportBackup({Iterable<String> modules = const []}) async {
     if (_configurationError != null) {
-      throw StateError(
-        tr('本地用户配置已损坏，无法导出正常备份；请从备份恢复，或导出原始配置留证排查'),
-      );
+      throw StateError(tr('本地用户配置已损坏，无法导出正常备份；请从备份恢复，或导出原始配置留证排查'));
     }
     _requireAdmin();
     await _exportRead(_settingsFile);
@@ -2256,18 +2279,14 @@ class LocalStore extends ChangeNotifier {
       final rawSettings = await read('settings');
       if (rawSettings != null && rawSettings is! Map) {
         throw StateError(
-          tr('本地记录已损坏（users/{0}/settings.json），已停止导出，避免生成空备份', [
-            profile.id,
-          ]),
+          tr('本地记录已损坏（users/{0}/settings.json），已停止导出，避免生成空备份', [profile.id]),
         );
       }
       final settings = _map(rawSettings);
       final rawHistory = await read('history');
       if (rawHistory != null && rawHistory is! List) {
         throw StateError(
-          tr('本地记录已损坏（users/{0}/history.json），已停止导出，避免生成空备份', [
-            profile.id,
-          ]),
+          tr('本地记录已损坏（users/{0}/history.json），已停止导出，避免生成空备份', [profile.id]),
         );
       }
       // 收藏严格读（不走 _readFavorites 的损坏按空兜底）。
@@ -2279,9 +2298,7 @@ class LocalStore extends ChangeNotifier {
             (rawFavorites.containsKey('followStates') &&
                 rawFavorites['followStates'] is! Map)) {
           throw StateError(
-            tr('本地记录已损坏（users/{0}/favorites.json），已停止导出，避免生成空备份', [
-              profile.id,
-            ]),
+            tr('本地记录已损坏（users/{0}/favorites.json），已停止导出，避免生成空备份', [profile.id]),
           );
         }
         favorites = _list(rawFavorites['favorites']);
@@ -2297,9 +2314,7 @@ class LocalStore extends ChangeNotifier {
         followStates = _map(rawStates);
       } else {
         throw StateError(
-          tr('本地记录已损坏（users/{0}/favorites.json），已停止导出，避免生成空备份', [
-            profile.id,
-          ]),
+          tr('本地记录已损坏（users/{0}/favorites.json），已停止导出，避免生成空备份', [profile.id]),
         );
       }
       final ids = {
@@ -2311,16 +2326,13 @@ class LocalStore extends ChangeNotifier {
       final rawMusic = await read('music');
       if (rawMusic != null && rawMusic is! Map) {
         throw StateError(
-          tr('本地听歌记录已损坏（users/{0}/music.json），已停止导出，避免备份丢听歌数据', [
-            profile.id,
-          ]),
+          tr('本地听歌记录已损坏（users/{0}/music.json），已停止导出，避免备份丢听歌数据', [profile.id]),
         );
       }
       libraries[profile.id] = {
         'history': _list(rawHistory),
         'favorites': favorites,
-        'followStates': followStates
-          ..removeWhere((id, _) => !ids.contains(id)),
+        'followStates': followStates..removeWhere((id, _) => !ids.contains(id)),
         'source': settings['source'] is String ? settings['source'] : '',
         if (settings['incognitoBrowse'] case final String mode
             when incognitoBrowseModes.containsKey(mode))
@@ -2362,9 +2374,7 @@ class LocalStore extends ChangeNotifier {
     } on FormatException catch (error) {
       // 本地记录有损坏行时自校验会拦下：明确说是本机记录
       // 问题并停止导出，不生成一份恢复不了的坏备份。
-      throw StateError(
-        tr('本地记录校验未通过，已停止导出，避免生成坏备份：{0}', [error.message]),
-      );
+      throw StateError(tr('本地记录校验未通过，已停止导出，避免生成坏备份：{0}', [error.message]));
     }
     return content;
   }
@@ -2557,6 +2567,7 @@ class LocalStore extends ChangeNotifier {
     bool preserveDisplayMode = false,
   }) async {
     final profiles = _readProfiles(data['profiles']);
+    final previousProfileIds = [for (final profile in _profiles) profile.id];
     final libraries = data['libraries'] as Map;
     final contents = <String, Object?>{
       _settingsFile: {
@@ -2658,6 +2669,13 @@ class LocalStore extends ChangeNotifier {
     }
     await _removeLegacy();
     await _initialize();
+    // 同步/恢复覆盖记录后清详情缓存（305 P2-7）：旧缓存
+    // 选集与新记录对不上，继续观看不能秒开旧数据。
+    // replaceAll 保留未知文件，detailCache.json 不清会残留。
+    await _clearDetailCache([
+      ...previousProfileIds,
+      for (final profile in profiles) profile.id,
+    ]);
     _restoredModules = [
       if (data['modules'] case final List modules)
         ...modules.cast<String>().toSet(),
@@ -2782,9 +2800,7 @@ class LocalStore extends ChangeNotifier {
     final decoded = jsonDecode(content);
     final rawFiles = decoded is Map ? decoded['files'] : null;
     if (rawFiles is! Map || rawFiles.isEmpty) {
-      throw FormatException(
-        tr('这份原始配置没有可恢复的记录文件，只能人工取证排查，不能直接恢复'),
-      );
+      throw FormatException(tr('这份原始配置没有可恢复的记录文件，只能人工取证排查，不能直接恢复'));
     }
     if (rawFiles.length > 500) {
       throw FormatException(tr('原始配置文件过多，无法直接恢复'));
@@ -2811,9 +2827,7 @@ class LocalStore extends ChangeNotifier {
     }
     final usersRaw = contents[_usersFile];
     if (usersRaw == null) {
-      throw FormatException(
-        tr('这份原始配置缺用户配置（users.json），只能人工取证排查，不能直接恢复'),
-      );
+      throw FormatException(tr('这份原始配置缺用户配置（users.json），只能人工取证排查，不能直接恢复'));
     }
     final List<LocalProfile> profiles;
     try {
@@ -2821,9 +2835,7 @@ class LocalStore extends ChangeNotifier {
       if (users is! Map) throw const FormatException('users');
       profiles = _readProfiles(users['profiles']);
     } catch (_) {
-      throw FormatException(
-        tr('原始配置里的用户配置已损坏，无法直接恢复；请改用普通备份恢复，这份文件只可人工取证'),
-      );
+      throw FormatException(tr('原始配置里的用户配置已损坏，无法直接恢复；请改用普通备份恢复，这份文件只可人工取证'));
     }
     // settings.json 损坏就不要写回去：启动会再次隔离并可能
     // 丢设置；明确报错让用户改用普通备份。
@@ -2841,9 +2853,7 @@ class LocalStore extends ChangeNotifier {
           });
         }
       } catch (_) {
-        throw FormatException(
-          tr('原始配置里的 settings.json 已损坏，无法直接恢复；请改用普通备份恢复'),
-        );
+        throw FormatException(tr('原始配置里的 settings.json 已损坏，无法直接恢复；请改用普通备份恢复'));
       }
     }
     final originalAdmin = await _originalAdmin();
@@ -2863,6 +2873,7 @@ class LocalStore extends ChangeNotifier {
     }
     await _removeLegacy();
     await _initialize();
+    await _clearDetailCache();
     _epoch++;
     _notify();
   }

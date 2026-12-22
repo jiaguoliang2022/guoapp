@@ -13,6 +13,7 @@ import 'app_language.dart';
 import 'image_cache_budget.dart';
 import 'models.dart';
 import 'danmaku_models.dart';
+import 'detail_cache.dart';
 import 'review_models.dart';
 import 'background_downloads.dart';
 import 'local_loopback.dart';
@@ -496,6 +497,12 @@ abstract class AppRepository {
   CoverAsset? cachedCover(Drama drama) => null;
   void forgetCover(Drama drama) {}
   Future<DramaDetail> detail(Drama drama);
+
+  /// 后台详情（继续观看预取/SWR 刷新）：不抢 resolve。
+  /// Python 站降为 backgroundKeep 串行优先级；Go 站源
+  /// （含 PC）串行限流 1 路且前台 resolve 在途时让路。
+  /// 默认实现走前台详情，替身仓储不用改。
+  Future<DramaDetail> detailBackground(Drama drama) => detail(drama);
   Future<PlaybackPlan> resolve(Drama drama, Episode episode, {int quality = 0});
   Future<PlaybackPlan> fallback(PlaybackPlan current);
   Future<void> cancelPlayback();
@@ -1026,6 +1033,15 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<void> clearCache() async {
+    // 顺序（305 P2-7）：先清详情缓存（本机文件、可靠），
+    // 再清原生缓存目录；此前原生先抛错时详情缓存没清，
+    // 用户以为清完继续观看仍秒开旧选集。
+    final store = access;
+    if (store != null) {
+      await DetailCacheStore.clearAll(store.files, [
+        for (final profile in store.profiles) profile.id,
+      ]);
+    }
     await _call({'action': 'clearCache'});
     _coverPaths.clear();
     _clearMemoryCovers();
@@ -1972,13 +1988,11 @@ class NativeRepository extends AppRepository {
     if (pending != null) return pending;
     final future = _loadCover(drama, key, force: force);
     _coverInflight[inflightKey] = future;
-    future
-        .whenComplete(() {
-          if (identical(_coverInflight[inflightKey], future)) {
-            _coverInflight.remove(inflightKey);
-          }
-        })
-        .ignore();
+    future.whenComplete(() {
+      if (identical(_coverInflight[inflightKey], future)) {
+        _coverInflight.remove(inflightKey);
+      }
+    }).ignore();
     return future;
   }
 
@@ -2237,6 +2251,44 @@ class NativeRepository extends AppRepository {
     );
   }
 
+  // 前台 resolve 在途计数与后台详情串行尾：Go 站源没有
+  // 爬虫串行队列的优先级（PC 尤其），此前 detailBackground
+  // 与前台 detail 同路、预取并发 2 直接与起播 resolve 抢
+  // 站源/worker。现后台详情串行 1 路，且 resolve 在途时
+  // 不准入、等它结束再跑（已准入的不强杀，至多 1 路
+  // 在途）；resolve 恒在 finally 递减，不会把后台饿死。
+  var _foregroundResolves = 0;
+  Completer<void>? _resolveIdle;
+  Future<void> _backgroundDetailTail = Future<void>.value();
+
+  Future<T> _foregroundResolve<T>(Future<T> Function() run) async {
+    _foregroundResolves++;
+    try {
+      return await run();
+    } finally {
+      if (--_foregroundResolves == 0) {
+        _resolveIdle?.complete();
+        _resolveIdle = null;
+      }
+    }
+  }
+
+  @override
+  Future<DramaDetail> detailBackground(Drama drama) {
+    if (_androidSpiders.isAndroidSource(drama.source)) {
+      _authorize(drama.source);
+      return _androidSpiders.detail(drama, background: true);
+    }
+    final run = _backgroundDetailTail.then((_) async {
+      while (_foregroundResolves > 0) {
+        await (_resolveIdle ??= Completer<void>()).future;
+      }
+      return detail(drama);
+    });
+    _backgroundDetailTail = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
   @override
   Future<List<DramaSeason>> seasons(Drama drama) async {
     if (_androidSpiders.isAndroidSource(drama.source)) {
@@ -2255,7 +2307,13 @@ class NativeRepository extends AppRepository {
     Drama drama,
     Episode episode, {
     int quality = 0,
-  }) async {
+  }) => _foregroundResolve(() => _resolveForeground(drama, episode, quality));
+
+  Future<PlaybackPlan> _resolveForeground(
+    Drama drama,
+    Episode episode,
+    int quality,
+  ) async {
     // 版本/权限守卫对所有源在 try 外先行（Jordan 2026-12-15
     // 拍板口径）：「当前版本不包含此站源」/权限错误类别为准，
     // catch 里的需登录下线提示不得改写守卫错误。
@@ -2302,7 +2360,10 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<PlaybackPlan> fallback(PlaybackPlan current) async {
+  Future<PlaybackPlan> fallback(PlaybackPlan current) =>
+      _foregroundResolve(() => _fallbackForeground(current));
+
+  Future<PlaybackPlan> _fallbackForeground(PlaybackPlan current) async {
     if (current.session.isEmpty) {
       throw AppFailure(tr('播放失败，请重试或切换线路'));
     }
@@ -2528,7 +2589,15 @@ class NativeRepository extends AppRepository {
     Drama drama,
     Episode episode, {
     int quality = 0,
-  }) async {
+  }) => _foregroundResolve(
+    () => _resolveOnlineForeground(drama, episode, quality),
+  );
+
+  Future<PlaybackPlan> _resolveOnlineForeground(
+    Drama drama,
+    Episode episode,
+    int quality,
+  ) async {
     // 同 resolve：守卫对所有源在 try 外，类别为准不改写。
     _authorize(drama.source);
     try {

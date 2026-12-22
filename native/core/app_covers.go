@@ -250,6 +250,9 @@ func (cache *nativeCoverCache) isHEIC(key, filePath string) (bool, error) {
 	return heic, nil
 }
 
+// coverKeyDigest 是旧版封面缓存键（source+完整 URL+referer）：
+// 签名 query 一变就未命中。新键见 coverKeyFor；旧键只作升级后
+// 精确兜底，命中旧缓存不重下，过期/强制刷新时写新键自然迁移。
 func coverKeyDigest(source, cover, referer string) string {
 	hasher := sha256.New()
 	_, _ = io.WriteString(hasher, source)
@@ -261,6 +264,92 @@ func coverKeyDigest(source, cover, referer string) string {
 	var sum [sha256.Size]byte
 	hasher.Sum(sum[:0])
 	return hex.EncodeToString(sum[:])
+}
+
+// 封面缓存键（305 借鉴 Mnyyds/guoapp 小改，GPL-3.0 同源）：
+// 键 = id 前缀(16 hex) + scheme://host/path 哈希(48 hex)，
+// 去掉 query 签名，签名轮换仍命中；总长仍 64 hex，文件名与
+// scan 口径不变。id 进键防同 path 不同剧误命中（不同剧同
+// CDN 路径模板时靠 id 前缀区分）；查不到精确键时按 id 前缀
+// 兜底同剧旧路径封面（CDN 换 host/path 不重下，TTL 内可能
+// 暂显旧海报，强制刷新/过期后迁移新键）。无 id 时无法区分
+// 同 path 不同图，退回旧键且不做前缀兜底。
+const coverKeyIDPrefixLen = 16
+
+func coverIDPrefix(source, id string) string {
+	if id == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte("cover-id\x00" + source + "\x00" + id))
+	return hex.EncodeToString(digest[:])[:coverKeyIDPrefixLen]
+}
+
+func coverKeyFor(source, id string, address *url.URL, cover, referer string) string {
+	prefix := coverIDPrefix(source, id)
+	if prefix == "" || address == nil {
+		return coverKeyDigest(source, cover, referer)
+	}
+	path := address.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	material := strings.ToLower(address.Scheme) + "://" +
+		strings.ToLower(address.Host) + path
+	digest := sha256.Sum256([]byte(material))
+	return prefix + hex.EncodeToString(digest[:])[:64-coverKeyIDPrefixLen]
+}
+
+// bestCoverKeyLocked 在已持 cache.mu（读或写）时按
+// 新键精确 → 旧键精确 → id 前缀兜底 的顺序挑可用条目：
+// 只认 TTL 内条目，前缀兜底取同剧最新一张——新旧优先于
+// HEIC 与否：此前已知非 HEIC 无条件压过更新的 HEIC，
+// 站源换了新海报（HEIC）后列表仍直出旧海报且永不更新；
+// HEIC 只在同龄时作 tie-break（列表直出 .img 不必再
+// 探测）。全未命中返回新键，调用方据此走下载/落盘新键。
+func (cache *nativeCoverCache) bestCoverKeyLocked(newKey, legacyKey, idPrefix string, now time.Time) string {
+	fresh := func(entry nativeCoverEntry) bool {
+		age := now.Sub(entry.updatedAt)
+		return age >= 0 && age < nativeCoverTTL
+	}
+	if entry, found := cache.entries[newKey]; found && fresh(entry) {
+		return newKey
+	}
+	if legacyKey != "" && legacyKey != newKey {
+		if entry, found := cache.entries[legacyKey]; found && fresh(entry) {
+			return legacyKey
+		}
+	}
+	if idPrefix != "" {
+		best := ""
+		var bestEntry nativeCoverEntry
+		for key, entry := range cache.entries {
+			if !strings.HasPrefix(key, idPrefix) || !fresh(entry) {
+				continue
+			}
+			if best == "" ||
+				entry.updatedAt.After(bestEntry.updatedAt) ||
+				entry.updatedAt.Equal(bestEntry.updatedAt) &&
+					entry.heicKnown && !entry.heic &&
+					!(bestEntry.heicKnown && !bestEntry.heic) {
+				best, bestEntry = key, entry
+			}
+		}
+		if best != "" {
+			return best
+		}
+	}
+	// 无 TTL 内条目：精确键有过期条目也返回它，loadAddress
+	// 下载失败时还能拿过期封面兜底（cachedPaths 按 TTL 判
+	// 未命中，不受影响）。
+	if _, found := cache.entries[newKey]; found {
+		return newKey
+	}
+	if legacyKey != "" && legacyKey != newKey {
+		if _, found := cache.entries[legacyKey]; found {
+			return legacyKey
+		}
+	}
+	return newKey
 }
 
 func (cache *nativeCoverCache) coverKey(drama LibraryDrama) (string, string, string, bool) {
@@ -277,7 +366,7 @@ func (cache *nativeCoverCache) coverKey(drama LibraryDrama) (string, string, str
 		source = SourceFromDramaID(drama.ID)
 	}
 	referer := nativeCoverReferer(cache.downloader, source, cover)
-	return coverKeyDigest(source, cover, referer), cover, referer, true
+	return coverKeyFor(source, drama.ID, address, cover, referer), cover, referer, true
 }
 
 func (cache *nativeCoverCache) cachedPaths(dramas []LibraryDrama) map[string]string {
@@ -288,6 +377,8 @@ func (cache *nativeCoverCache) cachedPaths(dramas []LibraryDrama) map[string]str
 	type coverCandidate struct {
 		resultKey string
 		cacheKey  string
+		legacyKey string
+		idPrefix  string
 	}
 	cache.mu.RLock()
 	scanned := cache.scanned
@@ -391,7 +482,9 @@ func (cache *nativeCoverCache) cachedPaths(dramas []LibraryDrama) map[string]str
 		hasher.Sum(sum[:0])
 		candidates = append(candidates, coverCandidate{
 			resultKey: drama.ID + "\x00" + originalCover,
-			cacheKey:  hex.EncodeToString(sum[:]),
+			cacheKey:  coverKeyFor(source, drama.ID, address, cover, referer),
+			legacyKey: hex.EncodeToString(sum[:]),
+			idPrefix:  coverIDPrefix(source, drama.ID),
 		})
 	}
 	if len(candidates) == 0 {
@@ -406,6 +499,11 @@ func (cache *nativeCoverCache) cachedPaths(dramas []LibraryDrama) map[string]str
 	cache.mu.RLock()
 	scanned = cache.scanned
 	for _, cand := range candidates {
+		// 新键精确 → 旧键精确 → id 前缀兜底，解析成实际条目键
+		// 后再走原有 TTL/HEIC 判定；未扫描完时条目表不全，
+		// 解析不到先按新/旧键 stat 文件（见 needStat）。
+		cand.cacheKey = cache.bestCoverKeyLocked(
+			cand.cacheKey, cand.legacyKey, cand.idPrefix, now)
 		entry, found := cache.entries[cand.cacheKey]
 		if !found {
 			if !scanned {
@@ -467,8 +565,21 @@ func (cache *nativeCoverCache) cachedPaths(dramas []LibraryDrama) map[string]str
 			}
 		}
 		for _, cand := range needStat {
+			// 未扫描完：新键文件没有再 stat 旧键文件（升级后
+			// 扫描完成前列表也不闪空）；id 前缀兜底要等扫描
+			// 建好条目表，这里不扫目录。
 			filePath := dirPrefix + cand.cacheKey + ".img"
 			info, err := os.Stat(filePath)
+			if (err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > nativeCoverMaxBytes) &&
+				cand.legacyKey != "" && cand.legacyKey != cand.cacheKey {
+				legacyPath := dirPrefix + cand.legacyKey + ".img"
+				if legacyInfo, legacyErr := os.Stat(legacyPath); legacyErr == nil &&
+					legacyInfo.Mode().IsRegular() && legacyInfo.Size() > 0 &&
+					legacyInfo.Size() <= nativeCoverMaxBytes {
+					cand.cacheKey, filePath, info, err =
+						cand.legacyKey, legacyPath, legacyInfo, nil
+				}
+			}
 			if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > nativeCoverMaxBytes {
 				continue
 			}
@@ -552,65 +663,81 @@ func (cache *nativeCoverCache) loadAddress(ctx context.Context, drama LibraryDra
 		source = SourceFromDramaID(drama.ID)
 	}
 	referer := nativeCoverReferer(cache.downloader, source, drama.Cover)
-	key := coverKeyDigest(source, drama.Cover, referer)
+	// key 是落盘新键；hitKey 是实际命中条目（新键精确/旧键
+	// 精确/id 前缀兜底）。下载与 pending 一律用新键，命中
+	// 旧键/兜底条目直接返回其文件，不重下、不改名。
+	key := coverKeyFor(source, drama.ID, address, drama.Cover, referer)
+	legacyKey := coverKeyDigest(source, drama.Cover, referer)
 	cache.mu.RLock()
-	entry, found := cache.entries[key]
+	hitKey := cache.bestCoverKeyLocked(
+		key, legacyKey, coverIDPrefix(source, drama.ID), time.Now())
+	entry, found := cache.entries[hitKey]
 	scanned := cache.scanned
 	cache.mu.RUnlock()
 	fallback := ""
 	if found {
-		filePath := cache.coverPath(key, entry.heic)
+		filePath := cache.coverPath(hitKey, entry.heic)
 		if info, err := os.Stat(filePath); err == nil && info.Mode().IsRegular() && info.Size() == entry.size {
 			now := time.Now()
 			age := now.Sub(entry.updatedAt)
 			cache.mu.Lock()
-			if current, still := cache.entries[key]; still {
+			if current, still := cache.entries[hitKey]; still {
 				current.usedAt = now
-				cache.entries[key] = current
+				cache.entries[hitKey] = current
 			}
 			cache.mu.Unlock()
 			if !force && age >= 0 && age < nativeCoverTTL {
-				return filePath, key, nil
+				return filePath, hitKey, nil
 			}
 			if !force {
 				fallback = filePath
 			}
 		} else {
 			cache.mu.Lock()
-			if current, still := cache.entries[key]; still {
-				delete(cache.entries, key)
+			if current, still := cache.entries[hitKey]; still {
+				delete(cache.entries, hitKey)
 				cache.size -= current.size
 			}
 			cache.mu.Unlock()
 		}
 	} else if !scanned {
-		for _, candidateHEIC := range [2]bool{false, true} {
-			filePath := cache.coverPath(key, candidateHEIC)
-			info, err := os.Stat(filePath)
-			if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > nativeCoverMaxBytes {
+		statKeys := [2]string{key, legacyKey}
+	statLoop:
+		for _, statKey := range statKeys {
+			if statKey == "" {
 				continue
 			}
-			now := time.Now()
-			age := now.Sub(info.ModTime())
-			cache.mu.Lock()
-			if _, exists := cache.entries[key]; !exists {
-				cache.entries[key] = nativeCoverEntry{
-					size:      info.Size(),
-					updatedAt: info.ModTime(),
-					usedAt:    now,
-					heic:      candidateHEIC,
-					heicKnown: candidateHEIC,
+			for _, candidateHEIC := range [2]bool{false, true} {
+				filePath := cache.coverPath(statKey, candidateHEIC)
+				info, err := os.Stat(filePath)
+				if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > nativeCoverMaxBytes {
+					continue
 				}
-				cache.size += info.Size()
+				now := time.Now()
+				age := now.Sub(info.ModTime())
+				cache.mu.Lock()
+				if _, exists := cache.entries[statKey]; !exists {
+					cache.entries[statKey] = nativeCoverEntry{
+						size:      info.Size(),
+						updatedAt: info.ModTime(),
+						usedAt:    now,
+						heic:      candidateHEIC,
+						heicKnown: candidateHEIC,
+					}
+					cache.size += info.Size()
+				}
+				cache.mu.Unlock()
+				if !force && age >= 0 && age < nativeCoverTTL {
+					return filePath, statKey, nil
+				}
+				if !force {
+					fallback = filePath
+				}
+				break statLoop
 			}
-			cache.mu.Unlock()
-			if !force && age >= 0 && age < nativeCoverTTL {
-				return filePath, key, nil
+			if statKey == legacyKey {
+				break
 			}
-			if !force {
-				fallback = filePath
-			}
-			break
 		}
 	}
 	cache.mu.Lock()
@@ -1139,8 +1266,10 @@ func (cache *nativeCoverCache) loadAddressMemory(ctx context.Context, drama Libr
 		source = SourceFromDramaID(drama.ID)
 	}
 	referer := nativeCoverReferer(cache.downloader, source, drama.Cover)
-	digest := sha256.Sum256([]byte(source + "\x00" + drama.Cover + "\x00" + referer))
-	key := hex.EncodeToString(digest[:])
+	// 内存封面与磁盘同键口径：去 query 签名，精确未命中按
+	// id 前缀兜底同剧旧路径（内存无旧键存量，不查旧键）。
+	key := coverKeyFor(source, drama.ID, address, drama.Cover, referer)
+	idPrefix := coverIDPrefix(source, drama.ID)
 	cache.mu.Lock()
 	if !force {
 		if entry, found := cache.memory[key]; found {
@@ -1148,6 +1277,22 @@ func (cache *nativeCoverCache) loadAddressMemory(ctx context.Context, drama Libr
 			cache.memory[key] = entry
 			cache.mu.Unlock()
 			return entry.data, nil
+		}
+		if idPrefix != "" {
+			bestKey := ""
+			var bestEntry nativeMemoryCover
+			for candidateKey, entry := range cache.memory {
+				if strings.HasPrefix(candidateKey, idPrefix) &&
+					(bestKey == "" || entry.usedAt.After(bestEntry.usedAt)) {
+					bestKey, bestEntry = candidateKey, entry
+				}
+			}
+			if bestKey != "" {
+				bestEntry.usedAt = time.Now()
+				cache.memory[bestKey] = bestEntry
+				cache.mu.Unlock()
+				return bestEntry.data, nil
+			}
 		}
 	}
 	call := cache.memoryPending[key]

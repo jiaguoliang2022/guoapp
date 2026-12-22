@@ -51,7 +51,12 @@ class AndroidSpiderFailure implements Exception {
 /// foreground 插到排队中的 background 之前，排队中（尚未
 /// 进实例）的 background 可被取消让路；已进实例的调用不
 /// 强杀（FongMi 同实例串行口径，强杀会丢实例状态）。
-enum SpiderCallPriority { background, foreground }
+/// backgroundKeep 是继续观看详情预取/SWR 后台刷新：同样
+/// 给 foreground（resolve）让路、不抢起播，但不被取消
+/// 丢弃（预取 FIFO 不丢弃口径），排在 background 预载
+/// 取链之前。入队量由详情预取队列并发 2 封顶，不会
+/// 在同站串行队列里无限堆积。
+enum SpiderCallPriority { background, backgroundKeep, foreground }
 
 const androidSpiderChannelName = 'com.guoapp/spider';
 const androidSpiderTokenPrefix = 'android-spider:';
@@ -1666,7 +1671,7 @@ class AndroidSpiderService {
     final queue = _callQueues.putIfAbsent(site.id, () => []);
     // 队列封顶 8：同站堆积时 background 直接丢、foreground
     // 挤掉排队 background，防点了没反应干等串行槽。
-    if (queue.length >= 8) {
+    if (queue.length >= 8 && priority != SpiderCallPriority.backgroundKeep) {
       if (priority == SpiderCallPriority.background) {
         return Future.error(AndroidSpiderFailure(tr('站源忙，预载已跳过')));
       }
@@ -1677,8 +1682,17 @@ class AndroidSpiderService {
     }
     _callQueues[site.id] = queue;
     if (priority == SpiderCallPriority.foreground) {
-      // 插到第一个排队中的 background 之前，foreground
-      // 之间保持先来后到。
+      // 插到第一个排队中的后台调用（background/
+      // backgroundKeep）之前，foreground 之间先来后到。
+      final index = queue.indexWhere(
+        (item) => item.priority != SpiderCallPriority.foreground,
+      );
+      if (index < 0) {
+        queue.add(queued);
+      } else {
+        queue.insert(index, queued);
+      }
+    } else if (priority == SpiderCallPriority.backgroundKeep) {
       final index = queue.indexWhere(
         (item) => item.priority == SpiderCallPriority.background,
       );
@@ -1987,11 +2001,21 @@ class AndroidSpiderService {
     return page.items.map((item) => item.title).take(10).toList();
   }
 
-  Future<DramaDetail> detail(Drama drama) async {
+  /// [background] 为真时是继续观看预取/SWR 后台刷新：
+  /// backgroundKeep 优先级给切集 resolve 让路、不抢起播，
+  /// 且不被 resolve 取消排队中的预载时连带丢弃。
+  Future<DramaDetail> detail(Drama drama, {bool background = false}) async {
     final site = siteForSource(drama.source);
-    final result = await _call(site, 'detailContent', [
-      [drama.sourceId],
-    ]);
+    final result = await _call(
+      site,
+      'detailContent',
+      [
+        [drama.sourceId],
+      ],
+      priority: background
+          ? SpiderCallPriority.backgroundKeep
+          : SpiderCallPriority.foreground,
+    );
     return spiderDetail(drama.source, drama.sourceId, result);
   }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -190,75 +191,119 @@ void main() {
     expect(actions, ['resolve']);
   });
 
-  test('android spider source resolve guard still reports permission', () async {
-    final support = await Directory.systemTemp.createTemp('core-bridge-');
-    addTearDown(() => support.delete(recursive: true));
-    addTearDown(installSourceFixture);
-    await File('${support.path}/android-spiders.json').writeAsString(
-      jsonEncode({
-        'sites': [
-          {
-            'id': 'catvod-demo',
-            'siteKey': 'demo',
-            'name': '演示站',
-            'kind': 'python',
-            'api': 'https://x.com/spider.py',
-          },
-        ],
-      }),
-    );
+  test('后台详情让前台 resolve 且串行限流（PC/Go 站源）', () async {
     final actions = <String>[];
+    final gates = <String, Completer<void>>{};
     final repository = NativeRepository(
-      background: true,
       nativeRequest: (body) async {
         final req = jsonDecode(body) as Map<String, dynamic>;
-        actions.add(req['action'] as String);
+        final action = req['action'] as String;
+        final id = action == 'detail'
+            ? (req['drama'] as Map)['id'] as String
+            : action;
+        actions.add(id);
+        await (gates[id] ??= Completer<void>()).future;
         return {
           'ok': true,
-          'data': {
-            'sources': [
-              {'id': 'hongguo', 'name': '红果', 'available': true},
-            ],
-          },
+          'data': action == 'resolve'
+              ? {'url': 'https://x.com/v.m3u8'}
+              : {
+                  'drama': {'id': id, 'source': 'hongguo', 'title': id},
+                },
         };
       },
     );
-    await repository.initialize(
-      supportDirectory: support,
-      cacheDirectory: support,
-    );
-    final store = await openStore({
-      'profiles': jsonEncode([
-        LocalProfile(
-          id: 'default',
-          name: '管理员',
-          admin: true,
-          salt: '0' * 32,
-          pinHash: '1' * 64,
-        ).toJson(),
-        const LocalProfile(
-          id: 'viewer',
-          name: '只看红果',
-          sources: ['hongguo'],
-          download: false,
-        ).toJson(),
-      ]),
-      'activeProfile': 'viewer',
-    });
-    repository.access = store;
-    final denied = drama('4', source: 'catvod-demo');
-    final episode = Episode({'id': '1'}, 1);
-    await expectLater(
-      repository.resolve(denied, episode),
-      _failure('当前用户没有此操作权限'),
-    );
-    await expectLater(
-      repository.resolveOnline(denied, episode),
-      _failure('当前用户没有此操作权限'),
-    );
-    // 安卓源守卫在进爬虫/原生核心前拦截。
-    expect(actions, ['initialize']);
+    // 前台 resolve 在途时两路后台详情都不准入。
+    final resolving = repository.resolve(drama('1'), Episode({'id': '1'}, 1));
+    final bg1 = repository.detailBackground(drama('a'));
+    final bg2 = repository.detailBackground(drama('b'));
+    await pumpEventQueue();
+    expect(actions, ['resolve']);
+    // resolve 结束只准入一路，第二路串行等待。
+    gates['resolve']!.complete();
+    await resolving;
+    await pumpEventQueue();
+    expect(actions, ['resolve', 'hongguo:a']);
+    gates['hongguo:a']!.complete();
+    await bg1;
+    await pumpEventQueue();
+    expect(actions, ['resolve', 'hongguo:a', 'hongguo:b']);
+    gates['hongguo:b']!.complete();
+    await bg2;
   });
+
+  test(
+    'android spider source resolve guard still reports permission',
+    () async {
+      final support = await Directory.systemTemp.createTemp('core-bridge-');
+      addTearDown(() => support.delete(recursive: true));
+      addTearDown(installSourceFixture);
+      await File('${support.path}/android-spiders.json').writeAsString(
+        jsonEncode({
+          'sites': [
+            {
+              'id': 'catvod-demo',
+              'siteKey': 'demo',
+              'name': '演示站',
+              'kind': 'python',
+              'api': 'https://x.com/spider.py',
+            },
+          ],
+        }),
+      );
+      final actions = <String>[];
+      final repository = NativeRepository(
+        background: true,
+        nativeRequest: (body) async {
+          final req = jsonDecode(body) as Map<String, dynamic>;
+          actions.add(req['action'] as String);
+          return {
+            'ok': true,
+            'data': {
+              'sources': [
+                {'id': 'hongguo', 'name': '红果', 'available': true},
+              ],
+            },
+          };
+        },
+      );
+      await repository.initialize(
+        supportDirectory: support,
+        cacheDirectory: support,
+      );
+      final store = await openStore({
+        'profiles': jsonEncode([
+          LocalProfile(
+            id: 'default',
+            name: '管理员',
+            admin: true,
+            salt: '0' * 32,
+            pinHash: '1' * 64,
+          ).toJson(),
+          const LocalProfile(
+            id: 'viewer',
+            name: '只看红果',
+            sources: ['hongguo'],
+            download: false,
+          ).toJson(),
+        ]),
+        'activeProfile': 'viewer',
+      });
+      repository.access = store;
+      final denied = drama('4', source: 'catvod-demo');
+      final episode = Episode({'id': '1'}, 1);
+      await expectLater(
+        repository.resolve(denied, episode),
+        _failure('当前用户没有此操作权限'),
+      );
+      await expectLater(
+        repository.resolveOnline(denied, episode),
+        _failure('当前用户没有此操作权限'),
+      );
+      // 安卓源守卫在进爬虫/原生核心前拦截。
+      expect(actions, ['initialize']);
+    },
+  );
 
   test('a locked administrator is stopped before any request', () async {
     final store = await openStore({

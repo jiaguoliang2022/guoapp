@@ -34,6 +34,83 @@ class PlaybackRecovery {
   }
 }
 
+/// 持续缓冲看门狗（305）：已开播后持续 buffering 满 10 秒
+/// 且位置没有实质推进，判定当前线路卡死，提前换线，不等
+/// 20 秒位置停滞。触发一次后闩锁，缓冲结束/不合资格才
+/// 重新武装，避免同一段缓冲反复触发；换线防循环由调用方
+/// 的已试线路/站点记录承担（nextUntriedLineId 等）。
+class BufferingWatchdog {
+  static const timeout = Duration(seconds: 10);
+
+  DateTime? _since;
+  Duration _startPosition = Duration.zero;
+  bool _fired = false;
+
+  void reset() {
+    _since = null;
+    _fired = false;
+  }
+
+  /// 每秒喂一次。返回 true 表示本 tick 应提前换线。
+  /// [eligible] 为假（暂停/后台/加载中/本地/直连/已关自动
+  /// 换线等）或不在缓冲时清零重新计时；缓冲中位置推进
+  /// 超过 1 秒说明其实在播（个别内核 buffering 上报滞后），
+  /// 同样重新计时，不误换线。
+  bool tick({
+    required bool buffering,
+    required bool eligible,
+    required Duration position,
+    required DateTime now,
+  }) {
+    if (!buffering || !eligible) {
+      reset();
+      return false;
+    }
+    if (_fired) return false;
+    final since = _since;
+    if (since == null ||
+        position > _startPosition + const Duration(seconds: 1)) {
+      _since = now;
+      _startPosition = position;
+      return false;
+    }
+    if (now.difference(since) >= timeout) {
+      _fired = true;
+      _since = null;
+      return true;
+    }
+    return false;
+  }
+}
+
+/// 预开下一集的节流门（305）：当前集缓冲领先 ≥8 秒才预开
+/// （standby 预开/队列入队），不与当前集抢带宽。例外：
+/// 本地集不占带宽、缓冲领先上报不可信的播放器（iOS mpv
+/// 队列）不按领先量门控、剩余时长不足 8 秒时领先量物理
+/// 上到不了 8 秒（短剧片尾必须预开，无缝衔接不打折）、
+/// 用户已暂停时当前集没有播放截止期可抢（暂停中继续
+/// 预开下一集是既有定版，领先量在暂停时也不会被消费
+/// 推进、等它攒够 8 秒可能永远等不到），这四类只要求
+/// 不在缓冲。解析预载窗口（短剧后 5 集/Python 只下一集）
+/// 不受此门影响，门只管真正预开下一集那一步。
+const preloadPrimeMinAheadMs = 8000;
+
+bool preloadPrimeAllowed({
+  required int aheadMs,
+  required int remainingMs,
+  required bool buffering,
+  required bool local,
+  required bool aheadTrustworthy,
+  required bool paused,
+}) {
+  if (buffering) return false;
+  if (local || !aheadTrustworthy || paused) return true;
+  if (remainingMs > 0 && remainingMs <= preloadPrimeMinAheadMs) {
+    return true;
+  }
+  return aheadMs >= preloadPrimeMinAheadMs;
+}
+
 class PlaybackHealth {
   static const stallTimeout = Duration(seconds: 20);
   Duration? _position;

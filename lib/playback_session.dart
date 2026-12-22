@@ -469,6 +469,10 @@ class PlaybackSession extends ChangeNotifier {
       preview ? PlaybackFailureMode.off : store.playbackPreferences.failureMode;
   final _health = PlaybackHealth();
 
+  /// 持续缓冲 10 秒看门狗：健康检查每秒喂数，触发后走
+  /// 现有自动换线（已试记录防循环），见 _checkHealth。
+  final _bufferingWatchdog = BufferingWatchdog();
+
   /// 60 帧补帧实际状态（mpv only）：_interpolationActive 由
   /// 采样回读 mpv interpolation 属性确认，不凭开关猜；
   /// _interpolationDegraded 为本会话掉帧降级标记，降级后
@@ -815,11 +819,23 @@ class PlaybackSession extends ChangeNotifier {
       _stallTimer = Timer(const Duration(milliseconds: 500), () {
         if (_closed || !player.state.buffering) return;
         _stalled = true;
+        // 再缓冲节流（305）：已开播集持续缓冲满 500ms，
+        // 取消在途预加载解析/预取，把带宽与 Python 串行
+        // 队列让给当前集；已备好槽位保留，缓冲结束由
+        // _syncPreload/_prime 补排。500ms 内抖动不取消，
+        // 避免取消-重排循环。已预开 standby/已入队下一集
+        // 不丢（丢了要整集重解析，无缝衔接打折）。
+        if (ready && _openedIndex == _index && _playIntent) {
+          _preloader.pause();
+        }
         _notify();
       });
-    } else if (_stalled) {
-      _stalled = false;
-      _notify();
+    } else {
+      _bufferingWatchdog.reset();
+      if (_stalled) {
+        _stalled = false;
+        _notify();
+      }
     }
   }
 
@@ -842,12 +858,52 @@ class PlaybackSession extends ChangeNotifier {
       _healthTimer?.cancel();
       _healthTimer = null;
       _health.reset();
+      // 不监测期间（加载/暂停/后台/报错）缓冲不累计，
+      // 恢复监测后从零计 10 秒，不拿旧账立刻换线。
+      _bufferingWatchdog.reset();
     }
   }
 
   void _checkHealth() {
     if (!_shouldMonitorHealth) {
       _syncHealthTimer();
+      return;
+    }
+    // 持续缓冲 10 秒提前换线（305）：不等 20 秒位置停滞。
+    // 本地/直连/已关自动换线（含预览）不触发，仍走原有
+    // 停滞恢复；触发后合并现有防循环：先记已试线路，
+    // 只挑未试线路，全试过落回 _recover 换站/报错。
+    if (_bufferingWatchdog.tick(
+      buffering: player.state.buffering,
+      eligible:
+          ready &&
+          _openedIndex == _index &&
+          !local &&
+          !directPlayback &&
+          _failureMode != PlaybackFailureMode.off,
+      position: player.state.position,
+      now: DateTime.now(),
+    )) {
+      _diary(
+        '[Play] 持续缓冲 10 秒，提前换线 '
+        '位置=${player.state.position.inSeconds}s 线路=${detail.lineId}',
+      );
+      if (!_canFallbackEngine && _failureMode.triesLine) {
+        _triedLines.add(detail.lineId);
+        final nextLine = nextUntriedLineId(
+          detail.playLines,
+          detail.lineId,
+          _triedLines,
+        );
+        if (nextLine != null) {
+          _diary('[Play] 缓冲看门狗自动换线 ${detail.lineId} -> $nextLine');
+          switchLine(nextLine, auto: true);
+          return;
+        }
+      }
+      // 无未试线路/只换站/可切内核：交现有恢复链
+      // （备用路由/刷新/换站/报错，已试记录防死循环）。
+      unawaited(_recover('buffering_stalled_10s'));
       return;
     }
     if (_health.stalled(
@@ -1800,6 +1856,53 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
   }
 
+  /// 继续观看秒开的 SWR 新详情同步：缓存选集先起播，
+  /// 后台刷新回来的新选集表无感替换（后续集/选集面板
+  /// 用新表），正在播的当前集不打断。缓存集 id 已过期
+  /// （新表同集 raw 已变）且当前集正解析中或已报错时，
+  /// 用新表同集同进度自动重试一次，不让用户对着旧 id
+  /// 反复点重试。预开未 engaged 的句柄只换表不起播。
+  void syncRefreshedDetail(DramaDetail fresh) {
+    if (!_usable || fresh.drama.id != detail.drama.id) return;
+    var episodes = fresh.episodes;
+    var lineId = fresh.lineId;
+    if (detail.lineId.isNotEmpty) {
+      final line = fresh.playLines
+          .where((item) => item.id == detail.lineId)
+          .firstOrNull;
+      if (line != null && line.episodes.isNotEmpty) {
+        episodes = line.episodes;
+        lineId = line.id;
+      }
+    }
+    if (episodes.isEmpty) return;
+    final number = episode.number;
+    final oldRaw = '${episode.raw}';
+    var index = episodes.indexWhere((item) => item.number == number);
+    if (index < 0) index = _clampedIndex.clamp(0, episodes.length - 1);
+    final changed = '${episodes[index].raw}' != oldRaw;
+    detail = DramaDetail(
+      detail.drama.merge(fresh.drama),
+      episodes,
+      warning: fresh.warning.isNotEmpty ? fresh.warning : detail.warning,
+      seasons: detail.seasons.isNotEmpty ? detail.seasons : fresh.seasons,
+      playLines: fresh.playLines.isNotEmpty
+          ? fresh.playLines
+          : detail.playLines,
+      lineId: lineId.isNotEmpty ? lineId : detail.lineId,
+    );
+    _index = index;
+    // 旧表预备的下一集/队列计划可能带过期 id，丢弃重备；
+    // 当前已打开的播放不受影响。
+    _dropStandby();
+    _dropQueuedNext();
+    _preloader.clear();
+    _notify();
+    if (changed && _engaged && (_error != null || _loading)) {
+      unawaited(retry());
+    }
+  }
+
   /// 切换播放线路：保持当前集号与进度，地址随新线路重新解析。
   void switchLine(String lineId, {bool auto = false}) {
     if (!_usable || lineId == detail.lineId) return;
@@ -2075,6 +2178,7 @@ class PlaybackSession extends ChangeNotifier {
     _loginRequired = false;
     final symptom = switch (reason) {
       'position_stalled_20s' => tr('画面长时间没有进度'),
+      'buffering_stalled_10s' => tr('持续缓冲没有恢复'),
       'early_completion' => tr('视频提前结束'),
       'open_exception' => tr('视频打开失败'),
       _ => tr('播放器报错'),
@@ -2363,6 +2467,14 @@ class PlaybackSession extends ChangeNotifier {
     for (final property in enhanceProperties.entries) {
       await platform.setProperty(property.key, property.value);
     }
+    // 起播参数（305 借鉴 Mnyyds/guoapp）：不等初始缓存
+    // 攒满就出画，再缓冲只等 0.5 秒缓存就续播，与
+    // ExoPlayer 200/800ms 同口径。弱网下再缓冲次数可能
+    // 变多，靠持续缓冲 10 秒看门狗提前换线兜底；弱网
+    // 真机对比待验。standby 预开同写（暂停打开不受影响，
+    // swap 后即按此续播）。
+    await platform.setProperty('cache-pause-initial', 'no');
+    await platform.setProperty('cache-pause-wait', '0.5');
     await platform.setProperty('network-timeout', '20');
     if (Platform.isLinux) {
       await platform.setProperty('audio-stream-silence', 'yes');
@@ -2387,6 +2499,8 @@ class PlaybackSession extends ChangeNotifier {
     endBoost();
     _staleAudio = false;
     _cancelResumeWatchdog();
+    // 新开一集/换线后缓冲重新计 10 秒，不继承上一集账。
+    _bufferingWatchdog.reset();
     if (index != _index) {
       _online = false;
       // 自动换线/换站时集号不变但下标可能变，已试记录不能清，
@@ -2693,6 +2807,31 @@ class PlaybackSession extends ChangeNotifier {
 
   void _prime() {
     if (_closed || !_preloader.ready || !store.playbackPreferences.preload) {
+      return;
+    }
+    // 预开节流门（305）：当前集缓冲领先 ≥8 秒才预开下一集
+    // （standby 预开/队列入队/下一季首集同门），不抢当前集
+    // 带宽；本地集、iOS mpv 队列（领先量不可信）、剩余
+    // 不足 8 秒（短剧片尾）、用户暂停（无播放截止期，
+    // 暂停中继续预开是既有定版）例外，见
+    // preloadPrimeAllowed。
+    // 门挡住不丢槽位：buffer/position tick 经 _syncPreload
+    // 反复补 prime，领先够了自然预开。解析预载窗口
+    // （后 5 集/Python 只下一集）不受此门影响。
+    final primeState = player.state;
+    final primeDurationMs = primeState.duration.inMilliseconds;
+    if (!preloadPrimeAllowed(
+      aheadMs:
+          primeState.buffer.inMilliseconds - primeState.position.inMilliseconds,
+      remainingMs: primeDurationMs > 0
+          ? _effectiveEndMs(primeDurationMs) -
+                primeState.position.inMilliseconds
+          : 0,
+      buffering: primeState.buffering,
+      local: local,
+      aheadTrustworthy: player.platform is! IOSMpvQueuePlayer,
+      paused: !_playIntent,
+    )) {
       return;
     }
     final next = _index + 1;
