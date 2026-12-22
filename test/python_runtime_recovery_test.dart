@@ -38,6 +38,7 @@ void main() {
     await writeSized('$win/host/base/__init__.py', 0);
     await writeSized('$win/runtime-manifest.json', 50);
     await writeSized('$win/Lib/os.py', 200);
+    await writeSized('$win/Lib/threading.py', 200);
     await writeSized('$win/Lib/encodings/__init__.py', 50);
     for (final dep in deps) {
       await writeSized('$win/Lib/site-packages/$dep/__init__.py', 50);

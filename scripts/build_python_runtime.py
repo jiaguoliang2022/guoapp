@@ -173,8 +173,19 @@ def slim(runtime_dir):
     for pattern in patterns:
         for path in glob.glob(os.path.join(runtime_dir, pattern)):
             shutil.rmtree(path, ignore_errors=True)
-    for pattern in ("lib/libtk*", "lib/libtcl*", "lib/tcl*", "lib/tk*",
-                    "lib/itcl*", "lib/thread*"):
+    # Windows 布局标准库在 Lib/（大小写不敏感文件系统上
+    # lib/thread* 会误删 Lib/threading.py——308 CI 真 ping
+    # 实测 host import threading 即退，这正是 PC 运行时
+    # 启动即退出码 1 的根因）；tcl/tk 动态库瘦身只对
+    # Unix 布局（lib/ 小写）做，Windows 整组跳过。
+    unix_layout = os.path.isdir(os.path.join(runtime_dir, "lib", "python3.12")) or any(
+        os.path.isdir(os.path.join(runtime_dir, "lib", d))
+        for d in (os.listdir(os.path.join(runtime_dir, "lib"))
+                  if os.path.isdir(os.path.join(runtime_dir, "lib")) else [])
+        if d.startswith("python3.")
+    )
+    for pattern in (("lib/libtk*", "lib/libtcl*", "lib/tcl*", "lib/tk*",
+                     "lib/itcl*", "lib/thread*") if unix_layout else ()):
         for path in glob.glob(os.path.join(runtime_dir, pattern)):
             if os.path.isdir(path):
                 shutil.rmtree(path, ignore_errors=True)

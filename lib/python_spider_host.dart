@@ -207,6 +207,9 @@ List<String> pythonRuntimeMissingFiles(PythonRuntimeLocation location) {
       missing.add('python3xx.dll');
     }
     check('Lib/os.py', 100);
+    // 308: slim 曾在 Windows 大小写不敏感下误删此文件，
+    // host 首行 import threading 即退（退出码 1 根因）。
+    check('Lib/threading.py', 100);
     check('Lib/encodings/__init__.py', 10);
     for (final dep in deps) {
       check('Lib/site-packages/$dep/__init__.py', 10);
