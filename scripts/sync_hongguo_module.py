@@ -10,6 +10,8 @@
 用法：
     python3 scripts/sync_hongguo_module.py --dry-run     # 只看有没有新版本
     python3 scripts/sync_hongguo_module.py               # 写入仓库
+    # 上游断粮时手动从兜底源提取喂通道（见 docs/hongguo-fallback.md）：
+    python3 scripts/sync_hongguo_module.py --repo Mnyyds/guoapp --dry-run
 
 校验失败不会写盘；写入后请跑 `cd native && go test ./core -run TestBundledModulesParse`。
 """
@@ -35,7 +37,7 @@ from publish_hongguo_module import publish as publish_hongguo_module
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "bundled-modules" / "hongguo"
-UPSTREAM_REPO = "Xanerix/guoapp"
+DEFAULT_REPO = "Xanerix/guoapp"
 TOKEN = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
 
 MANIFEST_START = b'"id": "hongguo"'
@@ -46,24 +48,37 @@ SO_CANDIDATES = (
 )
 
 
-def api(path: str) -> dict:
+def api(repo: str, path: str) -> dict:
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "candy-sync"}
     if TOKEN:
         headers["Authorization"] = f"Bearer {TOKEN}"
     request = urllib.request.Request(
-        f"https://api.github.com/repos/{UPSTREAM_REPO}{path}", headers=headers
+        f"https://api.github.com/repos/{repo}{path}", headers=headers
     )
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.load(response)
 
 
-def release_apk(tag: str) -> tuple[str, str]:
-    release = api(f"/releases/tags/{tag}") if tag else api("/releases?per_page=40")[0]
-    for asset in release.get("assets", []):
-        name = asset["name"]
-        if name.endswith(".apk") and "arm64" in name and "tv" not in name:
+def release_apk(repo: str, tag: str) -> tuple[str, str]:
+    release = (
+        api(repo, f"/releases/tags/{tag}")
+        if tag
+        else api(repo, "/releases?per_page=40")[0]
+    )
+    assets = [
+        asset
+        for asset in release.get("assets", [])
+        if asset["name"].endswith(".apk") and "tv" not in asset["name"]
+    ]
+    # 主源分架构包，优先 arm64；兜底源（如 Mnyyds）是
+    # 通用包、文件名不带 arm64，退而取任意安卓包，
+    # .so 是否存在由后面的 carve 前检查把关。
+    for asset in assets:
+        if "arm64" in asset["name"]:
             return release["tag_name"], asset["browser_download_url"]
-    raise SystemExit(f"{release['tag_name']} 没有 arm64 安卓包")
+    if assets:
+        return release["tag_name"], assets[0]["browser_download_url"]
+    raise SystemExit(f"{repo} {release['tag_name']} 没有安卓包")
 
 
 def carve(data: bytes) -> tuple[str, str]:
@@ -116,23 +131,49 @@ def version_of(text: str) -> str:
 
 def newer(candidate: str, current: str) -> bool:
     def parts(value: str) -> tuple[int, ...] | None:
-        pieces = value.split(".")
-        if len(pieces) != 3 or not all(piece.isdigit() for piece in pieces):
+        # 与应用端 parseModuleVersionParts 对齐：认 v 前缀与
+        # 后缀（兜底源实测 1.0.18-DQ），否则兜底新版永远
+        # 判不出新、手动喂通道喂不进去。
+        core = value.strip().lstrip("vV").split("-")[0].split("+")[0]
+        pieces = core.split(".")
+        if not pieces or not all(piece.isdigit() for piece in pieces):
             return None
         return tuple(int(piece) for piece in pieces)
 
     a, b = parts(candidate), parts(current)
-    return a is not None and b is not None and a > b
+    if a is None or b is None:
+        return False
+    width = max(len(a), len(b))
+    return a + (0,) * (width - len(a)) > b + (0,) * (width - len(b))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", default="", help="上游 Release tag，默认取最新一条")
     parser.add_argument("--apk", default="", help="直接指定安装包地址，跳过 Release 查询")
+    parser.add_argument(
+        "--repo",
+        default=DEFAULT_REPO,
+        help="提取源仓库 owner/name，默认主源；断粮时手动指定兜底源",
+    )
+    parser.add_argument(
+        "--force-same",
+        action="store_true",
+        help="同版本也重新提取覆盖（手动喂通道时用；永不降级）",
+    )
+    parser.add_argument(
+        "--skip-local-patches",
+        action="store_true",
+        help="应急手动喂通道：兜底源 main.js 结构与补丁锚点不符时"
+        "跳过本地补丁（真1080/账号/官方榜单/剧评降级，播放优先）",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo):
+        raise SystemExit(f"--repo 格式应为 owner/name，实际 {args.repo!r}")
 
-    tag, url = (args.tag, args.apk) if args.apk else release_apk(args.tag)
+    tag, url = (args.tag, args.apk) if args.apk else release_apk(args.repo, args.tag)
+    print(f"提取源：{args.repo}")
     with tempfile.TemporaryDirectory() as folder:
         apk = Path(folder) / "upstream.apk"
         print(f"下载 {tag or '最新构建'} …")
@@ -143,14 +184,22 @@ def main() -> None:
                 raise SystemExit("安装包里没有 libduanju_core.so")
             data = archive.read(member)
     manifest, code = carve(data)
-    code = apply_local_patches(code)
-    manifest = apply_local_manifest(manifest)
+    if args.skip_local_patches:
+        print(
+            "警告：跳过本地补丁，真1080/账号同步/官方榜单/剧评将降级，"
+            "仅应急恢复播放；事后须修补丁锚点再同步一版。"
+        )
+    else:
+        code = apply_local_patches(code)
+        manifest = apply_local_manifest(manifest)
 
     remote = version_of(manifest)
     local_manifest = (TARGET / "manifest.json").read_text(encoding="utf-8")
     local = version_of(local_manifest)
     print(f"上游 {remote}，本地 {local}")
-    if not newer(remote, local):
+    if args.force_same and remote == local:
+        print("--force-same：同版本重新提取覆盖")
+    elif not newer(remote, local):
         print("本地已是最新，无需同步")
         # 通道修复（310 根因）：本地版可能由手动补丁升版而
         # 通道没跟上（内置 1.0.16、latest.json 停 1.0.15），

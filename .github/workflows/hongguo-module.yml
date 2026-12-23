@@ -6,9 +6,23 @@ on:
   schedule:
     - cron: '30 21 * * *'
   workflow_dispatch:
+    inputs:
+      source_repo:
+        description: '提取源仓库（默认主源；断粮手动喂通道填 Mnyyds/guoapp，见 docs/hongguo-fallback.md）'
+        default: 'Xanerix/guoapp'
+        required: true
+      skip_local_patches:
+        description: '应急跳过本地补丁（兜底源锚点不符时；真1080/账号/榜单/剧评降级）'
+        type: boolean
+        default: false
+      force_same:
+        description: '同版本也重新提取覆盖（永不降级）'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  issues: write
 
 concurrency:
   group: hongguo-module
@@ -27,7 +41,16 @@ jobs:
           go-version-file: native/go.mod
           cache-dependency-path: native/go.sum
       - name: Sync and publish hongguo module
-        run: python3 scripts/sync_hongguo_module.py
+        env:
+          SOURCE_REPO: ${{ inputs.source_repo || 'Xanerix/guoapp' }}
+          SKIP_PATCHES: ${{ inputs.skip_local_patches }}
+          FORCE_SAME: ${{ inputs.force_same }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$SOURCE_REPO")
+          if [ "$SKIP_PATCHES" = "true" ]; then args+=(--skip-local-patches); fi
+          if [ "$FORCE_SAME" = "true" ]; then args+=(--force-same); fi
+          python3 scripts/sync_hongguo_module.py "${args[@]}"
       # 同步后通道与内置必须同版才许提交，防半套结果进 main
       # 后老用户热更新卡版（310 实证 1.0.15/1.0.16 脱节）。
       - name: Verify hongguo channel matches bundled
@@ -64,3 +87,42 @@ jobs:
             git pull --rebase origin main
           done
           git push
+      # 断粮监控：主源 APK 超 14 天没更新/查不到、或同步
+      # 步骤失败时开 Issue 报警，恢复后自动关。只报警，
+      # 不自动切换兜底源（同源同协议，见 docs/hongguo-fallback.md）。
+      - name: Watch upstream freshness
+        id: watch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HONGGUO_WATCH_REPORT: ${{ runner.temp }}/hongguo-watch.md
+        run: |
+          set +e
+          python3 scripts/hongguo_upstream_watch.py
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      - name: Alarm or clear hongguo watch issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WATCH_CODE: ${{ steps.watch.outputs.code }}
+          JOB_STATUS: ${{ job.status }}
+          REPORT: ${{ runner.temp }}/hongguo-watch.md
+        run: |
+          set -euo pipefail
+          title="红果上游疑似断粮"
+          number="$(gh issue list --state open --search "in:title $title" --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")"
+          if [ "$WATCH_CODE" != "0" ] || [ "$JOB_STATUS" = "failure" ]; then
+            body="$(cat "$REPORT" 2>/dev/null || echo '监控报告缺失')"
+            if [ "$JOB_STATUS" = "failure" ]; then
+              body="$body
+
+          同步步骤本次失败，详见本次工作流日志。手动喂通道见 docs/hongguo-fallback.md。"
+            fi
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --body "$body"
+            else
+              gh issue create --title "$title" --body "$body"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue close "$number" --comment "主源已恢复新鲜，自动关闭。$(cat "$REPORT" 2>/dev/null || true)"
+          fi
