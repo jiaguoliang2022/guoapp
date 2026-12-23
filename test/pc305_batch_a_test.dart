@@ -160,7 +160,18 @@ void main() {
       expect(find.text('横屏视频也使用竖屏样式'), findsNothing);
       expect(find.text('点开剧集直接播放（不进入详情页）'), findsNothing);
 
-      // 控制组在分组列（此前版式参数冒充 television 被藏）。
+      // 控制组在高级折叠层（309）：默认折叠不露，展开后
+      // 在分组列（此前版式参数冒充 television 被藏）。
+      expect(
+        find.byKey(const ValueKey('settings-bindings')),
+        findsNothing,
+        reason: '高级组默认折叠',
+      );
+      final toggle = find.byKey(const ValueKey('settings-advanced-toggle'));
+      await tester.ensureVisible(toggle);
+      await _pump(tester);
+      await tester.tap(toggle, kind: PointerDeviceKind.mouse);
+      await _pump(tester);
       final bindings = find.byKey(const ValueKey('settings-bindings'));
       expect(bindings, findsOneWidget, reason: 'PC 分栏应有控制组');
       await tester.ensureVisible(bindings);
@@ -405,7 +416,7 @@ void main() {
       await _ctrl(tester, LogicalKeyboardKey.digit6);
       await _pump(tester);
       expect(find.byType(SettingsPage), findsOneWidget);
-      // 进备份组开 WebDAV 子页改地址（未保存）。
+      // 进数据中心组开 WebDAV 子页改地址（未保存）。
       final backup = find.byKey(const ValueKey('settings-backup'));
       await tester.ensureVisible(backup);
       await _pump(tester);

@@ -123,6 +123,17 @@ const englishTexts = <String, String>{
   '输入 FongMi 影视接口，站点由内置 Python / JS 引擎运行（Java jar 站点已不支持）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。':
       'Enter a FongMi video interface; sites run on the built-in Python / JS engines (Java jar sites are no longer supported). Switching interfaces removes the old sites. Below you can only enable or disable sites. Spiders are third-party code with network and file access; only load interfaces you trust.',
   '高级': 'Advanced',
+  '高级设置': 'Advanced settings',
+  '收起高级设置': 'Collapse advanced settings',
+  '存储、网络与代理、控制、高级、关于': 'Storage, network & proxy, controls, advanced, about',
+  '数据中心': 'Data Center',
+  '备份恢复、WebDAV 同步、换机迁移与扫码推送':
+      'Backup & restore, WebDAV sync, migration and scan-to-push',
+  '备份与恢复': 'Backup & restore',
+  '同步与换机': 'Sync & migration',
+  '手机与电视互传': 'Phone & TV transfer',
+  '换设备或保数据都在这一页：旧设备先导出备份或开启 WebDAV 自动同步，新设备在同一页恢复或同步；两台同 Wi-Fi 也可用换机迁移或扫码推送直接传。':
+      'Everything for keeping or moving your data is on this page: export a backup or enable WebDAV auto-sync on the old device, then restore or sync here on the new one; on the same Wi-Fi you can also transfer directly with migration or scan-to-push.',
   '网络与代理': 'Network & proxy',
   '重置播放设置': 'Reset playback settings',
   '重置全部设置': 'Reset all settings',
@@ -960,8 +971,8 @@ const englishTexts = <String, String>{
   '当前只有「已安装」；开启模块功能后出现仓库与接口/热加载':
       'Only "Installed" for now; enable module features to get Repository & sources / Hot-load',
   '怎么开启模块功能': 'How to enable module features',
-  '在「关于」页连点版本号 7 次开启并重启，模块页会出现仓库与接口/热加载；载入你的配置地址后站源模块才显示，未载入时只有红果':
-      'Tap the version number 7 times on the About page to enable and restart; Repository & sources / Hot-load then appear. Source modules show only after your config address is loaded; until then only Hongguo shows',
+  '在「高级设置」展开后的「关于」页连点版本号 7 次开启并重启，模块页会出现仓库与接口/热加载；载入你的配置地址后站源模块才显示，未载入时只有红果':
+      'Expand Advanced settings, then tap the version number 7 times on the About page to enable and restart; Repository & sources / Hot-load then appear. Source modules show only after your config address is loaded; until then only Hongguo shows',
   '导入方式': 'Import methods',
   '把 .json 配置、.py/.js 爬虫或 .zip 模块包拖进窗口即可导入；也可在模块管理里粘贴地址或选择文件':
       'Drag a .json config, .py/.js spider or .zip module package into the window to import; or paste an address / pick a file in module management',

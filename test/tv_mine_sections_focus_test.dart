@@ -92,12 +92,16 @@ void main() {
   testWidgets('308 我的并入设置 TV：六入口分组可达+扫码推送 OK 打开', (tester) async {
     final store = await openStore();
     await _open(tester, SettingsPage(store: store));
+    // 309 常用前置、高级折叠：先展开高级设置，高级/关于
+    // 才进分组列；数据中心聚合扫码推送（原备份组）。
+    await tester.tap(find.text('高级设置').first);
+    await _pump(tester);
     // 分组列逐组点开，详情里原「我的」入口齐全不丢：
-    // 播放=听歌/听剧、备份=扫码推送、高级=观看统计、
+    // 播放=听歌/听剧、数据中心=扫码推送、高级=观看统计、
     // 关于=预约、用户=当前管理员、模块=打开模块管理。
     const expected = <String, List<String>>{
       '播放': ['听歌', '听剧'],
-      '备份': ['扫码推送'],
+      '数据中心': ['扫码推送'],
       '高级': ['观看统计'],
       '关于': ['预约'],
       '用户': ['管理员'],
@@ -115,9 +119,9 @@ void main() {
         );
       }
     }
-    // 备份组扫码推送行可聚焦、OK 打开扫码页（六键闭环，
+    // 数据中心扫码推送行可聚焦、OK 打开扫码页（六键闭环，
     // 与原我的瓷砖同一页面），返回后仍在设置。
-    await tester.tap(find.text('备份').first);
+    await tester.tap(find.text('数据中心').first);
     await _pump(tester);
     final tile = find.text('扫码推送').first;
     await tester.ensureVisible(tile);
@@ -182,7 +186,7 @@ void main() {
       reason: '用户卡在入口上方',
     );
     // 入口与设置分组等价齐全（滚动逐项核对）。
-    for (final title in ['观看统计', '模块', '预约', '听歌', '听剧', '扫码推送']) {
+    for (final title in ['观看统计', '模块', '预约', '听歌', '听剧', '数据中心']) {
       await tester.scrollUntilVisible(
         find.text(title).first,
         200,

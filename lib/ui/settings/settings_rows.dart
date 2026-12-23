@@ -691,10 +691,14 @@ class SettingsGroupItem extends StatelessWidget {
     required this.onFocus,
     this.icon,
     this.iconColor,
+    this.trailingIcon,
   });
   final String label;
   final IconData? icon;
   final Color? iconColor;
+
+  /// 行尾图标（高级折叠展开/收起箭头）；普通分组不传。
+  final IconData? trailingIcon;
   final bool selected;
   final FocusNode focusNode;
   final bool autofocus;
@@ -740,6 +744,12 @@ class SettingsGroupItem extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (trailingIcon != null)
+                Icon(
+                  trailingIcon,
+                  size: 20,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
             ],
           ),
         ),

@@ -114,9 +114,13 @@ void main() {
 
   testWidgets('TV 设置：子页开着切组，描述符存入口，切回落回入口 tile', (tester) async {
     await _openSettings(tester);
-    for (var i = 0; i < 7; i++) { // 307 设置新增模块组，proxy 下移一格
+    // 309 高级折叠：下 7 格到展开行，OK 展开，下 2 格到代理。
+    for (var i = 0; i < 7; i++) {
       await _key(tester, LogicalKeyboardKey.arrowDown);
     }
+    await _key(tester, LogicalKeyboardKey.enter);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
     expect(_groupFocused('proxy'), isTrue);
     await _key(tester, LogicalKeyboardKey.arrowRight); // 连接方式
     await _key(tester, LogicalKeyboardKey.arrowDown); // 代理内核 mihomo
@@ -128,14 +132,14 @@ void main() {
       isNot(isA<FocusScopeNode>()),
       reason: '子页有初始落点',
     );
-    // 子页里左回分组列，再下切到用户组（子页随切组关闭，
+    // 子页里左回分组列，再下切到高级组（子页随切组关闭，
     // 描述符应存入口 mihomo tile，不是子页里的项）。
     for (var i = 0; i < 8 && !_groupFocused('proxy'); i++) {
       await _key(tester, LogicalKeyboardKey.arrowLeft);
     }
     expect(_groupFocused('proxy'), isTrue, reason: '子页左边缘回分组');
     await _key(tester, LogicalKeyboardKey.arrowDown);
-    expect(_groupFocused('users'), isTrue);
+    expect(_groupFocused('advanced'), isTrue, reason: '309 代理下格是高级（控制组 TV 藏）');
     await _key(tester, LogicalKeyboardKey.arrowUp);
     expect(_groupFocused('proxy'), isTrue);
     await _key(tester, LogicalKeyboardKey.arrowRight);
@@ -276,9 +280,9 @@ void main() {
 
   testWidgets('手机子页：干净直退，脏返回弹确认落取消，丢弃才离开', (tester) async {
     await _openSettings(tester, formFactor: FormFactor.phone);
-    await tester.tap(find.text('备份'));
+    await tester.tap(find.text('数据中心'));
     await _pump(tester);
-    // 直调 tile onTap 打开子页：308 备份组首卡扫码推送后
+    // 直调 tile onTap 打开子页：309 数据中心分段后
     // WebDAV tile 下移，CI 上 ensureVisible+tap 命中不稳
     // （三轮同红 EditableText 找不到，本地绿）；本例验的是
     // 子页脏确认流程，tile 命中几何有其它用例覆盖。
@@ -292,7 +296,7 @@ void main() {
     await tester.tap(find.byTooltip('返回').last);
     await _pump(tester);
     expect(find.text('有未保存的内容'), findsNothing, reason: '干净直退不弹窗');
-    expect(find.text('WebDAV 云同步'), findsWidgets, reason: '回备份分组页');
+    expect(find.text('WebDAV 云同步'), findsWidgets, reason: '回数据中心分组页');
     // 等退出转场走完再点 tile，免得点中退出中的子页。
     await tester.pump(const Duration(milliseconds: 500));
     await _pump(tester);
@@ -309,7 +313,11 @@ void main() {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 500)),
     );
-    for (var i = 0; i < 60 && find.byType(EditableText).evaluate().isEmpty; i++) {
+    for (
+      var i = 0;
+      i < 60 && find.byType(EditableText).evaluate().isEmpty;
+      i++
+    ) {
       final tile = find.byKey(const ValueKey('sync-webdav'));
       if (tile.evaluate().isNotEmpty) {
         tester.widget<SettingsTile>(tile).onTap?.call();
@@ -336,7 +344,7 @@ void main() {
     await tester.tap(find.text('丢弃并离开'));
     await _pump(tester);
     expect(find.text('有未保存的内容'), findsNothing);
-    expect(find.text('WebDAV 云同步'), findsWidgets, reason: '丢弃后回备份分组页');
+    expect(find.text('WebDAV 云同步'), findsWidgets, reason: '丢弃后回数据中心分组页');
   }, timeout: const Timeout(Duration(seconds: 90)));
 
   testWidgets('手机子页：用户编辑保存后程序化 pop 不误拦', (tester) async {

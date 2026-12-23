@@ -7,7 +7,6 @@ import '../../download_overview.dart';
 import '../../listen/listen_page.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../../remote/scan_push_page.dart';
 import '../../reserve/reserve_page.dart';
 import '../../stats/watch_stats_page.dart';
 import '../app_scope.dart';
@@ -157,9 +156,6 @@ class MinePage extends StatelessWidget {
   void _openStats(BuildContext context) =>
       openPage<void>(context, (_) => WatchStatsPage(store: store));
 
-  void _openScanPush(BuildContext context) =>
-      openPage<void>(context, (_) => ScanPushPage(store: store));
-
   /// 入口分组（短剧之家「我的」）：我的 / 娱乐 / 设置，玻璃分组卡 +
   /// 彩色圆图标 + 行分隔；经典模式保持单卡列表。听歌在娱乐组；
   /// 影视配置不在这里，统一在模块页「影视配置」页签。
@@ -256,18 +252,21 @@ class MinePage extends StatelessWidget {
             v3: _v3,
             onTap: () => _openListen(context),
           ),
-          _Entry(
-            icon: Icons.qr_code_2_rounded,
-            title: tr('扫码推送'),
-            color: const Color(0xFF14B8A6),
-            v3: _v3,
-            onTap: () => _openScanPush(context),
-          ),
         ],
       ),
       (
         tr('设置'),
         [
+          // 数据中心整合入口（309）：备份/同步/换机/扫码推送
+          // 只留设置数据中心一页，「我的」不再直达扫码页重复
+          // 入口，快捷行直达数据中心分组、不留死路。
+          _Entry(
+            icon: Icons.backup_outlined,
+            title: tr('数据中心'),
+            color: const Color(0xFF14B8A6),
+            v3: _v3,
+            onTap: () => _openSettings(context, SettingsGroup.backup),
+          ),
           _Entry(
             icon: Icons.settings_outlined,
             title: tr('设置'),

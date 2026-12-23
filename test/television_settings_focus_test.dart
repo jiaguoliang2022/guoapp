@@ -83,7 +83,7 @@ void main() {
     expect(_groupFocused(tester, 'appearance'), isTrue);
     expect(find.text('语言'), findsWidgets, reason: '详情随分组切换');
     await _key(tester, LogicalKeyboardKey.arrowDown);
-    expect(_groupFocused(tester, 'danmaku'), isTrue);
+    expect(_groupFocused(tester, 'modules'), isTrue, reason: '309 常用前置：外观后是模块');
     await _key(tester, LogicalKeyboardKey.arrowUp);
     expect(_groupFocused(tester, 'appearance'), isTrue);
 
@@ -156,11 +156,7 @@ void main() {
     await _key(tester, LogicalKeyboardKey.arrowUp);
     expect(searchFocused(), isTrue);
     await _key(tester, LogicalKeyboardKey.arrowRight);
-    expect(
-      FocusManager.instance.primaryFocus,
-      resume,
-      reason: '无查询右键落详情恢复位',
-    );
+    expect(FocusManager.instance.primaryFocus, resume, reason: '无查询右键落详情恢复位');
     // 有查询：回搜索框输入，右键去清除钮不进详情；清除后
     // 焦点回搜索框，再右键又进详情。
     for (var i = 0; i < 12 && !_groupFocused(tester, 'playback'); i++) {
@@ -208,9 +204,14 @@ void main() {
   testWidgets('真实设置页：保存中 ValueTile 不掉焦，下键不被送搜索框', (tester) async {
     final repository = _GatedSaveRepository();
     await _openSettings(tester, repository: repository);
-    for (var i = 0; i < 7; i++) { // 307 设置新增模块组，proxy 下移一格
+    // 309 高级折叠：下 7 格到高级展开行，OK 展开，再下
+    // 2 格（存储->网络与代理）。
+    for (var i = 0; i < 7; i++) {
       await _key(tester, LogicalKeyboardKey.arrowDown);
     }
+    await _key(tester, LogicalKeyboardKey.enter);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
     expect(_groupFocused(tester, 'proxy'), isTrue);
     await _key(tester, LogicalKeyboardKey.arrowRight); // 连接方式
     await _key(tester, LogicalKeyboardKey.enter); // 打开选项弹窗
@@ -239,9 +240,13 @@ void main() {
 
   testWidgets('真实设置页：mihomo 子页初始落点，BACK 一次直退设置', (tester) async {
     await _openSettings(tester);
-    for (var i = 0; i < 7; i++) { // 307 设置新增模块组，proxy 下移一格
+    // 309 高级折叠：下 7 格到展开行，OK 展开，下 2 格到代理。
+    for (var i = 0; i < 7; i++) {
       await _key(tester, LogicalKeyboardKey.arrowDown);
     }
+    await _key(tester, LogicalKeyboardKey.enter);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
     await _key(tester, LogicalKeyboardKey.arrowRight); // 连接方式
     await _key(tester, LogicalKeyboardKey.arrowDown); // 代理内核 mihomo
     await _key(tester, LogicalKeyboardKey.enter);

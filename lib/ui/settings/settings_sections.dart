@@ -53,23 +53,28 @@ import 'player_bindings_settings.dart';
 import 'storage_view.dart';
 import 'sync_settings.dart';
 
-/// 分组按使用频率排：播放/外观/弹幕/下载在前，备份与站源相关居中，
-/// 低频与危险项（代理、控制、用户、重置）收进后面与「高级」。
-/// 只留新版界面，设置只有一套。
+/// 分组按使用频率分两层（309 Jordan 拍板）：常用组前置
+/// （数据中心/模块/播放/外观/下载/弹幕/用户，扫码推送入口前置不藏深），低频与危险
+/// 组（存储/网络与代理/控制/高级/关于）收进「高级设置」
+/// 折叠，默认折叠、展开后逐组可达，搜索与深链直达时自动
+/// 展开，不留死路。枚举顺序即分组列顺序；枚举名保留旧名
+/// （backup 即数据中心），深链与既有引用不断。只留新版界面。
 enum SettingsGroup {
+  // 数据中心（309）：备份导出/恢复、WebDAV 自动同步、
+  // 6 位换机码、扫码推送合成一页一个入口，功能不删只整合。
+  backup('数据中心', Icons.backup_rounded, Color(0xFFBF5AF2)),
   playback('播放', Icons.play_arrow_rounded, Color(0xFFFF375F)),
   appearance('外观', Icons.palette_rounded, Color(0xFFFF9500)),
-  danmaku('弹幕', Icons.subtitles_rounded, Color(0xFF64D2FF)),
-  download('下载', Icons.download_rounded, Color(0xFF0A84FF)),
-  backup('备份', Icons.backup_rounded, Color(0xFFBF5AF2)),
-  storage('存储', Icons.folder_rounded, Color(0xFFFFD60A)),
-  // 307：模块入口进设置侧栏（此前只在「我的」管理员瓷砖，
-  // PC 用户在设置里找不到）。入口常显，内容显隐仍按定版：
+  // 模块入口常显（307 起进设置侧栏），内容显隐仍按定版：
   // 未开启模块功能时只露已安装，开启方法在组内明示。
   modules('模块', Icons.extension_rounded, Color(0xFF6366F1)),
+  download('下载', Icons.download_rounded, Color(0xFF0A84FF)),
+  danmaku('弹幕', Icons.subtitles_rounded, Color(0xFF64D2FF)),
+  users('用户', Icons.manage_accounts_rounded, Color(0xFFFF6482)),
+  // 以下为高级折叠层：默认折叠在「高级设置」展开行之后。
+  storage('存储', Icons.folder_rounded, Color(0xFFFFD60A)),
   proxy('网络与代理', Icons.language_rounded, Color(0xFF64D2FF)),
   bindings('控制', Icons.keyboard_rounded, Color(0xFF5E5CE6)),
-  users('用户', Icons.manage_accounts_rounded, Color(0xFFFF6482)),
   advanced('高级', Icons.tune_rounded, Color(0xFF8E8E93)),
   about('关于', Icons.info_rounded, Color(0xFF8E8E93));
 
@@ -80,6 +85,12 @@ enum SettingsGroup {
 
   /// 分组彩色圆图标色（手机列表与分栏左栏共用）。
   final Color color;
+
+  /// 是否在高级折叠层（默认折叠，见设置页展开行）。
+  bool get advancedTier => switch (this) {
+    storage || proxy || bindings || advanced || about => true,
+    _ => false,
+  };
 
   bool visibleFor({required bool television}) => switch (this) {
     bindings => desktopPlatform && !television,
@@ -196,19 +207,26 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     keywords: '诊断 日志 崩溃 闪退 播放诊断 diagnostic log crash',
     group: SettingsGroup.about,
   ),
+  // 数据中心整合入口（309）：旧习惯搜「备份」同样直达本组，
+  // 备份/同步/换机/扫码四件事一页齐，不再分散找入口。
+  (
+    title: tr('数据中心'),
+    keywords: '数据中心 备份 同步 换机 扫码推送 迁移 还原',
+    group: SettingsGroup.backup,
+  ),
   (
     title: tr('导出与恢复备份'),
-    keywords: '备份 导出 恢复 导入 还原',
+    keywords: '备份 导出 恢复 导入 还原 数据中心',
     group: SettingsGroup.backup,
   ),
   (
     title: tr('WebDAV 云同步'),
-    keywords: '同步 webdav 坚果云 云端 自动同步 冲突',
+    keywords: '同步 webdav 坚果云 云端 自动同步 冲突 数据中心',
     group: SettingsGroup.backup,
   ),
   (
     title: tr('换机迁移'),
-    keywords: '换机 迁移 配对码 新设备 转移',
+    keywords: '换机 迁移 配对码 新设备 转移 数据中心 同步码',
     group: SettingsGroup.backup,
   ),
   (
@@ -325,7 +343,7 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (title: tr('听剧'), keywords: '听剧 只留声音 后台继续', group: SettingsGroup.playback),
   (
     title: tr('扫码推送'),
-    keywords: '扫码 推送 二维码 配置 记录 脚本 同步',
+    keywords: '扫码 推送 二维码 配置 记录 脚本 同步 数据中心',
     group: SettingsGroup.backup,
   ),
   (title: tr('预约'), keywords: '预约 下一季 更新提醒 新季', group: SettingsGroup.about),
@@ -615,7 +633,7 @@ class SettingsSection extends StatelessWidget {
             SettingsTile(
               title: tr('怎么开启模块功能'),
               subtitle: tr(
-                '在「关于」页连点版本号 7 次开启并重启，模块页会出现仓库与接口/热加载；载入你的配置地址后站源模块才显示，未载入时只有红果',
+                '在「高级设置」展开后的「关于」页连点版本号 7 次开启并重启，模块页会出现仓库与接口/热加载；载入你的配置地址后站源模块才显示，未载入时只有红果',
               ),
               icon: Icons.key_rounded,
             ),
@@ -1382,8 +1400,22 @@ class SettingsSection extends StatelessWidget {
     StorageView(store: store),
   ];
 
+  /// 数据中心一页聚合（309）：备份导出/恢复、WebDAV 自动
+  /// 同步、6 位换机码、扫码推送四件事只留这一个入口，
+  /// 分段明示、流程一句话说清；底层功能与老备份格式不动，
+  /// 数据不丢。原「我的」扫码推送直达入口已改指本页，
+  /// 影视配置页的扫码接收是配置上下文入口、保留。
   List<Widget> _backup(BuildContext context) => [
-    // 308 原「我的」扫码推送并入备份同步组首卡。
+    _Note(
+      tr(
+        '换设备或保数据都在这一页：旧设备先导出备份或开启 WebDAV 自动同步，'
+        '新设备在同一页恢复或同步；两台同 Wi-Fi 也可用换机迁移或扫码推送直接传。',
+      ),
+    ),
+    SectionHeader(
+      title: tr('手机与电视互传'),
+      padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+    ),
     SettingsCard(
       children: [
         SettingsTile(
@@ -1396,7 +1428,15 @@ class SettingsSection extends StatelessWidget {
         ),
       ],
     ),
+    SectionHeader(
+      title: tr('备份与恢复'),
+      padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+    ),
     _BackupCard(store: store),
+    SectionHeader(
+      title: tr('同步与换机'),
+      padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+    ),
     SyncSettingsCard(store: store, open: open),
   ];
 
@@ -2343,7 +2383,7 @@ class _ProxyDialogState extends State<_ProxyDialog> {
         controller: _address,
         autofocus: true,
         url: true,
-        // 309 TV 代理长地址点字段只扫码；手机提交
+        // 309 TV 代理长地址手动输入+扫码钮；手机提交
         // 回填走确定逻辑直接保存。
         scanStore: widget.store,
         scanTitle: tr('发送代理地址到糖果'),

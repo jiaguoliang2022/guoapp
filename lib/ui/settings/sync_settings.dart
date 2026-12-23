@@ -73,7 +73,7 @@ Future<bool> _confirm(
   return accepted ?? false;
 }
 
-/// 设置「备份」分组里的云同步与换机迁移卡片。
+/// 设置「数据中心」分组里的云同步与换机迁移卡片。
 /// 手机触摸 / PC 鼠标 / TV 遥控共用 SettingsTile 焦点体系。
 class SyncSettingsCard extends StatefulWidget {
   const SyncSettingsCard({
@@ -447,7 +447,7 @@ class _WebDavConfigViewState extends State<WebDavConfigView>
           controller: _url,
           url: true,
           autofocus: true,
-          // 309 TV 点字段只扫码（上方扫码钮保留），无键盘入口。
+          // 309 TV 手动输入+扫码钮载入，不走逐格键盘。
           scanStore: widget.store,
           scanTitle: tr('发送 WebDAV 地址到糖果'),
           scanHint: tr('粘贴 WebDAV 地址，点发送后填入电视，再填账号密码保存。'),
