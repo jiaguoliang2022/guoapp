@@ -22,7 +22,6 @@ on:
 
 permissions:
   contents: write
-  issues: write
 
 concurrency:
   group: hongguo-module
@@ -88,7 +87,8 @@ jobs:
           done
           git push
       # 断粮监控：主源 APK 超 14 天没更新/查不到、或同步
-      # 步骤失败时开 Issue 报警，恢复后自动关。只报警，
+      # 步骤失败时让本次运行变红报警（仓库 Issues 已禁用，
+      # 靠 GitHub Actions 失败通知 + 摘要报告）。只报警，
       # 不自动切换兜底源（同源同协议，见 docs/hongguo-fallback.md）。
       - name: Watch upstream freshness
         id: watch
@@ -100,29 +100,14 @@ jobs:
           set +e
           python3 scripts/hongguo_upstream_watch.py
           echo "code=$?" >> "$GITHUB_OUTPUT"
-      - name: Alarm or clear hongguo watch issue
+      - name: Alarm on stale upstream
         if: always()
         env:
-          GH_TOKEN: ${{ github.token }}
           WATCH_CODE: ${{ steps.watch.outputs.code }}
           JOB_STATUS: ${{ job.status }}
-          REPORT: ${{ runner.temp }}/hongguo-watch.md
         run: |
-          set -euo pipefail
-          title="红果上游疑似断粮"
-          number="$(gh issue list --state open --search "in:title $title" --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")"
           if [ "$WATCH_CODE" != "0" ] || [ "$JOB_STATUS" = "failure" ]; then
-            body="$(cat "$REPORT" 2>/dev/null || echo '监控报告缺失')"
-            if [ "$JOB_STATUS" = "failure" ]; then
-              body="$body
-
-          同步步骤本次失败，详见本次工作流日志。手动喂通道见 docs/hongguo-fallback.md。"
-            fi
-            if [ -n "$number" ]; then
-              gh issue comment "$number" --body "$body"
-            else
-              gh issue create --title "$title" --body "$body"
-            fi
-          elif [ -n "$number" ]; then
-            gh issue close "$number" --comment "主源已恢复新鲜，自动关闭。$(cat "$REPORT" 2>/dev/null || true)"
+            echo "::error::红果上游疑似断粮或同步失败，见上方监控报告与 docs/hongguo-fallback.md 手动喂通道流程。"
+            exit 1
           fi
+          echo "红果主源新鲜，同步正常。"
