@@ -2251,7 +2251,7 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 		site.PlayURL == manifest.Catvod.PlayURL &&
 		strings.Join(site.Categories, "\x00") == strings.Join(manifest.Catvod.Categories, "\x00") {
 		// 检查成功（无变化）才写节流戳；失败不写，坏一次不锁一天。
-		_ = os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
+		_ = writeFileAtomic(stamp, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
 		return result, nil
 	}
 	manifest.Name = site.Name
@@ -2286,9 +2286,9 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 		return result, err
 	}
 	if len(localRaw) > 0 {
-		_ = os.WriteFile(filepath.Join(directory, catvodLocalFile), localRaw, 0o600)
+		_ = writeFileAtomic(filepath.Join(directory, catvodLocalFile), localRaw, 0o600)
 	}
-	_ = os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
+	_ = writeFileAtomic(stamp, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
 	d.replaceModuleLocked(updated)
 	result.Updated = true
 	result.Name = manifest.Name

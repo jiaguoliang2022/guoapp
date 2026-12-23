@@ -1540,8 +1540,10 @@ class SettingsSection extends StatelessWidget {
   ) async {
     final address = await showDialog<String>(
       context: context,
-      builder: (_) =>
-          _ProxyDialog(initial: settings.sourceProxies[group]?.url ?? ''),
+      builder: (_) => _ProxyDialog(
+        initial: settings.sourceProxies[group]?.url ?? '',
+        store: store,
+      ),
     );
     if (address == null || !context.mounted) return;
     // 清空保存 = 解除该站源单独代理（296 P2 清空输入
@@ -1561,7 +1563,7 @@ class SettingsSection extends StatelessWidget {
   ) async {
     final address = await showDialog<String>(
       context: context,
-      builder: (_) => _ProxyDialog(initial: settings.proxyUrl),
+      builder: (_) => _ProxyDialog(initial: settings.proxyUrl, store: store),
     );
     if (address == null || !context.mounted) return;
     await _saveResource(
@@ -2300,8 +2302,9 @@ class _Note extends StatelessWidget {
 }
 
 class _ProxyDialog extends StatefulWidget {
-  const _ProxyDialog({required this.initial});
+  const _ProxyDialog({required this.initial, required this.store});
   final String initial;
+  final LocalStore store;
 
   @override
   State<_ProxyDialog> createState() => _ProxyDialogState();
@@ -2340,6 +2343,15 @@ class _ProxyDialogState extends State<_ProxyDialog> {
         controller: _address,
         autofocus: true,
         url: true,
+        // 309 代理长地址点字段先扫码，键盘兜底；手机提交
+        // 回填走确定逻辑直接保存。
+        scanStore: widget.store,
+        scanTitle: tr('发送代理地址到糖果'),
+        scanHint: tr('粘贴代理地址（http/https/socks5），点发送后填入电视并保存。'),
+        scanPlaceholder: 'http://127.0.0.1:7890',
+        scanValidate: (text) =>
+            RegExp(r'^(https?|socks5)://[^/\s]+').hasMatch(text),
+        scanInvalidMessage: tr('代理地址不对，填 http、https 或 socks5 开头的地址'),
         onSubmitted: (_) => _submit(),
         decoration: InputDecoration(
           hintText: 'http://127.0.0.1:7890',

@@ -10,7 +10,9 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
+import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
+import '../widgets/scan_input_dialog.dart';
 import 'playback_handle.dart';
 import 'playback_page.dart';
 
@@ -155,6 +157,14 @@ class _DirectPlayViewState extends State<DirectPlayView> {
                   FormTextField(
                     controller: _url,
                     url: true,
+                    // 309 点字段先扫码，键盘兜底；手机提交
+                    // 回填走确定逻辑直接播放。
+                    scanStore: widget.store,
+                    scanTitle: tr('发送播放网址到糖果'),
+                    scanHint: tr('粘贴 m3u8、mp4 等直链地址，点发送后电视自动播放。'),
+                    scanPlaceholder: 'https://example.com/video.m3u8',
+                    scanValidate: (text) => normalizePlayUrl(text) != null,
+                    scanInvalidMessage: tr('播放网址不对，填 http 或 https 开头的直链地址'),
                     decoration: InputDecoration(
                       labelText: tr('播放网址'),
                       hintText: 'https://example.com/video.m3u8',
@@ -172,10 +182,32 @@ class _DirectPlayViewState extends State<DirectPlayView> {
                     onSubmitted: (_) => unawaited(_playUrl()),
                   ),
                   const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: () => unawaited(_playUrl()),
-                    icon: const Icon(Icons.play_arrow_rounded),
-                    label: Text(tr('播放')),
+                  // 309 网址播放页面扫码钮（TV）：不用先点输入框，
+                  // 手机扫码粘贴直链发送即播；键盘输入仍在上方。
+                  if (AppScope.of(context).television) ...[
+                    ScanInputButton(
+                      store: widget.store,
+                      filled: true,
+                      title: tr('发送播放网址到糖果'),
+                      hint: tr('粘贴 m3u8、mp4 等直链地址，点发送后电视自动播放。'),
+                      placeholder: 'https://example.com/video.m3u8',
+                      validate: (text) => normalizePlayUrl(text.trim()) != null,
+                      invalidMessage: tr('播放网址不对，填 http 或 https 开头的直链地址'),
+                      onSubmit: (text) async {
+                        _url.text = text.trim();
+                        return tr('已填入电视，开始播放');
+                      },
+                      onResult: (_) => unawaited(_playUrl()),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  FocusRing(
+                    radius: 20,
+                    child: FilledButton.icon(
+                      onPressed: () => unawaited(_playUrl()),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: Text(tr('播放')),
+                    ),
                   ),
                 ],
               ),

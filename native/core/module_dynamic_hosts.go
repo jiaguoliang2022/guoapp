@@ -962,6 +962,12 @@ func wrapPublicSafeProxy(proxy func(*http.Request) (*url.URL, error)) func(*http
 	}
 }
 
+// lookupNetIPForDial 是拨号层域名解析入口，抽成变量便于单测注入
+// 解析结果（fake-ip 放行/重绑定拦截场景）。
+var lookupNetIPForDial = func(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
 func dialPublicSafeContext(base func(context.Context, string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		guard := publicNetworkState(ctx)
@@ -978,7 +984,7 @@ func dialPublicSafeContext(base func(context.Context, string, string) (net.Conn,
 			}
 			return base(ctx, network, net.JoinHostPort(addr.Unmap().String(), port))
 		}
-		resolved, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		resolved, err := lookupNetIPForDial(ctx, host)
 		if err != nil {
 			return nil, err
 		}
@@ -987,7 +993,9 @@ func dialPublicSafeContext(base func(context.Context, string, string) (net.Conn,
 		}
 		valid := make([]netip.Addr, 0, len(resolved))
 		for _, addr := range resolved {
-			if err := validatePublicAddr(addr); err != nil {
+			// 域名解析结果放行 fake-ip 段（软路由按域名接管）；
+			// 上面字面量 IP 分支仍走 validatePublicAddr 拦截。
+			if err := validateResolvedAddr(addr); err != nil {
 				return nil, fmt.Errorf("域名 %s 解析到%w", host, err)
 			}
 			valid = append(valid, addr.Unmap())

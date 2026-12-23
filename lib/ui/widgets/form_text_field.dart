@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import '../../local_store.dart';
 import '../../native_text_input.dart';
 import '../app_scope.dart';
 import 'group_card.dart';
 import 'letter_keyboard.dart';
+import 'scan_input_dialog.dart';
 
 class FormTextField extends StatelessWidget {
   const FormTextField({
@@ -27,6 +29,12 @@ class FormTextField extends StatelessWidget {
     this.maxLength,
     this.onSubmitted,
     this.onChanged,
+    this.scanStore,
+    this.scanTitle,
+    this.scanHint,
+    this.scanPlaceholder,
+    this.scanValidate,
+    this.scanInvalidMessage,
   });
   final TextEditingController controller;
   final InputDecoration decoration;
@@ -52,6 +60,23 @@ class FormTextField extends StatelessWidget {
   final int? maxLength;
   final ValueChanged<String>? onSubmitted;
   final ValueChanged<String>? onChanged;
+
+  /// TV 长地址扫码首选（309）：url 字段传了 [scanStore] 后，
+  /// 点输入框先出扫码弹窗（令牌 5 分钟、弹窗内留键盘兜底
+  /// 入口），键盘动作行也带扫码键；手机提交回填走原确定
+  /// 逻辑（补协议+onChanged+onSubmitted），取消不改原内容。
+  /// 不传 = 原键盘直达（扫码推送页自身/账号类等不递归）。
+  final LocalStore? scanStore;
+  final String? scanTitle;
+  final String? scanHint;
+  final String? scanPlaceholder;
+
+  /// 手机提交校验（收到的是补协议/清洗后的文本）；不传只
+  /// 要求非空。校验不过手机页报错可改了重试，会话保留。
+  final bool Function(String text)? scanValidate;
+  final String? scanInvalidMessage;
+
+  bool get scanFirst => url && scanStore != null;
 
   /// 调用方只给 label/hint 时补玻璃输入框样式（填充/描边/圆角 16）；
   /// 调用方已写 border/filled 的保持原样。
@@ -159,7 +184,9 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
       // 焦点已被别处接走（如提交后跳下一字段/跳转）不抢；
       // 键盘关闭后焦点悬空（在已销毁的键上）才还回输入框。
       final dangling =
-          primary == null || primary is FocusScopeNode || primary.context == null;
+          primary == null ||
+          primary is FocusScopeNode ||
+          primary.context == null;
       if (dangling || primary == _focusNode) {
         _focusNode.requestFocus();
       }
@@ -175,8 +202,69 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
     _restoreFocus();
   }
 
+  /// 扫码捕获（309）：开扫码弹窗（键盘兜底入口常在），
+  /// 手机提交只捕获文本不直接改字段，成功返回原文、
+  /// 取消/点键盘输入返回哨兵或 null，由调用方决定去向。
+  /// 校验看补协议/清洗后的文本，手机粘 example.com/…
+  /// 也能过；不过会话保留，手机改了可重试。
+  Future<String?> _scanCapture() async {
+    String? captured;
+    final result = await showScanInputDialog(
+      context,
+      store: _field.scanStore!,
+      title: _field.scanTitle ?? _field.decoration.labelText ?? tr('发送地址到糖果'),
+      hint: _field.scanHint ?? tr('粘贴地址，点发送后电视自动填入。仅填入信任的地址。'),
+      placeholder:
+          _field.scanPlaceholder ?? _field.decoration.hintText ?? 'https://…',
+      keyboardFallback: true,
+      validate: (text) {
+        final normalized = _normalized(text);
+        if (normalized.isEmpty) return false;
+        return _field.scanValidate?.call(normalized) ?? true;
+      },
+      invalidMessage: _field.scanInvalidMessage ?? tr('地址不对，请检查后重新发送'),
+      onSubmit: (text) async {
+        captured = text;
+        return tr('已填入电视');
+      },
+    );
+    if (result == scanInputKeyboardFallback) return result;
+    return captured;
+  }
+
+  String _normalized(String text) => _field.autoScheme
+      ? normalizeTvUrlInput(text, multiline: _field.multiline)
+      : cleanPastedText(text, multiline: _field.multiline);
+
+  /// 扫码首选（309 定版：能扫码就扫码、尽量少输入）：
+  /// 点长地址输入框先出扫码弹窗，弹窗内「键盘输入」切
+  /// 遥控键盘兜底；手机提交回填走原确定逻辑，取消/返回
+  /// 不改原内容、还焦输入框。
+  Future<void> _scanFirst() async {
+    final scanned = await _scanCapture();
+    if (!mounted) return;
+    if (scanned == scanInputKeyboardFallback) {
+      await _fallback();
+      return;
+    }
+    if (scanned == null) {
+      _restoreFocus(force: true);
+      return;
+    }
+    final result = _normalized(scanned);
+    _field.controller.text = result;
+    _field.onChanged?.call(result);
+    _field.onSubmitted?.call(result);
+    _restoreFocus(force: true);
+  }
+
   Future<void> _edit() async {
     if (_editing || _opening || !_field.enabled || _field.readOnly) return;
+    // 长地址扫码首选（309）：先扫码、键盘兜底。
+    if (_field.scanFirst) {
+      await _scanFirst();
+      return;
+    }
     // 地址/密码/账号类：TV 统一走内置遥控键盘，不探系统
     // 输入法——盒子没装输入法或输入法不认遥控时也不困住。
     if (_field.url || _field.obscure || _field.ascii) {
@@ -264,6 +352,14 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
       multiline: !_field.obscure && _field.multiline,
       maxLength: _field.maxLength,
       onChanged: _changed,
+      // 键盘动作行扫码键（309）：扫码取消/点键盘输入都回
+      // 键盘且已输入不丢；成功由键盘走原确定逻辑关闭。
+      onScan: _field.scanFirst
+          ? (_) async {
+              final scanned = await _scanCapture();
+              return scanned == scanInputKeyboardFallback ? null : scanned;
+            }
+          : null,
     );
     if (!mounted) return;
     if (result == null) {
@@ -291,7 +387,16 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
         onTap: _field.enabled ? () => unawaited(_edit()) : null,
         // readOnly 时 onTap 仍非空保焦，_edit 内拦编辑。
         child: InputDecorator(
-          decoration: _field._styled(context).copyWith(enabled: _field.enabled),
+          decoration: _field
+              ._styled(context)
+              .copyWith(
+                enabled: _field.enabled,
+                // 扫码首选字段带二维码角标，一眼知道点开先扫码。
+                suffixIcon:
+                    _field.scanFirst && _field.decoration.suffixIcon == null
+                    ? const Icon(Icons.qr_code_2_rounded, size: 20)
+                    : _field.decoration.suffixIcon,
+              ),
           isFocused: _focusNode.hasFocus,
           isEmpty: text.isEmpty,
           child: Text.rich(

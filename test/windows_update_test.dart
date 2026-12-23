@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:duanju_app/app_updater.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as path_lib;
 
 void main() {
   test('Windows 升级助手：等进程退出、静默安装、自动重启', () {
@@ -124,5 +125,91 @@ void main() {
     expect(await store.consumePending('2.6.12+306'), isNull);
     expect(await store.failedVersion(), '');
     expect(await store.readLog(), contains('main start update'));
+  });
+
+  test('309 路B 助手拉起判定：慢启动不 fallback、真死才兜底', () {
+    HelperLaunchDecision decide({
+      bool logSeen = false,
+      bool launchFailed = false,
+      int? exitCode,
+      bool deadlineExceeded = false,
+    }) => decideHelperLaunch(
+      logSeen: logSeen,
+      launchFailed: launchFailed,
+      exitCode: exitCode,
+      deadlineExceeded: deadlineExceeded,
+    );
+    // 日志到了就用助手，哪怕进程随后已退出。
+    expect(decide(logSeen: true), HelperLaunchDecision.useHelper);
+    expect(
+      decide(logSeen: true, exitCode: 0, deadlineExceeded: true),
+      HelperLaunchDecision.useHelper,
+    );
+    // 还没到截止、进程活着、日志没到：继续等。
+    expect(decide(), HelperLaunchDecision.keepWaiting);
+    // 核心防竞态：超时但进程还活着（冷启动/杀毒慢）→
+    // 交助手，绝不 fallback 直装与随后醒来的助手双装。
+    expect(decide(deadlineExceeded: true), HelperLaunchDecision.useHelper);
+    // 进程真死了且日志没到（启动失败）→ 兜底，超时与否都一样。
+    expect(decide(exitCode: 1), HelperLaunchDecision.fallback);
+    expect(
+      decide(exitCode: -1073741819, deadlineExceeded: true),
+      HelperLaunchDecision.fallback,
+    );
+    // Process.start 就抛错、进程根本没起 → 兜底。
+    expect(decide(launchFailed: true), HelperLaunchDecision.fallback);
+    // 等待放宽到 10–15 秒（旧值 3 秒是竞态根源）。
+    expect(helperStartWaitTimeout.inSeconds, inInclusiveRange(10, 15));
+    expect(helperStartPollInterval, lessThan(helperStartWaitTimeout));
+  });
+
+  test('309 路B 拉起路径：normal 模式拿退出码、记 pid、日志分型', () {
+    // CI smoke 绕过 Dart Process.start 拉起路径，此静态
+    // 校验锁住拉起侧不回退：detached 的 exitCode 抛
+    // Bad state，分不清慢启动与真死。
+    final source = File('lib/app_updater.dart').readAsStringSync();
+    final launch = source
+        .split("Process.start('powershell.exe'")
+        .last
+        .split('if (launchFailed)')
+        .first;
+    expect(launch, isNot(contains('ProcessStartMode.detached')));
+    expect(launch, contains('helper launched pid='));
+    expect(launch, contains('helperExitCode'));
+    // 超时（慢启动）与启动失败日志分开写，事后能分清。
+    expect(launch, contains('helper-start log timeout'));
+    expect(launch, contains('no fallback to avoid double install'));
+    expect(launch, contains('helper failed to start'));
+    expect(source, contains('helper launch failed'));
+    // 主程序侧日志不得含助手标记子串，防 helperAlive 自误判。
+    expect(launch, isNot(contains("'helper start")));
+  });
+
+  test('309 路B 状态路径 p.join、旧轮 helper start 不误判本轮', () async {
+    final dir = await Directory.systemTemp.createTemp('candy-update-test');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = UpdateStateStore(dir);
+    expect(
+      store.pendingFile.path,
+      path_lib.join(dir.path, 'candy-update-pending.json'),
+    );
+    expect(
+      store.resultFile.path,
+      path_lib.join(dir.path, 'candy-update-result.json'),
+    );
+    expect(store.logFile.path, path_lib.join(dir.path, 'candy-update.log'));
+    // 上一轮助手日志残留：新一轮 beginPending 后不算本轮已起。
+    await store.logFile.writeAsString('old helper start pid=1\n');
+    await store.beginPending(
+      targetVersion: '2.6.15+309',
+      packagePath: 'C:/tmp/setup.exe',
+      exePath: 'C:/app/guoapp.exe',
+      downloadUrl: '',
+    );
+    expect(await store.helperAlive(), isFalse);
+    await store.appendLog('helper launched pid=2');
+    expect(await store.helperAlive(), isFalse);
+    await store.appendLog('helper start pid=2');
+    expect(await store.helperAlive(), isTrue);
   });
 }

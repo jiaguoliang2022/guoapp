@@ -418,6 +418,126 @@ void main() {
         isNull,
       );
     });
+    // 309 路A：Windows 混合分隔符曾让 prune 全路径全等比对
+    // 对不上、已装 py 站源被整批删光。以下纯函数用例在
+    // Linux 上以 Windows 形态路径字符串跑，不依赖宿主平台。
+    test('脚本文件名提取认两种分隔符（混合/尾分隔符）', () {
+      expect(
+        androidSpiderScriptBaseName(
+          r'C:\Users\Jordan\support\android-spiders/catvod-demo-abc.py',
+        ),
+        'catvod-demo-abc.py',
+      );
+      expect(
+        androidSpiderScriptBaseName(
+          r'C:\Users\Jordan\support\android-spiders\catvod-demo-abc.py',
+        ),
+        'catvod-demo-abc.py',
+      );
+      expect(
+        androidSpiderScriptBaseName('/data/support/android-spiders/a.py'),
+        'a.py',
+      );
+      expect(
+        androidSpiderScriptBaseName(r'C:\support\android-spiders\'),
+        'android-spiders',
+      );
+      expect(androidSpiderScriptBaseName(''), '');
+    });
+
+    test('旧混合分隔符 scriptPath 记录规范化（fromJson/load）', () {
+      // 旧版手拼 '/' 的 Windows 记录：统一反斜杠。
+      expect(
+        normalizeAndroidSpiderScriptPath(
+          r'C:\Users\Jordan\support\android-spiders/catvod-demo-abc.py',
+        ),
+        r'C:\Users\Jordan\support\android-spiders\catvod-demo-abc.py',
+      );
+      // 全正斜杠的 Windows 旧形态同样归一。
+      expect(
+        normalizeAndroidSpiderScriptPath(
+          'C:/Users/Jordan/support/android-spiders/catvod-demo-abc.py',
+        ),
+        r'C:\Users\Jordan\support\android-spiders\catvod-demo-abc.py',
+      );
+      // POSIX 路径不被误改、空串保持空。
+      expect(
+        normalizeAndroidSpiderScriptPath(
+          '/data/support/android-spiders/catvod-demo-abc.py',
+        ),
+        '/data/support/android-spiders/catvod-demo-abc.py',
+      );
+      expect(normalizeAndroidSpiderScriptPath(''), '');
+      // fromJson（load 入口）即规范化，内存记录直接可用。
+      final site = AndroidSpiderSite.fromJson({
+        'id': 'catvod-demo',
+        'siteKey': 'demo',
+        'name': '演示站',
+        'kind': 'python',
+        'api': 'https://x.com/spider.py',
+        'scriptPath':
+            r'C:\Users\Jordan\support\android-spiders/catvod-demo-abc.py',
+      });
+      expect(
+        site.scriptPath,
+        r'C:\Users\Jordan\support\android-spiders\catvod-demo-abc.py',
+      );
+    });
+
+    test('prune 只删无人引用 .py：混合分隔符/大小写/.tmp 保留', () {
+      const referenced = [
+        // 旧记录混合分隔符形态。
+        r'C:\Users\Jordan\support\android-spiders/catvod-demo-abc.py',
+      ];
+      // list() 给出的反斜杠路径与旧记录对得上，不删（根因用例）。
+      expect(
+        shouldPruneAndroidSpiderScriptFile(
+          r'C:\Users\Jordan\support\android-spiders\catvod-demo-abc.py',
+          referenced,
+        ),
+        isFalse,
+      );
+      // Windows 文件系统大小写不敏感：大小写不同仍是同一文件。
+      expect(
+        shouldPruneAndroidSpiderScriptFile(
+          r'C:\Users\Jordan\support\android-spiders\CATVOD-DEMO-ABC.PY',
+          referenced,
+        ),
+        isFalse,
+      );
+      // 无人引用的 .py（含大写扩展名）回收。
+      expect(
+        shouldPruneAndroidSpiderScriptFile(
+          r'C:\Users\Jordan\support\android-spiders\catvod-orphan-def.py',
+          referenced,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldPruneAndroidSpiderScriptFile(
+          r'C:\Users\Jordan\support\android-spiders\catvod-orphan-def.PY',
+          const [],
+        ),
+        isTrue,
+      );
+      // 非 .py 一律保留：原子落盘 .tmp、备份与其它文件。
+      for (final name in [
+        'catvod-demo-abc.py.123.tmp',
+        'catvod-demo-abc.tmp',
+        'android-spiders.json.bak',
+        'legacy.bin',
+        'notes.txt',
+      ]) {
+        expect(
+          shouldPruneAndroidSpiderScriptFile(
+            'C:\\Users\\Jordan\\support\\android-spiders\\$name',
+            const [],
+          ),
+          isFalse,
+          reason: name,
+        );
+      }
+    });
   });
 
   group('AndroidSpiderService', () {
@@ -631,7 +751,8 @@ void main() {
             if (args['method'] == 'playerContent') playerCalls++;
             runningBySite[siteId] = (runningBySite[siteId] ?? 0) + 1;
             runningTotal++;
-            peakBySite[siteId] = peakBySite[siteId] == null ||
+            peakBySite[siteId] =
+                peakBySite[siteId] == null ||
                     runningBySite[siteId]! > peakBySite[siteId]!
                 ? runningBySite[siteId]!
                 : peakBySite[siteId]!;
@@ -1177,11 +1298,15 @@ void main() {
       expect(service.installed.single.failure, contains('语法错误'));
     });
 
-    test('旧版 Java 站点记录 load 时滤掉并清理 jar 文件', () async {
+    test('旧版 Java 站点记录 load 时滤掉，prune 只删 .py', () async {
       final dir = Directory('${support.path}/android-spiders');
       await dir.create(recursive: true);
       final legacy = File('${dir.path}/legacy.bin');
       await legacy.writeAsString('legacy');
+      final orphan = File('${dir.path}/catvod-orphan-abc.py');
+      await orphan.writeAsString('# orphan');
+      final temporary = File('${dir.path}/catvod-demo-def.py.123.tmp');
+      await temporary.writeAsString('# tmp');
       await File('${support.path}/android-spiders.json').writeAsString(
         jsonEncode({
           'sites': [
@@ -1198,7 +1323,43 @@ void main() {
       final reloaded = AndroidSpiderService(android: true);
       await reloaded.load(support);
       expect(reloaded.installed, isEmpty);
-      expect(legacy.existsSync(), isFalse);
+      // 309 路A：prune 只删无人引用 .py，非 .py（.bin/.tmp）保留。
+      expect(orphan.existsSync(), isFalse);
+      expect(legacy.existsSync(), isTrue);
+      expect(temporary.existsSync(), isTrue);
+    });
+
+    test('prune 保留已装引用脚本与 .tmp，只删孤儿 .py', () async {
+      final dir = Directory('${support.path}/android-spiders');
+      await dir.create(recursive: true);
+      final kept = File('${dir.path}/catvod-demo-abc.py');
+      await kept.writeAsString('# spider');
+      final orphan = File('${dir.path}/catvod-orphan-def.py');
+      await orphan.writeAsString('# orphan');
+      final temporary = File('${dir.path}/catvod-demo-abc.py.123.tmp');
+      await temporary.writeAsString('# tmp');
+      await File('${support.path}/android-spiders.json').writeAsString(
+        jsonEncode({
+          'sites': [
+            {
+              'id': 'catvod-demo',
+              'siteKey': 'demo',
+              'name': '演示站',
+              'kind': 'python',
+              'api': 'https://x.com/spider.py',
+              'scriptPath': kept.path,
+            },
+          ],
+        }),
+      );
+      final reloaded = AndroidSpiderService(android: true);
+      await reloaded.load(support);
+      // 卸载不存在的 id 也走 save+prune，触发回收判定。
+      await reloaded.uninstall('catvod-nonexistent');
+      expect(kept.existsSync(), isTrue);
+      expect(temporary.existsSync(), isTrue);
+      expect(orphan.existsSync(), isFalse);
+      expect(reloaded.installed.single.scriptPath, kept.path);
     });
 
     test('持久化重载', () async {

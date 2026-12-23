@@ -50,7 +50,6 @@ int? letterKeyboardTarget(int index, TraversalDirection direction) {
   };
 }
 
-
 /// 字母键盘面板（TV 搜索页左栏内嵌，与弹窗同一套键位）：
 /// 遥控方向键在键间移动、确认键输入；退格/清空/确定在底行。
 /// FongMi TV 搜索同布局：左键盘、右结果，输入即联想。
@@ -157,6 +156,18 @@ class _LetterKeyboardState extends State<_LetterKeyboard> {
 
   KeyEventResult _onRemoteKey(KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
+    // 物理键盘直输（309 同类）：字母数字直接进拼音串、
+    // 退格删字；方向键+OK/空格六键语义不变（空格仍是 OK）。
+    if (event.logicalKey == LogicalKeyboardKey.backspace ||
+        event.logicalKey == LogicalKeyboardKey.delete) {
+      if (_text.isNotEmpty) _edit(_text.substring(0, _text.length - 1));
+      return KeyEventResult.handled;
+    }
+    final physical = tvPhysicalKeyText(event);
+    if (physical != null && RegExp(r'^[A-Za-z0-9]$').hasMatch(physical)) {
+      _edit(_text + physical.toUpperCase());
+      return KeyEventResult.handled;
+    }
     final direction = arrowDirectionOf(event);
     if (direction == null) return KeyEventResult.ignored;
     final current = zoneCurrentNode((node) => _pool.keyOf(node) != null);
@@ -236,45 +247,45 @@ class _LetterKeyboardState extends State<_LetterKeyboard> {
         child: SizedBox(
           width: 720,
           child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 12,
-            children: [
-              Container(
-                height: 48,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                alignment: Alignment.centerLeft,
-                decoration: BoxDecoration(
-                  color: glassDarkOf(context)
-                      ? V3.glassCard
-                      : colors.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Text(
-                  _text.isEmpty ? tr('输入剧名拼音首字母，例如 BDZC') : _text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: _text.isEmpty ? colors.onSurfaceVariant : null,
-                    letterSpacing: _text.isEmpty ? null : 2,
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                Container(
+                  height: 48,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  alignment: Alignment.centerLeft,
+                  decoration: BoxDecoration(
+                    color: glassDarkOf(context)
+                        ? V3.glassCard
+                        : colors.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: Text(
+                    _text.isEmpty ? tr('输入剧名拼音首字母，例如 BDZC') : _text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: _text.isEmpty ? colors.onSurfaceVariant : null,
+                      letterSpacing: _text.isEmpty ? null : 2,
+                    ),
                   ),
                 ),
-              ),
-              SizedBox(
-                height: 328,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 20,
-                  children: [
-                    SizedBox(width: 360, child: _keyboard()),
-                    Expanded(child: _results(theme)),
-                  ],
+                SizedBox(
+                  height: 328,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 20,
+                    children: [
+                      SizedBox(width: 360, child: _keyboard()),
+                      Expanded(child: _results(theme)),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
           ),
         ),
       ),
@@ -339,7 +350,9 @@ Widget _highlightedTitle(BuildContext context, String item, String query) {
   final spans = <TextSpan>[];
   var cursor = 0;
   for (final (start, end) in ranges) {
-    if (start > cursor) spans.add(TextSpan(text: item.substring(cursor, start)));
+    if (start > cursor) {
+      spans.add(TextSpan(text: item.substring(cursor, start)));
+    }
     spans.add(TextSpan(text: item.substring(start, end), style: style));
     cursor = end;
   }
@@ -478,12 +491,96 @@ String normalizeTvUrlInput(String input, {bool multiline = false}) {
   return 'http://$text'; // 无点主机名带端口（nas:48768）。
 }
 
+/// 物理键盘按键 → 直输字符（309）：优先事件自带 character
+/// （含 Shift 符号/中文），缺失时按逻辑键映射字母数字与
+/// 标点（含 Shift 变体）。空格/回车返回 null——模拟器与
+/// 遥控口径空格、回车都等同 OK 激活聚焦键，不能被直输
+/// 抢走；退格由调用方单独处理。
+String? tvPhysicalKeyText(KeyEvent event, {bool? shift}) {
+  final character = event.character;
+  if (character != null && character.isNotEmpty) {
+    final runes = character.runes.toList();
+    if (runes.every((rune) => rune > 32 && rune != 127)) return character;
+    return null;
+  }
+  final shifted = shift ?? HardwareKeyboard.instance.isShiftPressed;
+  final key = event.logicalKey;
+  final label = key.keyLabel;
+  if (label.length == 1 && RegExp(r'^[A-Za-z]$').hasMatch(label)) {
+    return shifted ? label.toUpperCase() : label.toLowerCase();
+  }
+  final plain = <LogicalKeyboardKey, String>{
+    LogicalKeyboardKey.digit0: '0',
+    LogicalKeyboardKey.digit1: '1',
+    LogicalKeyboardKey.digit2: '2',
+    LogicalKeyboardKey.digit3: '3',
+    LogicalKeyboardKey.digit4: '4',
+    LogicalKeyboardKey.digit5: '5',
+    LogicalKeyboardKey.digit6: '6',
+    LogicalKeyboardKey.digit7: '7',
+    LogicalKeyboardKey.digit8: '8',
+    LogicalKeyboardKey.digit9: '9',
+    LogicalKeyboardKey.numpad0: '0',
+    LogicalKeyboardKey.numpad1: '1',
+    LogicalKeyboardKey.numpad2: '2',
+    LogicalKeyboardKey.numpad3: '3',
+    LogicalKeyboardKey.numpad4: '4',
+    LogicalKeyboardKey.numpad5: '5',
+    LogicalKeyboardKey.numpad6: '6',
+    LogicalKeyboardKey.numpad7: '7',
+    LogicalKeyboardKey.numpad8: '8',
+    LogicalKeyboardKey.numpad9: '9',
+    LogicalKeyboardKey.period: '.',
+    LogicalKeyboardKey.numpadDecimal: '.',
+    LogicalKeyboardKey.comma: ',',
+    LogicalKeyboardKey.slash: '/',
+    LogicalKeyboardKey.numpadDivide: '/',
+    LogicalKeyboardKey.backslash: r'\',
+    LogicalKeyboardKey.minus: '-',
+    LogicalKeyboardKey.numpadSubtract: '-',
+    LogicalKeyboardKey.equal: '=',
+    LogicalKeyboardKey.semicolon: ';',
+    LogicalKeyboardKey.quote: "'",
+    LogicalKeyboardKey.bracketLeft: '[',
+    LogicalKeyboardKey.bracketRight: ']',
+    LogicalKeyboardKey.backquote: '`',
+    LogicalKeyboardKey.numpadMultiply: '*',
+    LogicalKeyboardKey.numpadAdd: '+',
+  };
+  final shiftedMap = <LogicalKeyboardKey, String>{
+    LogicalKeyboardKey.digit0: ')',
+    LogicalKeyboardKey.digit1: '!',
+    LogicalKeyboardKey.digit2: '@',
+    LogicalKeyboardKey.digit3: '#',
+    LogicalKeyboardKey.digit4: r'$',
+    LogicalKeyboardKey.digit5: '%',
+    LogicalKeyboardKey.digit6: '^',
+    LogicalKeyboardKey.digit7: '&',
+    LogicalKeyboardKey.digit8: '*',
+    LogicalKeyboardKey.digit9: '(',
+    LogicalKeyboardKey.period: '>',
+    LogicalKeyboardKey.comma: '<',
+    LogicalKeyboardKey.slash: '?',
+    LogicalKeyboardKey.backslash: '|',
+    LogicalKeyboardKey.minus: '_',
+    LogicalKeyboardKey.equal: '+',
+    LogicalKeyboardKey.semicolon: ':',
+    LogicalKeyboardKey.quote: '"',
+    LogicalKeyboardKey.bracketLeft: '{',
+    LogicalKeyboardKey.bracketRight: '}',
+    LogicalKeyboardKey.backquote: '~',
+  };
+  return shifted ? (shiftedMap[key] ?? plain[key]) : plain[key];
+}
+
 /// 键盘键位表（标签即动作 id，测试与焦点表共用同一份）：
 /// 数字/字母/两行符号/动作行。url 字段动作行带 https:// 与
-/// .com 快捷键；多行字段带换行键。
+/// .com 快捷键；多行字段带换行键；长地址字段带扫码输入键
+/// （309：键盘里也能转扫码，取消回键盘已输入不丢）。
 List<List<String>> tvTextKeyboardKeyLabels({
   bool url = false,
   bool multiline = false,
+  bool scan = false,
 }) => [
   '1234567890'.split(''),
   'qwertyuiop'.split(''),
@@ -498,6 +595,7 @@ List<List<String>> tvTextKeyboardKeyLabels({
     'space',
     if (multiline) 'newline',
     'paste',
+    if (scan) 'scan',
     'cancel',
     'confirm',
   ],
@@ -534,6 +632,11 @@ Future<String?> showTvTextKeyboard(
   bool multiline = false,
   int? maxLength,
   ValueChanged<String>? onChanged,
+
+  /// 扫码输入（309）：动作行出现扫码键，点它以当前已输入
+  /// 调用；返回手机提交的文本走原确定逻辑（补协议后
+  /// 关闭），返回 null（取消/失败）回键盘已输入不丢。
+  Future<String?> Function(String current)? onScan,
 }) => showDialog<String>(
   context: context,
   builder: (_) => TvTextKeyboardDialog(
@@ -547,6 +650,7 @@ Future<String?> showTvTextKeyboard(
     multiline: multiline,
     maxLength: maxLength,
     onChanged: onChanged,
+    onScan: onScan,
   ),
 );
 
@@ -563,6 +667,7 @@ class TvTextKeyboardDialog extends StatefulWidget {
     this.multiline = false,
     this.maxLength,
     this.onChanged,
+    this.onScan,
   });
   final String initial;
   final String? title;
@@ -577,6 +682,7 @@ class TvTextKeyboardDialog extends StatefulWidget {
   final bool multiline;
   final int? maxLength;
   final ValueChanged<String>? onChanged;
+  final Future<String?> Function(String current)? onScan;
 
   @override
   State<TvTextKeyboardDialog> createState() => _TvTextKeyboardDialogState();
@@ -589,7 +695,9 @@ class _TvTextKeyboardDialogState extends State<TvTextKeyboardDialog> {
   late final _rows = tvTextKeyboardKeyLabels(
     url: widget.url,
     multiline: widget.multiline,
+    scan: widget.onScan != null,
   );
+  var _scanning = false;
   late final _nodes = [
     for (final row in _rows)
       [for (final label in row) FocusNode(debugLabel: 'tvkb-$label')],
@@ -654,6 +762,36 @@ class _TvTextKeyboardDialogState extends State<TvTextKeyboardDialog> {
       ? normalizeTvUrlInput(_text, multiline: widget.multiline)
       : _text;
 
+  /// 扫码键（309）：手机提交成功走原确定逻辑（_result
+  /// 补协议/清洗后关闭）；取消/失败回键盘，焦点还回扫码
+  /// 键，已输入一字不丢。
+  Future<void> _scan() async {
+    final onScan = widget.onScan;
+    if (onScan == null || _scanning) return;
+    _scanning = true;
+    String? scanned;
+    try {
+      scanned = await onScan(_text);
+    } catch (_) {
+      scanned = null;
+    }
+    _scanning = false;
+    if (!mounted) return;
+    if (scanned != null) {
+      _text = scanned;
+      Navigator.pop(context, _result);
+      return;
+    }
+    for (var row = 0; row < _rows.length; row++) {
+      final column = _rows[row].indexOf('scan');
+      if (column >= 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _nodes[row][column].requestFocus();
+        });
+      }
+    }
+  }
+
   void _press(String label) {
     switch (label) {
       case 'backspace':
@@ -668,6 +806,8 @@ class _TvTextKeyboardDialogState extends State<TvTextKeyboardDialog> {
         _append('\n');
       case 'paste':
         _paste();
+      case 'scan':
+        _scan();
       case 'cancel':
         Navigator.pop(context);
       case 'confirm':
@@ -679,6 +819,36 @@ class _TvTextKeyboardDialogState extends State<TvTextKeyboardDialog> {
 
   KeyEventResult _onRemoteKey(KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
+    // 物理键盘直输（309）：字母数字符号直接进输入区、退格
+    // 删字、Ctrl/Cmd+V 粘贴；方向键+OK/空格六键闭环不变
+    // （空格/回车仍激活聚焦键，见 tvPhysicalKeyText）。
+    // 扫码弹窗开着时本弹窗在下层收不到键，不会串输。
+    if (_scanning) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.backspace ||
+        key == LogicalKeyboardKey.delete) {
+      _backspace();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.tab) {
+      // 焦点不许 Tab 跳出键盘。
+      return KeyEventResult.handled;
+    }
+    final hardware = HardwareKeyboard.instance;
+    if (key == LogicalKeyboardKey.keyV &&
+        (hardware.isControlPressed || hardware.isMetaPressed)) {
+      _paste();
+      return KeyEventResult.handled;
+    }
+    if (!hardware.isControlPressed &&
+        !hardware.isMetaPressed &&
+        !hardware.isAltPressed) {
+      final physical = tvPhysicalKeyText(event);
+      if (physical != null) {
+        _append(physical);
+        return KeyEventResult.handled;
+      }
+    }
     final direction = arrowDirectionOf(event);
     if (direction == null) return KeyEventResult.ignored;
     for (var row = 0; row < _nodes.length; row++) {
@@ -702,6 +872,7 @@ class _TvTextKeyboardDialogState extends State<TvTextKeyboardDialog> {
     'clear' => tr('清空'),
     'space' => tr('空格'),
     'paste' => tr('粘贴'),
+    'scan' => tr('扫码输入'),
     'cancel' => tr('取消'),
     'confirm' => tr('确定'),
     _ => _upper && label.length == 1 ? label.toUpperCase() : label,
@@ -768,7 +939,11 @@ class _TvTextKeyboardDialogState extends State<TvTextKeyboardDialog> {
     final note =
         widget.note ??
         (widget.url
-            ? tr('缺 https:// 会自动补，粘贴会自动清理空格；取消不改原内容')
+            ? tr(
+                widget.onScan != null
+                    ? '长地址点「扫码输入」用手机发送最省事；也可键盘/物理键盘输入，缺 https:// 会自动补；取消不改原内容'
+                    : '缺 https:// 会自动补，粘贴会自动清理空格；取消不改原内容',
+              )
             : widget.obscure
             ? tr('内容以圆点显示；取消不改原内容')
             : tr('取消不改原内容'));

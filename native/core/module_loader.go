@@ -100,11 +100,12 @@ type ModuleManifest struct {
 }
 
 type jsModule struct {
-	manifest       ModuleManifest
-	directory      string
-	compileOnce    sync.Once
+	manifest  ModuleManifest
+	directory string
+	// compileMu 串行懒编译：成功结果缓存复用，失败不缓存
+	// （见 compiledProgram），下次调用重读文件重试。
+	compileMu      sync.Mutex
 	program        *goja.Program
-	compileErr     error
 	capabilities   map[reflect.Type]bool
 	active         atomic.Pointer[jsProvider]
 	dynamicMu      sync.RWMutex
@@ -112,44 +113,50 @@ type jsModule struct {
 	discovered     map[string]time.Time
 }
 
+// compiledProgram 懒编译入口脚本：成功后缓存复用；失败
+// （文件暂缺/读失败/语法错）不缓存——旧 sync.Once 把首次
+// 失败钉死整个进程生命周期，文件修好/补回也恒报旧错，
+// 只能重启。失败后下次调用重读重编，可自愈重试；并发
+// 调用串行，不重复编译成功结果。
 func (module *jsModule) compiledProgram() (*goja.Program, error) {
-	module.compileOnce.Do(func() {
-		if module.program != nil {
-			return
-		}
-		entryPath := filepath.Join(module.directory, moduleEntry)
-		info, err := os.Stat(entryPath)
-		if err != nil {
-			module.compileErr = err
-			return
-		}
-		if info.Size() > moduleEntryBytes {
-			module.compileErr = fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
-			return
-		}
-		code, err := os.ReadFile(entryPath)
-		if err != nil {
-			module.compileErr = err
-			return
-		}
-		// 启动懒加载（readModuleManifest）不预编译，首次调用才
-		// 走到这里：catvod 爬虫必须与安装时 parseModule 同口径
-		// 过 catvodProgram（import/export 变换 + shim + ext 注入），
-		// 旧实现一律普通模块包裹，重启后 JS 站点首次打开恒
-		// SyntaxError 未载入，直到重装/刷新才恢复。
-		code = normalizeModuleCode(code)
-		if module.manifest.Runtime == moduleRuntimeCatvod {
-			module.program, module.compileErr = catvodProgram(
-				module.manifest, code)
-			return
-		}
-		module.program, module.compileErr = goja.Compile(
+	module.compileMu.Lock()
+	defer module.compileMu.Unlock()
+	if module.program != nil {
+		return module.program, nil
+	}
+	entryPath := filepath.Join(module.directory, moduleEntry)
+	info, err := os.Stat(entryPath)
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > moduleEntryBytes {
+		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
+	}
+	code, err := os.ReadFile(entryPath)
+	if err != nil {
+		return nil, err
+	}
+	// 启动懒加载（readModuleManifest）不预编译，首次调用才
+	// 走到这里：catvod 爬虫必须与安装时 parseModule 同口径
+	// 过 catvodProgram（import/export 变换 + shim + ext 注入），
+	// 旧实现一律普通模块包裹，重启后 JS 站点首次打开恒
+	// SyntaxError 未载入，直到重装/刷新才恢复。
+	code = normalizeModuleCode(code)
+	var program *goja.Program
+	if module.manifest.Runtime == moduleRuntimeCatvod {
+		program, err = catvodProgram(module.manifest, code)
+	} else {
+		program, err = goja.Compile(
 			module.manifest.ID+"/"+moduleEntry,
 			"(function(module, exports, host) {"+string(code)+"\n})",
 			true,
 		)
-	})
-	return module.program, module.compileErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	module.program = program
+	return program, nil
 }
 
 // normalizeModuleCode 把脚本源码归一为 UTF-8：本地 js 文件
@@ -608,6 +615,9 @@ func (d *Downloader) loadModules() {
 		Unregister(id)
 	}
 	clear(loadedModules.ids)
+	// 先收拾上次换位崩溃残留（退位旧版搬回/暂存清理），
+	// 再装内置、扫目录，模块不因崩溃窗口永久消失。
+	d.recoverModuleSwapsLocked()
 	d.installBundledModulesLocked()
 	entries, err := os.ReadDir(d.moduleRoot())
 	if err != nil {

@@ -125,7 +125,9 @@ func (d *Downloader) markBundledRemoved(id string, removed bool) error {
 	if err := os.MkdirAll(d.moduleRoot(), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(d.moduleRoot(), bundledRemovedFile), raw, 0o600)
+	// 原子替换：直接 WriteFile 截断窗口崩溃会留坏 JSON，
+	// 移除标记整体失效。
+	return writeFileAtomic(filepath.Join(d.moduleRoot(), bundledRemovedFile), raw, 0o600)
 }
 
 // validModuleVersion 版本须可解析为数字段（v 前缀、少段、

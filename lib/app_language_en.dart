@@ -79,6 +79,8 @@ const englishTexts = <String, String>{
   '原地址不可用，已自动切换到可用镜像/备用地址':
       'Original address unavailable; switched to a working mirror/backup automatically',
   '已自动切换到可用镜像/备用地址': 'Switched to a working mirror/backup automatically',
+  '一键载入默认仓库，不用复制粘贴或手打地址；自定义仓库在上方输入或扫码填入。':
+      'Load a default repository in one tap — no copy-paste or typing. For a custom repository, enter or scan its address above.',
   '官方仓库': 'Official repository',
   'xg-modules 个人仓库': 'xg-modules personal repository',
   '选择在线仓库': 'Choose online repository',

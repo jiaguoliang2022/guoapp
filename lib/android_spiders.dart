@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 
 import 'app_language.dart';
 import 'diary_service.dart';
@@ -854,6 +855,49 @@ PlaybackPlan spiderPlayback(Map<String, dynamic> result) {
   );
 }
 
+/// 脚本路径的文件名部分，两种分隔符都认：Windows 上旧记录是
+/// 混合分隔符（support 目录反斜杠 + 手拼的正斜杠），宿主
+/// p.basename 在 Linux/Android 上不切反斜杠，故纯函数自切，
+/// 与运行平台无关、可在 Linux 上测 Windows 形态。
+String androidSpiderScriptBaseName(String path) {
+  for (final part in path.split(RegExp(r'[\\/]+')).reversed) {
+    if (part.isNotEmpty) return part;
+  }
+  return '';
+}
+
+/// 旧记录 scriptPath 规范化：Windows 绝对路径（盘符/UNC，含
+/// 混合分隔符与全正斜杠旧形态）统一成反斜杠，其余按 POSIX
+/// 规范化。load（fromJson）时调用，旧记录不改写文件也能与
+/// directory.list() 给出的本机路径对齐；下次落盘即持久化。
+String normalizeAndroidSpiderScriptPath(String path) {
+  final trimmed = path.trim();
+  if (trimmed.isEmpty) return '';
+  final windowsLike =
+      RegExp(r'^[A-Za-z]:').hasMatch(trimmed) || trimmed.startsWith(r'\\');
+  return windowsLike
+      ? p.windows.normalize(trimmed)
+      : p.posix.normalize(trimmed);
+}
+
+/// prune 是否应删该文件：只删无人引用的 .py。引用比对用
+/// 文件名（同目录内文件名含站点 id+摘要、唯一）且大小写
+/// 不敏感——此前全路径字符串全等比对，Windows 上记录的
+/// 混合分隔符路径与 list() 的反斜杠路径对不上，已装脚本
+/// 被整批误删。非 .py（原子落盘 .tmp、备份等）一律保留。
+bool shouldPruneAndroidSpiderScriptFile(
+  String entryPath,
+  Iterable<String> referencedScriptPaths,
+) {
+  final baseName = androidSpiderScriptBaseName(entryPath).toLowerCase();
+  if (!baseName.endsWith('.py')) return false;
+  final referenced = {
+    for (final path in referencedScriptPaths)
+      if (path.isNotEmpty) androidSpiderScriptBaseName(path).toLowerCase(),
+  };
+  return !referenced.contains(baseName);
+}
+
 /// 一个已装（或暂存待确认）的安卓 Python 爬虫站点记录，持久化到
 /// support/android-spiders.json，脚本文件在 support/android-spiders/。
 class AndroidSpiderSite {
@@ -999,7 +1043,8 @@ class AndroidSpiderSite {
         categories: (json['categories'] as List? ?? const [])
             .whereType<String>()
             .toList(),
-        scriptPath: _text(json['scriptPath']),
+        // 旧版混合分隔符记录 load 时规范化（见纯函数注释）。
+        scriptPath: normalizeAndroidSpiderScriptPath(_text(json['scriptPath'])),
         configUrl: _text(json['configUrl']),
         updatedAt: _text(json['updatedAt']),
         failure: _text(json['failure']),
@@ -1024,8 +1069,7 @@ class AndroidSpiderService {
        // _callOnce 均按此门控），故 android 与 desktop 同真
        // 不冲突，也不查桌面运行时。
        _desktop =
-           desktop ??
-           (isDesktopPlatform && !(android ?? Platform.isAndroid)),
+           desktop ?? (isDesktopPlatform && !(android ?? Platform.isAndroid)),
        _desktopHost = desktopHost,
        _downloader = downloader,
        _sniffer = sniffer;
@@ -1085,8 +1129,10 @@ class AndroidSpiderService {
   }
 
   Future<void> load(Directory supportDirectory) async {
-    _file = File('${supportDirectory.path}/android-spiders.json');
-    _directory = Directory('${supportDirectory.path}/android-spiders');
+    // p.join 用本机分隔符：手拼 '/' 在 Windows 上生成混合
+    // 分隔符路径，与 list()/File 给出的反斜杠路径对不上。
+    _file = File(p.join(supportDirectory.path, 'android-spiders.json'));
+    _directory = Directory(p.join(supportDirectory.path, 'android-spiders'));
     // 主记录读坏时回退备份：此前解析失败静默清零，本地 py
     // 站源重启后整批从全部站源消失且无从排查。
     for (final candidate in [_file!, File('${_file!.path}.bak')]) {
@@ -1258,17 +1304,20 @@ class AndroidSpiderService {
     }
   }
 
-  /// 删除不再被任何已装/暂存站点引用的脚本文件（旧版遗留文件一并回收）。
+  /// 删除不再被任何已装/暂存站点引用的 .py 脚本文件。
+  /// 判定见 shouldPruneAndroidSpiderScriptFile（文件名比对、
+  /// 大小写不敏感、只删 .py），勿改回全路径字符串全等。
   Future<void> _pruneFiles() async {
     final directory = _directory;
     if (directory == null || !await directory.exists()) return;
-    final referenced = <String>{
+    final referenced = [
       for (final site in [..._sites, ..._pending.values])
         if (site.scriptPath.isNotEmpty) site.scriptPath,
-    };
+    ];
     try {
       await for (final entry in directory.list()) {
-        if (entry is File && !referenced.contains(entry.path)) {
+        if (entry is File &&
+            shouldPruneAndroidSpiderScriptFile(entry.path, referenced)) {
           await entry.delete();
         }
       }
@@ -1370,7 +1419,7 @@ class AndroidSpiderService {
       throw AndroidSpiderFailure(tr('该模块为加密形态（secspider），需服务端解密，客户端不能直接安装'));
     }
     final digest = sha256.convert(bytes).toString().substring(0, 32);
-    final file = File('${directory.path}/$id-$digest.py');
+    final file = File(p.join(directory.path, '$id-$digest.py'));
     if (!await file.exists() || await file.length() == 0) {
       // 原子落盘：先写临时文件再改名。直接写最终路径时
       // 并发刷新/校验可能读到半截脚本进解释器，进程被杀

@@ -292,8 +292,91 @@ func (d *Downloader) isBundledOriginalLocked(id string) bool {
 	return bytes.Equal(raw, module.raw) && bytes.Equal(code, module.code)
 }
 
+// writeFileSync 写文件并 fsync 后才返回：落盘内容在
+// rename 就位前已 durable，断电不留半截文件。目录同步
+// 尽力而为（Windows 不支持目录 fsync，忽略错误）。
+func writeFileSync(path string, raw []byte, perm os.FileMode) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(raw); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
+}
+
+func syncDirBestEffort(directory string) {
+	if handle, err := os.Open(directory); err == nil {
+		_ = handle.Sync()
+		_ = handle.Close()
+	}
+}
+
+// writeFileAtomic 同目录临时文件 + rename 原子替换：读者
+// 只见旧版或新版，不见截断中的半截内容。
+func writeFileAtomic(path string, raw []byte, perm os.FileMode) error {
+	temporary := path + ".tmp"
+	if err := writeFileSync(temporary, raw, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(temporary, path); err != nil {
+		_ = os.Remove(temporary)
+		return err
+	}
+	syncDirBestEffort(filepath.Dir(path))
+	return nil
+}
+
+// recoverModuleSwapsLocked 收拾 writeModuleLocked 换位
+// 中途崩溃的残留：新版未就位（target 缺失）就把退位的
+// 旧版搬回；新版已就位则删退位旧版；未完成的暂存目录
+// 直接清。启动 loadModules 与每次写模块前调用，模块
+// 不因一次崩溃永久消失。
+func (d *Downloader) recoverModuleSwapsLocked() {
+	root := d.moduleRoot()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		switch {
+		case strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".installing"):
+			_ = os.RemoveAll(filepath.Join(root, name))
+		case strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".retired"):
+			id := strings.TrimSuffix(strings.TrimPrefix(name, "."), ".retired")
+			target := filepath.Join(root, id)
+			if _, err := os.Stat(target); os.IsNotExist(err) {
+				_ = os.Rename(filepath.Join(root, name), target)
+			} else {
+				_ = os.RemoveAll(filepath.Join(root, name))
+			}
+		}
+	}
+}
+
+// writeModuleLocked 原子换位写模块：新版先完整写进同级
+// 暂存目录（含保留的本地持久化并 fsync），旧版退位到
+// .<id>.retired 后暂存 rename 就位，最后删退位旧版。
+// 旧实现先 RemoveAll(target) 再 rename，中间崩溃/断电
+// 模块整包消失；现在任一步失败旧版原样保留（退位后
+// 就位失败立即搬回），崩溃残留由 recoverModuleSwapsLocked
+// 在下次启动/写入时收拾。
 func (d *Downloader) writeModuleLocked(id string, manifest, code []byte) error {
 	root := d.moduleRoot()
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return err
+	}
+	d.recoverModuleSwapsLocked()
 	temporary := filepath.Join(root, "."+id+".installing")
 	if err := os.RemoveAll(temporary); err != nil {
 		return err
@@ -302,10 +385,10 @@ func (d *Downloader) writeModuleLocked(id string, manifest, code []byte) error {
 		return err
 	}
 	defer os.RemoveAll(temporary)
-	if err := os.WriteFile(filepath.Join(temporary, moduleManifest), manifest, 0o600); err != nil {
+	if err := writeFileSync(filepath.Join(temporary, moduleManifest), manifest, 0o600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(temporary, moduleEntry), code, 0o600); err != nil {
+	if err := writeFileSync(filepath.Join(temporary, moduleEntry), code, 0o600); err != nil {
 		return err
 	}
 	target := filepath.Join(root, id)
@@ -313,37 +396,41 @@ func (d *Downloader) writeModuleLocked(id string, manifest, code []byte) error {
 	// 整目录替换会把登录态/本地存储一并删掉，更新后失效。
 	// 刷新戳连 mtime 一起保留：节流按 mtime 算，只保留内容
 	// 重写会把 mtime 刷成现在，每次重装都把 24 小时节流
-	// 重新计时，远程更新检查被无限推迟。
-	type preservedFile struct {
-		raw     []byte
-		modTime time.Time
-	}
-	preserved := map[string]preservedFile{}
+	// 重新计时，远程更新检查被无限推迟。保留文件写进
+	// 暂存目录随换位一起就位，不在就位后补写留窗口。
 	for _, name := range []string{catvodLocalFile, ".catvod-checked"} {
 		path := filepath.Join(target, name)
 		raw, err := os.ReadFile(path)
 		if err != nil || len(raw) == 0 {
 			continue
 		}
-		file := preservedFile{raw: raw}
-		if info, err := os.Stat(path); err == nil {
-			file.modTime = info.ModTime()
+		staged := filepath.Join(temporary, name)
+		if err := writeFileSync(staged, raw, 0o600); err != nil {
+			return err
 		}
-		preserved[name] = file
+		if info, err := os.Stat(path); err == nil {
+			_ = os.Chtimes(staged, info.ModTime(), info.ModTime())
+		}
 	}
-	if err := os.RemoveAll(target); err != nil {
-		return err
+	syncDirBestEffort(temporary)
+	retired := filepath.Join(root, "."+id+".retired")
+	if _, err := os.Stat(target); err == nil {
+		if err := os.RemoveAll(retired); err != nil {
+			return err
+		}
+		if err := os.Rename(target, retired); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(temporary, target); err != nil {
+		// 就位失败把旧版搬回，不留空目录。
+		if _, statErr := os.Stat(retired); statErr == nil {
+			_ = os.Rename(retired, target)
+		}
 		return err
 	}
-	for name, file := range preserved {
-		path := filepath.Join(target, name)
-		if err := os.WriteFile(path, file.raw, 0o600); err == nil &&
-			!file.modTime.IsZero() {
-			_ = os.Chtimes(path, file.modTime, file.modTime)
-		}
-	}
+	syncDirBestEffort(root)
+	_ = os.RemoveAll(retired)
 	return nil
 }
 

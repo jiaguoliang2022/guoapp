@@ -619,6 +619,14 @@ class _TextDialogState extends State<_TextDialog> {
         autofocus: true,
         url: widget.url,
         multiline: widget.multiline,
+        // 309 订阅地址点字段先扫码（下方扫码钮保留），键盘兜底；
+        // 本地配置多行文本不扫码。
+        scanStore: widget.url ? widget.store : null,
+        scanTitle: tr('发送订阅地址到糖果'),
+        scanHint: tr('粘贴订阅地址，点发送后填入电视并保存。'),
+        scanPlaceholder: 'https://…',
+        scanValidate: isValidConfigPushUrl,
+        scanInvalidMessage: tr('地址不对，填 http 或 https 开头的地址'),
         onSubmitted: widget.multiline ? null : (_) => _submit(),
         decoration: InputDecoration(hintText: widget.hint),
       ),

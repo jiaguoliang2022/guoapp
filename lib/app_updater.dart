@@ -5,11 +5,42 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show ChangeNotifier, Uint8List, kIsWeb;
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as path_lib;
 import 'package:path_provider/path_provider.dart';
 
 import 'app_language.dart';
 import 'core_bridge.dart';
 import 'python_spider_host.dart';
+
+/// 等助手第一行日志的上限。PowerShell 冷启动+杀毒扫描超
+/// 3 秒很常见，旧值 15×200ms=3s 等不到就 fallback 直装，
+/// 随后醒来的助手再装一遍——双路同时安装竞态。放宽到
+/// 12 秒，且超时但进程还活着时不 fallback（见下）。
+const helperStartWaitTimeout = Duration(seconds: 12);
+const helperStartPollInterval = Duration(milliseconds: 200);
+
+enum HelperLaunchDecision { keepWaiting, useHelper, fallback }
+
+/// 助手拉起判定（纯逻辑，可单测）：
+/// - 日志已到 → 用助手（哪怕进程随后已退出，日志证明它跑过）；
+/// - 拉起就失败（Process.start 抛错，进程根本没起）→ 兜底；
+/// - 进程已退出且日志没到 → 助手在安装前就死了（它要等本
+///   进程退出才装，本进程还活着时退出只可能是启动失败），
+///   不会再装，兜底安全；
+/// - 超时但进程还活着 → 慢启动，交助手，不兜底防双装；
+/// - 其余 → 继续等。
+HelperLaunchDecision decideHelperLaunch({
+  required bool logSeen,
+  required bool launchFailed,
+  required int? exitCode,
+  required bool deadlineExceeded,
+}) {
+  if (logSeen) return HelperLaunchDecision.useHelper;
+  if (launchFailed) return HelperLaunchDecision.fallback;
+  if (exitCode != null) return HelperLaunchDecision.fallback;
+  if (deadlineExceeded) return HelperLaunchDecision.useHelper;
+  return HelperLaunchDecision.keepWaiting;
+}
 
 /// 应用内更新桥接：安卓下载好的安装包交给系统安装器，覆盖
 /// 安装完成后由 UpdateReceiver 尝试把新版本重新拉到前台（安卓
@@ -66,11 +97,24 @@ class AppUpdater {
       exePath: exe,
       downloadUrl: downloadUrl,
     );
-    final script = File('${Directory.systemTemp.path}/candy-update-helper.ps1');
+    final script = File(
+      path_lib.join(Directory.systemTemp.path, 'candy-update-helper.ps1'),
+    );
     await script.writeAsString(windowsUpdateHelperScript());
-    var helperStarted = false;
+    // 拉起助手并确认它真跑起来。判定见 decideHelperLaunch：
+    // 进程还活着只是日志没到（PowerShell 冷启动/杀毒扫描慢）
+    // 时绝不 fallback 直装——旧逻辑只等 3 秒就直装，随后醒来
+    // 的助手又装一遍，双路同时安装竞态（309 路 B）。
+    // 必须用 normal 模式：detached 的 exitCode 直接抛
+    // Bad state，拿不到退出状态就分不清“慢”与“死了”；
+    // Windows 下子进程不随父进程退出而死（Python worker
+    // 孤儿锁文件即实证），助手照样能等本进程退出后安装。
+    Process? helper;
+    int? helperExitCode;
+    var launchFailed = false;
+    final stopwatch = Stopwatch()..start();
     try {
-      await Process.start('powershell.exe', [
+      helper = await Process.start('powershell.exe', [
         '-NoProfile',
         '-NonInteractive',
         '-ExecutionPolicy',
@@ -91,22 +135,63 @@ class AppUpdater {
         state.logFile.path,
         '-ResultPath',
         state.resultFile.path,
-      ], mode: ProcessStartMode.detached);
-      // 助手第一行日志落盘才算真跑起来；等不到就走兜底，
-      // 不把用户留在“关了软件、什么都没装”的状态。
-      for (var i = 0; i < 15 && !helperStarted; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-        helperStarted = await state.helperAlive();
-      }
+      ]);
     } catch (failure) {
-      await state.appendLog('powershell launch failed: $failure');
+      launchFailed = true;
+      await state.appendLog('helper launch failed: $failure');
     }
-    if (helperStarted) return 'restarting';
-    await state.appendLog('helper not started, fallback direct install');
+    if (helper != null) {
+      final launched = helper;
+      await state.appendLog('helper launched pid=${launched.pid}');
+      // 排空 stdout/stderr 防管道写满堵死助手；内容不重要，
+      // 助手日志走文件。stdin 关掉，助手不读控制台输入。
+      launched.stdout.listen((_) {}, onError: (_) {});
+      launched.stderr.listen((_) {}, onError: (_) {});
+      unawaited(launched.stdin.close().catchError((_) {}));
+      unawaited(launched.exitCode.then((code) => helperExitCode = code));
+      while (true) {
+        final logSeen = await state.helperAlive();
+        final decision = decideHelperLaunch(
+          logSeen: logSeen,
+          launchFailed: launchFailed,
+          exitCode: helperExitCode,
+          deadlineExceeded: stopwatch.elapsed >= helperStartWaitTimeout,
+        );
+        if (decision == HelperLaunchDecision.useHelper) {
+          await state.appendLog(
+            logSeen
+                ? 'helper-start confirmed pid=${launched.pid} '
+                      'after ${stopwatch.elapsedMilliseconds}ms'
+                : 'helper-start log timeout after '
+                      '${helperStartWaitTimeout.inSeconds}s but pid='
+                      '${launched.pid} still running; slow start, '
+                      'no fallback to avoid double install',
+          );
+          return 'restarting';
+        }
+        if (decision == HelperLaunchDecision.fallback) {
+          // 进程已退出且第一行日志没落盘：助手在等本进程
+          // 退出前就死了（执行策略/杀毒拦截/脚本错误），
+          // 不可能再装，fallback 安全。退出前最后一查日志，
+          // 防日志落盘与退出同帧被漏看。
+          if (await state.helperAlive()) return 'restarting';
+          await state.appendLog(
+            'helper failed to start: pid=${launched.pid} exited '
+            'code=$helperExitCode before start log after '
+            '${stopwatch.elapsedMilliseconds}ms; fallback direct install',
+          );
+          break;
+        }
+        await Future<void>.delayed(helperStartPollInterval);
+      }
+    }
+    if (launchFailed) {
+      await state.appendLog('helper never launched; fallback direct install');
+    }
     if (packagePath.toLowerCase().endsWith('.exe')) {
       // 兜底：主程序直接拉起安装包非静默安装，指定装回运行
       // 目录，用户点几下下一步即可；本进程随后退出解锁文件。
-      final appDir = File(exe).parent.path;
+      final appDir = path_lib.dirname(exe);
       await Process.start(packagePath, [
         '/DIR=$appDir',
         '/CLOSEAPPLICATIONS',
@@ -203,7 +288,7 @@ const _speedWindow = Duration(seconds: 12);
 
 Future<Directory> _updateDirectory() async {
   final directory = Directory(
-    '${(await getApplicationCacheDirectory()).path}/updates',
+    path_lib.join((await getApplicationCacheDirectory()).path, 'updates'),
   );
   await directory.create(recursive: true);
   return directory;
@@ -225,7 +310,7 @@ Future<File> downloadUpdatePackage(
 }) async {
   if (url.isEmpty) throw AppFailure(tr('这个版本没有提供安装包下载地址'));
   final directory = await _updateDirectory();
-  final file = File('${directory.path}/$name');
+  final file = File(path_lib.join(directory.path, name));
   final part = File('${file.path}.part');
   await _cleanOldPackages(directory, keep: name);
   // 进度回调节流：高速下载时每秒上百个 chunk，全推给 UI 会卡弹窗。
@@ -434,15 +519,25 @@ class UpdateStateStore {
   final Directory directory;
   final List<File> _extraLogFiles = [];
 
-  File get pendingFile => File('${directory.path}/candy-update-pending.json');
-  File get resultFile => File('${directory.path}/candy-update-result.json');
-  File get failedFile => File('${directory.path}/candy-update-failed.json');
-  File get logFile => File('${directory.path}/candy-update.log');
-  File get tempLogFile => File('${Directory.systemTemp.path}/candy-update.log');
+  /// beginPending 时日志文件长度：helperAlive 只读此偏移后
+  /// 的新增字节。等待放宽到 12 秒后每 200ms 轮询一次，
+  /// 全文件读在日志历代累积后浪费；且旧轮次的
+  /// 'helper start' 在偏移之前，天然不误判本轮。
+  int? _logOffsetAtBegin;
+
+  File get pendingFile =>
+      File(path_lib.join(directory.path, 'candy-update-pending.json'));
+  File get resultFile =>
+      File(path_lib.join(directory.path, 'candy-update-result.json'));
+  File get failedFile =>
+      File(path_lib.join(directory.path, 'candy-update-failed.json'));
+  File get logFile => File(path_lib.join(directory.path, 'candy-update.log'));
+  File get tempLogFile =>
+      File(path_lib.join(Directory.systemTemp.path, 'candy-update.log'));
 
   static Future<UpdateStateStore> open() async {
     final support = await getApplicationSupportDirectory();
-    final directory = Directory('${support.path}/updates');
+    final directory = Directory(path_lib.join(support.path, 'updates'));
     await directory.create(recursive: true);
     return UpdateStateStore(directory);
   }
@@ -479,22 +574,39 @@ class UpdateStateStore {
     );
     // 日志再双写 exe 同目录与文档 Candy：%TEMP% 被清/助手没跑
     // 时用户也能在熟悉位置找到（Jordan 实测 %TEMP% 无日志）。
-    _extraLogFiles.add(File('${File(exePath).parent.path}/candy-update.log'));
+    _extraLogFiles.add(
+      File(path_lib.join(path_lib.dirname(exePath), 'candy-update.log')),
+    );
     try {
       final documents = await getApplicationDocumentsDirectory();
-      final candy = Directory('${documents.path}/Candy');
+      final candy = Directory(path_lib.join(documents.path, 'Candy'));
       await candy.create(recursive: true);
-      _extraLogFiles.add(File('${candy.path}/candy-update.log'));
+      _extraLogFiles.add(File(path_lib.join(candy.path, 'candy-update.log')));
     } catch (_) {}
+    try {
+      _logOffsetAtBegin = await logFile.exists() ? await logFile.length() : 0;
+    } catch (_) {
+      _logOffsetAtBegin = null;
+    }
     await appendLog(
       'main start update target=$targetVersion package=$packagePath exe=$exePath',
     );
   }
 
-  /// 助手第一行日志是否已落盘（主程序写的行不算）。
+  /// 助手第一行日志是否已落盘（主程序写的行不算，旧轮次
+  /// 的 helper start 也不算）。
   Future<bool> helperAlive() async {
     try {
       if (!await logFile.exists()) return false;
+      final offset = _logOffsetAtBegin;
+      if (offset != null && await logFile.length() >= offset) {
+        final log = await logFile
+            .openRead(offset)
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .join();
+        return log.contains('helper start');
+      }
+      // 未走 beginPending（或日志被截断）：退回全读+标记定位。
       final log = await logFile.readAsString(
         encoding: const Utf8Codec(allowMalformed: true),
       );

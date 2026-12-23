@@ -1541,6 +1541,44 @@ class _ModulesPageState extends State<ModulesPage>
     await _store.setConfigLoaded(true);
   }
 
+  /// 未载入仓库时的一键默认仓库（309 路E）：变身后仓库
+  /// 地址只在关于页「点击复制」，TV 无粘贴、遥控手打长
+  /// 地址是死路；这里直接点选载入（走 _setIndexAddress
+  /// 同一条校验/回滚链），扫码/手填自定义地址仍保留。
+  /// 本页签本身变身后才出现，门控语义不变。
+  List<Widget> _defaultRepositorySections() {
+    Widget button(String label, String url) => FocusRing(
+      radius: 20,
+      child: OutlinedButton.icon(
+        onPressed: _busy || !_canInstall
+            ? null
+            : () => _run(() async {
+                await _setIndexAddress(url);
+                _show(tr('在线仓库已切换'));
+              }),
+        icon: const Icon(Icons.cloud_download_rounded, size: 18),
+        label: Text(label),
+      ),
+    );
+    return [
+      Text(tr('在线仓库'), style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 8),
+      Text(
+        tr('一键载入默认仓库，不用复制粘贴或手打地址；自定义仓库在上方输入或扫码填入。'),
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 9,
+        runSpacing: 9,
+        children: [
+          button(tr('官方仓库'), officialModuleIndexUrl),
+          button(tr('xg-modules 个人仓库'), personalModuleIndexUrl),
+        ],
+      ),
+    ];
+  }
+
   /// 合并页：一个输入框（影视接口/在线仓库自动识别）+
   /// 在线仓库区 + 本地资源/站点，共用一页。
   Widget _combinedTab() => VodConfigPage(
@@ -1548,8 +1586,9 @@ class _ModulesPageState extends State<ModulesPage>
     embedded: true,
     onIndexAddress: _setIndexAddress,
     onClear: _clearIndex,
+    indexLoaded: _indexUrl != null,
     middleSections: _indexUrl == null
-        ? const []
+        ? _defaultRepositorySections()
         : [
             Text(tr('模块'), style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 8),
@@ -2950,6 +2989,14 @@ class _AddressDialogState extends State<_AddressDialog> {
       controller: _controller,
       autofocus: true,
       url: true,
+      // 309 点字段先扫码（下方扫码钮保留），键盘兜底；
+      // 手机提交回填走确定逻辑直接下一步。
+      scanStore: widget.store,
+      scanTitle: tr('发送模块地址到糖果'),
+      scanHint: tr('粘贴模块 zip 或配置地址，点发送后电视自动安装。仅安装信任的模块。'),
+      scanPlaceholder: 'https://…/module.zip',
+      scanValidate: isValidConfigPushUrl,
+      scanInvalidMessage: tr('地址不对，填 http 或 https 开头的地址'),
       decoration: InputDecoration(
         hintText: 'https://…/module.zip',
         errorText: _error,

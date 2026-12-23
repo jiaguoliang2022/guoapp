@@ -447,6 +447,13 @@ class _WebDavConfigViewState extends State<WebDavConfigView>
           controller: _url,
           url: true,
           autofocus: true,
+          // 309 点字段先扫码（上方扫码钮保留），键盘兜底。
+          scanStore: widget.store,
+          scanTitle: tr('发送 WebDAV 地址到糖果'),
+          scanHint: tr('粘贴 WebDAV 地址，点发送后填入电视，再填账号密码保存。'),
+          scanPlaceholder: 'https://dav.jianguoyun.com/dav/',
+          scanValidate: isValidConfigPushUrl,
+          scanInvalidMessage: tr('地址不对，填 http 或 https 开头的地址'),
           decoration: InputDecoration(
             labelText: tr('WebDAV 地址'),
             hintText: 'https://dav.jianguoyun.com/dav/',
@@ -796,6 +803,14 @@ class _MigrationViewState extends State<MigrationView>
           url: true,
           // IP:端口原样解析，补 https:// 反而连不上。
           autoScheme: false,
+          // 309 长地址扫码首选：手机粘 IP:端口发送填入。
+          scanStore: widget.store,
+          scanTitle: tr('发送接收设备地址到糖果'),
+          scanHint: tr('粘贴接收设备的 IP:端口地址，点发送后填入电视。'),
+          scanPlaceholder: '192.168.1.8:48768',
+          scanValidate: (text) =>
+              RegExp(r'^[A-Za-z0-9.-]+:\d+(/.*)?$').hasMatch(text),
+          scanInvalidMessage: tr('地址不对，填 IP:端口，如 192.168.1.8:48768'),
           decoration: InputDecoration(
             labelText: tr('手动地址（发现不到时填）'),
             hintText: '192.168.1.8:48768',

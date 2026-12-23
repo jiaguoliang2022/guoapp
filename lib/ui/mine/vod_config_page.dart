@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 
 import '../../android_spiders.dart';
 import '../../app_language.dart';
@@ -46,6 +47,7 @@ class VodConfigPage extends StatefulWidget {
     this.middleSections = const [],
     this.onIndexAddress,
     this.onClear,
+    this.indexLoaded = false,
   });
   final LocalStore store;
 
@@ -63,6 +65,11 @@ class VodConfigPage extends StatefulWidget {
 
   /// 清除接口时一并清除已载入的在线仓库模块列表。
   final Future<void> Function()? onClear;
+
+  /// 已载入在线仓库（309）：决定「清除接口」钮是否出现。
+  /// 不能再拿 middleSections 非空代替——未载入时中段是
+  /// 一键默认仓库区，没有可清的东西。
+  final bool indexLoaded;
 
   @override
   State<VodConfigPage> createState() => _VodConfigPageState();
@@ -582,7 +589,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
     final copies = localScriptCopies(
       _localScan?.effectiveRootPaths ?? [site.path],
       isPython: site.isPython,
-      name: site.relativePath.split('/').last,
+      name: p.basename(site.relativePath),
     );
     final accepted = await showDialog<bool>(
       context: context,
@@ -687,7 +694,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
         if (browsed.isEmpty) return;
         picked = [
           for (final file in browsed)
-            (name: file.path.split('/').last, read: () => file.readAsBytes()),
+            (name: p.basename(file.path), read: () => file.readAsBytes()),
         ];
       }
     }
@@ -1063,6 +1070,18 @@ class _VodConfigPageState extends State<VodConfigPage> {
                     // TV 走内置键盘并自动补 https（相对路径/JSON
                     // 原样保留）；手机多行键盘口径不变。
                     url: true,
+                    // 309 点字段先扫码（下方扫码钮保留自动载入），
+                    // 键盘兜底填相对路径/JSON；扫码回填后点载入。
+                    scanStore: _store,
+                    scanTitle: tr('推送影视配置到糖果'),
+                    scanHint: tr(
+                      '粘贴影视 json 接口或仓库 index 地址，点发送后填入电视。仅载入信任的接口，换接口后旧接口站点消失。',
+                    ),
+                    scanPlaceholder: 'https://…/config.json',
+                    scanValidate: isValidConfigPushUrl,
+                    scanInvalidMessage: tr(
+                      '接口地址不对，填 http 或 https 开头的 json 接口地址',
+                    ),
                     decoration: InputDecoration(
                       labelText: widget.onIndexAddress == null
                           ? tr('点播接口')
@@ -1203,7 +1222,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                           ),
                         ),
                       if (_store.vodConfigAddress.isNotEmpty ||
-                          widget.middleSections.isNotEmpty)
+                          widget.indexLoaded)
                         FocusRing(
                           radius: 20,
                           child: OutlinedButton.icon(
@@ -1511,7 +1530,7 @@ class _LocalFileBrowserState extends State<LocalFileBrowser> {
       final dirs = <Directory>[];
       final files = <File>[];
       for (final entity in entities) {
-        final name = entity.path.split('/').last;
+        final name = p.basename(entity.path);
         if (name.startsWith('.')) continue;
         if (entity is Directory) {
           dirs.add(entity);
@@ -1520,11 +1539,10 @@ class _LocalFileBrowserState extends State<LocalFileBrowser> {
           files.add(entity);
         }
       }
-      int byName(FileSystemEntity a, FileSystemEntity b) => a.path
-          .split('/')
-          .last
+      int byName(FileSystemEntity a, FileSystemEntity b) => p
+          .basename(a.path)
           .toLowerCase()
-          .compareTo(b.path.split('/').last.toLowerCase());
+          .compareTo(p.basename(b.path).toLowerCase());
       dirs.sort(byName);
       files.sort(byName);
       if (!mounted) return;
@@ -1623,7 +1641,7 @@ class _LocalFileBrowserState extends State<LocalFileBrowser> {
                               focusNode: index == 0 ? _firstEntryFocus : null,
                               autofocus: _remoteForm(context) && index == 0,
                               leading: const Icon(Icons.folder_rounded),
-                              title: Text(dir.path.split('/').last),
+                              title: Text(p.basename(dir.path)),
                               trailing: const Icon(Icons.chevron_right_rounded),
                               onTap: () => _load(dir.path),
                             ),
@@ -1637,7 +1655,7 @@ class _LocalFileBrowserState extends State<LocalFileBrowser> {
                                   _dirs.isEmpty &&
                                   index == 0,
                               value: _selected.contains(file.path),
-                              title: Text(file.path.split('/').last),
+                              title: Text(p.basename(file.path)),
                               secondary: Icon(
                                 widget.extension == 'py'
                                     ? Icons.terminal_rounded
