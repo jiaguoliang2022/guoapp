@@ -33,7 +33,7 @@ void main() {
       final script = scriptOf(entry.value);
       expect(script, contains('go.onclick=async()=>{'));
       // try 必须闭合后才 catch：缺 `}` 时脚本整段不执行。
-      expect(script, contains('}catch(e){'));
+      expect(script, matches(RegExp(r'\}\s*catch\(e\)\{')));
       expect(script, contains('go.disabled=false;}'));
     });
 

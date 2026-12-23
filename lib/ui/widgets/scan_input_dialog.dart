@@ -10,13 +10,9 @@ import '../../remote/remote_server.dart';
 import 'explicit_zone_focus.dart';
 import 'focus_ring.dart';
 
-/// 扫码弹窗里点「键盘输入」的返回哨兵（309）：调用方据此
-/// 切遥控键盘兜底，与成功消息/取消 null 三态分开。
-const scanInputKeyboardFallback = '\u0000scan-keyboard';
-
 /// 局域网扫码输入弹窗（303）：TV 显示二维码，手机连同一
 /// Wi-Fi 扫开页面粘贴长地址提交，TV 自动处理。令牌一次
-/// 性、5 分钟过期可刷新，关弹窗即失效；遥控键盘仍是兜底。
+/// 性、5 分钟过期可刷新，关弹窗即失效；TV 长地址只扫码、无键盘入口（309 定版）。
 /// 成功返回结果消息，取消/BACK 返回 null（原输入不丢，
 /// 由调用方保留）。
 Future<String?> showScanInputDialog(
@@ -28,15 +24,10 @@ Future<String?> showScanInputDialog(
   required Future<String> Function(String text) onSubmit,
   bool Function(String text)? validate,
   String invalidMessage = '',
-
-  /// 弹窗内留「键盘输入」兜底入口（309 扫码首选）：点它
-  /// 返回 [scanInputKeyboardFallback]，调用方开遥控键盘；
-  /// 接收未开启/无局域网地址时它成为首焦，不困在假码前。
-  bool keyboardFallback = false,
 }) async {
   final receiver = RemoteReceiver.instance;
   // 确保局域网服务在跑（尊重设置里手动关闭：关了就不开，
-  // 弹窗里明说改用遥控键盘，不摆假二维码）。
+  // 弹窗里明说去开启接收，不摆假二维码）。
   await receiver.sync(store: store, television: true);
   if (!context.mounted) return null;
   final session = receiver.beginScanInput(
@@ -49,18 +40,13 @@ Future<String?> showScanInputDialog(
   );
   return showDialog<String>(
     context: context,
-    builder: (_) =>
-        _ScanInputDialog(session: session, keyboardFallback: keyboardFallback),
+    builder: (_) => _ScanInputDialog(session: session),
   );
 }
 
 class _ScanInputDialog extends StatefulWidget {
-  const _ScanInputDialog({
-    required this.session,
-    this.keyboardFallback = false,
-  });
+  const _ScanInputDialog({required this.session});
   final ScanInputSession? session;
-  final bool keyboardFallback;
 
   @override
   State<_ScanInputDialog> createState() => _ScanInputDialogState();
@@ -72,11 +58,10 @@ class _ScanInputDialogState extends State<_ScanInputDialog> {
   var _urlIndex = 0;
   var _popped = false;
 
-  /// 动作行显式焦点（309 六键闭环）：刷新/键盘输入/取消
+  /// 动作行显式焦点（309 六键闭环）：刷新/取消
   /// 左右逐格、边缘停住，上键进网卡选择（多地址时）、
   /// 网卡下键回取消，不靠几何猜、不跳出弹窗。
   final _refreshNode = FocusNode(debugLabel: 'scan-refresh');
-  final _keyboardNode = FocusNode(debugLabel: 'scan-keyboard');
   final _cancelNode = FocusNode(debugLabel: 'scan-cancel');
   final _pool = FocusNodePool();
   List<FocusNode> _actionNodes = const [];
@@ -142,7 +127,6 @@ class _ScanInputDialogState extends State<_ScanInputDialog> {
   void dispose() {
     _ticker?.cancel();
     _refreshNode.dispose();
-    _keyboardNode.dispose();
     _cancelNode.dispose();
     _pool.dispose();
     _receiver.removeListener(_onReceiver);
@@ -176,11 +160,7 @@ class _ScanInputDialogState extends State<_ScanInputDialog> {
     _chipNodes = urls.length > 1
         ? [for (var i = 0; i < urls.length; i++) _pool.node('scan-chip|$i')]
         : const [];
-    _actionNodes = [
-      if (canScan) _refreshNode,
-      if (widget.keyboardFallback) _keyboardNode,
-      _cancelNode,
-    ];
+    _actionNodes = [if (canScan) _refreshNode, _cancelNode];
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
@@ -201,7 +181,7 @@ class _ScanInputDialogState extends State<_ScanInputDialog> {
               const SizedBox(height: 16),
               if (session == null || urls.isEmpty)
                 Text(
-                  tr('局域网接收未开启或没有局域网地址，无法扫码。请在「扫码推送」页开启接收，或改用遥控键盘输入'),
+                  tr('局域网接收未开启或没有局域网地址，无法扫码。请确认电视连上 Wi-Fi，并在「扫码推送」页开启接收后重新打开'),
                   textAlign: TextAlign.center,
                   style: TextStyle(color: theme.colorScheme.error),
                 )
@@ -296,29 +276,12 @@ class _ScanInputDialogState extends State<_ScanInputDialog> {
                 label: Text(tr('刷新二维码')),
               ),
             ),
-          if (widget.keyboardFallback)
-            FocusRing(
-              radius: 20,
-              child: OutlinedButton.icon(
-                focusNode: _keyboardNode,
-                // 扫码首选、键盘兜底（309）：扫不了/不想扫
-                // 一键切遥控键盘；扫码不可用时首焦落这里。
-                // 提交中保焦拦动作，不中途抽走在途提交。
-                autofocus: !canScan,
-                onPressed: session != null && session.submitting
-                    ? () {}
-                    : () => Navigator.pop(context, scanInputKeyboardFallback),
-                icon: const Icon(Icons.keyboard_rounded, size: 18),
-                label: Text(tr('键盘输入')),
-              ),
-            ),
           FocusRing(
             radius: 20,
             child: TextButton(
               focusNode: _cancelNode,
-              // 首焦取消防误触刷新作废已扫开的页面（扫码不可用
-              // 且有键盘兜底时首焦给键盘，见上）。
-              autofocus: canScan || !widget.keyboardFallback,
+              // 首焦取消防误触刷新作废已扫开的页面。
+              autofocus: true,
               onPressed: () {
                 // 载入中取消=请求停止并等结果，不假装已取消
                 // 后台继续换接口；停止后结果回弹窗再关。

@@ -2989,7 +2989,7 @@ class _AddressDialogState extends State<_AddressDialog> {
       controller: _controller,
       autofocus: true,
       url: true,
-      // 309 点字段先扫码（下方扫码钮保留），键盘兜底；
+      // 309 TV 点字段只扫码（下方扫码钮保留），无键盘入口；
       // 手机提交回填走确定逻辑直接下一步。
       scanStore: widget.store,
       scanTitle: tr('发送模块地址到糖果'),

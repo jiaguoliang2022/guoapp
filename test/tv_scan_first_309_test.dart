@@ -14,8 +14,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 
-/// 309 路C TV 扫码首选：点长地址先扫码、键盘兜底、键盘
-/// 动作行扫码键、物理键盘直输、取消保留、六键可达。
+/// 309 TV 长地址只扫码（定版删键盘兜底）：点字段只出
+/// 扫码弹窗无键盘入口、取消保留、六键可达；短字段键盘
+/// 与物理直输保留。
 /// 核心机制同小果局域网扫码（手机发送→电视自动回填→
 /// 关弹窗停会话），版式焦点走显式段表六键。
 void main() {
@@ -126,15 +127,15 @@ void main() {
 
     String? focusedLabel() => FocusManager.instance.primaryFocus?.debugLabel;
 
-    testWidgets('点字段先扫码，键盘兜底后物理直输，扫码取消回键盘不丢字', (tester) async {
-      // 接收关闭：扫码弹窗明说不可用、键盘输入首焦，不摆假码。
+    testWidgets('点长地址字段只扫码无键盘入口，取消还焦；短字段键盘保留', (tester) async {
+      // 接收关闭：扫码弹窗明说不可用并引导开启接收，不摆假码、
+      // 无键盘入口（309 定版 TV 长地址只扫码）。
       final store = await openStore({RemoteReceiver.enabledKey: false});
       await RemoteReceiver.instance.stop();
       final controller = TextEditingController();
       final fieldFocus = FocusNode(debugLabel: 'config-field');
       addTearDown(controller.dispose);
       addTearDown(fieldFocus.dispose);
-      String? submitted;
       await pumpForm(
         tester,
         FormTextField(
@@ -146,70 +147,55 @@ void main() {
           scanTitle: '推送影视配置到糖果',
           scanValidate: isValidConfigPushUrl,
           decoration: const InputDecoration(labelText: '配置地址'),
+        ),
+      );
+      await key(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('扫码输入'), findsWidgets, reason: '点输入只出扫码弹窗');
+      expect(find.byType(TvTextKeyboardDialog), findsNothing);
+      expect(find.text('键盘输入'), findsNothing, reason: '删键盘兜底入口');
+      expect(focusedLabel(), 'scan-cancel', reason: '取消首焦');
+      await key(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('扫码输入'), findsNothing);
+      expect(focusedLabel(), 'config-field', reason: '取消还焦字段');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('TV 短字段（账号类）键盘保留且物理直输', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      String? submitted;
+      await pumpForm(
+        tester,
+        FormTextField(
+          controller: controller,
+          autofocus: true,
+          ascii: true,
+          decoration: const InputDecoration(labelText: '账号'),
           onSubmitted: (value) => submitted = value,
         ),
       );
       await key(tester, LogicalKeyboardKey.enter);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('扫码输入'), findsWidgets, reason: '点输入先出扫码弹窗');
-      expect(find.byType(TvTextKeyboardDialog), findsNothing);
-      expect(find.text('键盘输入'), findsOneWidget);
-      expect(focusedLabel(), 'scan-keyboard', reason: '扫码不可用键盘兜底首焦');
-      // 六键：右到取消、左回键盘输入。
-      await key(tester, LogicalKeyboardKey.arrowRight);
-      expect(focusedLabel(), 'scan-cancel');
-      await key(tester, LogicalKeyboardKey.arrowLeft);
-      expect(focusedLabel(), 'scan-keyboard');
-      await key(tester, LogicalKeyboardKey.enter);
-      await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(TvTextKeyboardDialog), findsOneWidget);
-      expect(find.text('扫码输入'), findsOneWidget, reason: '键盘动作行有扫码键');
-      // 物理键盘直输字母数字符号 + 退格改字。
       for (final pressed in [
         LogicalKeyboardKey.keyA,
         LogicalKeyboardKey.keyB,
-        LogicalKeyboardKey.period,
-        LogicalKeyboardKey.keyC,
-        LogicalKeyboardKey.keyO,
-        LogicalKeyboardKey.keyM,
-        LogicalKeyboardKey.slash,
-        LogicalKeyboardKey.keyX,
+        LogicalKeyboardKey.digit1,
+        LogicalKeyboardKey.backspace,
+        LogicalKeyboardKey.digit2,
       ]) {
         await key(tester, pressed);
       }
-      // 物理键盘 Shift+/ 事件自带 character '?'。
-      await tester.sendKeyEvent(LogicalKeyboardKey.slash, character: '?');
-      await tester.pump();
-      await key(tester, LogicalKeyboardKey.keyY);
-      await key(tester, LogicalKeyboardKey.equal);
-      await key(tester, LogicalKeyboardKey.digit1);
-      await key(tester, LogicalKeyboardKey.backspace);
-      await key(tester, LogicalKeyboardKey.digit2);
-      expect(controller.text, 'ab.com/x?y=2', reason: '物理直输实时回写');
-      // 六键到扫码键：首键下 7 行到动作行 https://，右 4 格扫码。
-      expect(focusedLabel(), 'tvkb-https://');
+      expect(controller.text, 'ab2', reason: '物理直输实时回写');
       await keys(tester, LogicalKeyboardKey.arrowDown, 7);
-      await keys(tester, LogicalKeyboardKey.arrowRight, 4);
-      expect(focusedLabel(), 'tvkb-scan');
-      await key(tester, LogicalKeyboardKey.enter);
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('键盘输入'), findsOneWidget, reason: '键盘里转扫码弹窗');
-      // 扫码弹窗取消 → 回键盘，已输入不丢、焦点还回扫码键。
-      await key(tester, LogicalKeyboardKey.arrowRight);
-      expect(focusedLabel(), 'scan-cancel');
-      await key(tester, LogicalKeyboardKey.enter);
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(TvTextKeyboardDialog), findsOneWidget);
-      expect(controller.text, 'ab.com/x?y=2', reason: '取消回键盘已输入不丢');
-      expect(focusedLabel(), 'tvkb-scan');
-      // 右 2 格确定：补协议走原确定逻辑并还焦字段。
-      await keys(tester, LogicalKeyboardKey.arrowRight, 2);
+      expect(focusedLabel(), 'tvkb-space');
+      await keys(tester, LogicalKeyboardKey.arrowRight, 3);
       expect(focusedLabel(), 'tvkb-confirm');
       await key(tester, LogicalKeyboardKey.enter);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(controller.text, 'https://ab.com/x?y=2');
-      expect(submitted, 'https://ab.com/x?y=2');
-      expect(focusedLabel(), 'config-field');
+      expect(submitted, 'ab2');
       debugDefaultTargetPlatformOverride = null;
     });
 
@@ -237,10 +223,9 @@ void main() {
       );
       await key(tester, LogicalKeyboardKey.enter);
       await tester.pump(const Duration(milliseconds: 300));
-      await key(tester, LogicalKeyboardKey.arrowRight); // 键盘输入→取消
-      await key(tester, LogicalKeyboardKey.enter);
-      await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('键盘输入'), findsNothing);
+      await key(tester, LogicalKeyboardKey.enter); // 取消首焦
+      await tester.pump(const Duration(milliseconds: 300));
       expect(controller.text, 'https://example.com/old.json');
       expect(submitted, isFalse);
       expect(focusedLabel(), 'config-field');
@@ -313,9 +298,8 @@ void main() {
       await key(tester, LogicalKeyboardKey.enter);
       await tester.pump(const Duration(milliseconds: 300));
       if (!receiver.running) {
-        // CI 无局域网地址：不摆假码，键盘兜底在即可（同 303 口径）。
-        expect(find.text('键盘输入'), findsOneWidget);
-        await key(tester, LogicalKeyboardKey.arrowRight);
+        // CI 无局域网地址：不摆假码、明说开启接收，无键盘入口。
+        expect(find.text('键盘输入'), findsNothing);
         await key(tester, LogicalKeyboardKey.enter);
         await tester.pump(const Duration(milliseconds: 300));
         debugDefaultTargetPlatformOverride = null;

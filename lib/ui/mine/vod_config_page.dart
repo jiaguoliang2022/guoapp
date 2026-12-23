@@ -1067,11 +1067,13 @@ class _VodConfigPageState extends State<VodConfigPage> {
                   FormTextField(
                     controller: _controller,
                     multiline: true,
-                    // TV 走内置键盘并自动补 https（相对路径/JSON
-                    // 原样保留）；手机多行键盘口径不变。
+                    // 手机/PC 多行键盘粘贴相对路径/JSON 不变；
+                    // TV 只扫码（309 定版删键盘，本地相对路径
+                    // 走热加载扫描），扫码回填直接自动载入。
                     url: true,
-                    // 309 点字段先扫码（下方扫码钮保留自动载入），
-                    // 键盘兜底填相对路径/JSON；扫码回填后点载入。
+                    onSubmitted: (_) {
+                      if (_canManage && !_busy) unawaited(_apply());
+                    },
                     scanStore: _store,
                     scanTitle: tr('推送影视配置到糖果'),
                     scanHint: tr(

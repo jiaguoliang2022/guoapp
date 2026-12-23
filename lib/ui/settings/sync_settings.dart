@@ -447,7 +447,7 @@ class _WebDavConfigViewState extends State<WebDavConfigView>
           controller: _url,
           url: true,
           autofocus: true,
-          // 309 点字段先扫码（上方扫码钮保留），键盘兜底。
+          // 309 TV 点字段只扫码（上方扫码钮保留），无键盘入口。
           scanStore: widget.store,
           scanTitle: tr('发送 WebDAV 地址到糖果'),
           scanHint: tr('粘贴 WebDAV 地址，点发送后填入电视，再填账号密码保存。'),

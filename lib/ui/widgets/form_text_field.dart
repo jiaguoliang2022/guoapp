@@ -62,8 +62,8 @@ class FormTextField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
 
   /// TV 长地址扫码首选（309）：url 字段传了 [scanStore] 后，
-  /// 点输入框先出扫码弹窗（令牌 5 分钟、弹窗内留键盘兜底
-  /// 入口），键盘动作行也带扫码键；手机提交回填走原确定
+  /// 点输入框只出扫码弹窗（令牌 5 分钟、无键盘入口，
+  /// 309 定版）；手机提交回填走原确定
   /// 逻辑（补协议+onChanged+onSubmitted），取消不改原内容。
   /// 不传 = 原键盘直达（扫码推送页自身/账号类等不递归）。
   final LocalStore? scanStore;
@@ -154,6 +154,11 @@ class FormTextField extends StatelessWidget {
                     },
                   )
                 : decoration.suffixIcon,
+            // 紧凑后缀不撑高字段（弹窗 1px 溢出实测）。
+            suffixIconConstraints: const BoxConstraints(
+              minWidth: 36,
+              minHeight: 36,
+            ),
           ),
         );
 }
@@ -229,21 +234,20 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
     _restoreFocus();
   }
 
-  /// 扫码捕获（309）：开扫码弹窗（键盘兜底入口常在），
+  /// 扫码捕获（309）：开扫码弹窗（只扫码、无键盘入口），
   /// 手机提交只捕获文本不直接改字段，成功返回原文、
-  /// 取消/点键盘输入返回哨兵或 null，由调用方决定去向。
+  /// 取消返回 null。
   /// 校验看补协议/清洗后的文本，手机粘 example.com/…
   /// 也能过；不过会话保留，手机改了可重试。
   Future<String?> _scanCapture() async {
     String? captured;
-    final result = await showScanInputDialog(
+    await showScanInputDialog(
       context,
       store: _field.scanStore!,
       title: _field.scanTitle ?? _field.decoration.labelText ?? tr('发送地址到糖果'),
       hint: _field.scanHint ?? tr('粘贴地址，点发送后电视自动填入。仅填入信任的地址。'),
       placeholder:
           _field.scanPlaceholder ?? _field.decoration.hintText ?? 'https://…',
-      keyboardFallback: true,
       validate: (text) {
         final normalized = _normalized(text);
         if (normalized.isEmpty) return false;
@@ -255,7 +259,6 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
         return tr('已填入电视');
       },
     );
-    if (result == scanInputKeyboardFallback) return result;
     return captured;
   }
 
@@ -263,17 +266,13 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
       ? normalizeTvUrlInput(text, multiline: _field.multiline)
       : cleanPastedText(text, multiline: _field.multiline);
 
-  /// 扫码首选（309 定版：能扫码就扫码、尽量少输入）：
-  /// 点长地址输入框先出扫码弹窗，弹窗内「键盘输入」切
-  /// 遥控键盘兜底；手机提交回填走原确定逻辑，取消/返回
-  /// 不改原内容、还焦输入框。
+  /// TV 长地址只扫码（309 定版删键盘兜底）：点输入框只
+  /// 出扫码弹窗，手机提交回填走原确定逻辑自动载入，
+  /// 取消/返回不改原内容、还焦输入框；失败在手机页改了
+  /// 重试、过期点刷新二维码。
   Future<void> _scanFirst() async {
     final scanned = await _scanCapture();
     if (!mounted) return;
-    if (scanned == scanInputKeyboardFallback) {
-      await _fallback();
-      return;
-    }
     if (scanned == null) {
       _restoreFocus(force: true);
       return;
@@ -287,7 +286,7 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
 
   Future<void> _edit() async {
     if (_editing || _opening || !_field.enabled || _field.readOnly) return;
-    // 长地址扫码首选（309）：先扫码、键盘兜底。
+    // TV 长地址只扫码（309 定版），不进键盘。
     if (_field.scanFirst) {
       await _scanFirst();
       return;
@@ -379,14 +378,6 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
       multiline: !_field.obscure && _field.multiline,
       maxLength: _field.maxLength,
       onChanged: _changed,
-      // 键盘动作行扫码键（309）：扫码取消/点键盘输入都回
-      // 键盘且已输入不丢；成功由键盘走原确定逻辑关闭。
-      onScan: _field.scanFirst
-          ? (_) async {
-              final scanned = await _scanCapture();
-              return scanned == scanInputKeyboardFallback ? null : scanned;
-            }
-          : null,
     );
     if (!mounted) return;
     if (result == null) {
@@ -418,11 +409,15 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
               ._styled(context)
               .copyWith(
                 enabled: _field.enabled,
-                // 扫码首选字段带二维码角标，一眼知道点开先扫码。
+                // 只扫码字段带二维码角标，一眼知道点开扫码。
                 suffixIcon:
                     _field.scanFirst && _field.decoration.suffixIcon == null
                     ? const Icon(Icons.qr_code_2_rounded, size: 20)
                     : _field.decoration.suffixIcon,
+                suffixIconConstraints: const BoxConstraints(
+                  minWidth: 36,
+                  minHeight: 36,
+                ),
               ),
           isFocused: _focusNode.hasFocus,
           isEmpty: text.isEmpty,

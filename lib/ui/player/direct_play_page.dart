@@ -157,7 +157,7 @@ class _DirectPlayViewState extends State<DirectPlayView> {
                   FormTextField(
                     controller: _url,
                     url: true,
-                    // 309 点字段先扫码，键盘兜底；手机提交
+                    // 309 TV 点字段只扫码无键盘入口；手机提交
                     // 回填走确定逻辑直接播放。
                     scanStore: widget.store,
                     scanTitle: tr('发送播放网址到糖果'),

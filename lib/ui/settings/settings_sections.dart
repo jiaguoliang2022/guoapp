@@ -2343,7 +2343,7 @@ class _ProxyDialogState extends State<_ProxyDialog> {
         controller: _address,
         autofocus: true,
         url: true,
-        // 309 代理长地址点字段先扫码，键盘兜底；手机提交
+        // 309 TV 代理长地址点字段只扫码；手机提交
         // 回填走确定逻辑直接保存。
         scanStore: widget.store,
         scanTitle: tr('发送代理地址到糖果'),

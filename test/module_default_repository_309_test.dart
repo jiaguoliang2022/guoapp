@@ -27,16 +27,19 @@ void main() {
   Future<LocalStore> pumpModules(
     WidgetTester tester,
     _IndexRepository repository,
-    Map<String, Object> initial,
-  ) async {
-    tester.view.physicalSize = const Size(1280, 720);
+    Map<String, Object> initial, {
+    FormFactor formFactor = FormFactor.television,
+  }) async {
+    tester.view.physicalSize = formFactor == FormFactor.phone
+        ? const Size(412, 915)
+        : const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final store = await openStore(initial);
     await tester.pumpWidget(
       AppScope(
         repository: repository,
-        formFactor: FormFactor.television,
+        formFactor: formFactor,
         child: MaterialApp(home: ModulesPage(store: store)),
       ),
     );
@@ -69,6 +72,31 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     expect(tester.takeException(), isNull);
   });
+
+  // 三端单独可用闭环（309 定版）：默认仓库一键 PC/手机
+  // 同样可达，不靠复制粘贴长地址。
+  for (final formFactor in [FormFactor.window, FormFactor.phone]) {
+    testWidgets('变身未载入仓库：$formFactor 一键默认仓库可达并载入', (tester) async {
+      final repository = _IndexRepository();
+      final store = await pumpModules(tester, repository, {
+        'transformed': true,
+      }, formFactor: formFactor);
+      await tester.tap(find.text('仓库与接口').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('官方仓库'), findsOneWidget);
+      await tester.ensureVisible(find.text('官方仓库'));
+      await tester.pump();
+      await tester.tap(find.text('官方仓库'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(repository.requested, contains(officialModuleIndexUrl));
+      expect(store.preferences.getBool('moduleIndexLoaded'), isTrue);
+      await tester.pump(const Duration(seconds: 5));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('未变身：无仓库与接口页签，一键入口不泄漏', (tester) async {
     final repository = _IndexRepository();
