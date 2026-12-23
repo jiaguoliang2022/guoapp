@@ -54,20 +54,20 @@ import 'storage_view.dart';
 import 'sync_settings.dart';
 
 /// 分组按使用频率分两层（309 Jordan 拍板）：常用组前置
-/// （数据中心/模块/播放/外观/下载/弹幕/用户，扫码推送入口前置不藏深），低频与危险
+/// （播放/外观/模块/数据中心/下载/弹幕/用户），低频与危险
 /// 组（存储/网络与代理/控制/高级/关于）收进「高级设置」
 /// 折叠，默认折叠、展开后逐组可达，搜索与深链直达时自动
 /// 展开，不留死路。枚举顺序即分组列顺序；枚举名保留旧名
 /// （backup 即数据中心），深链与既有引用不断。只留新版界面。
 enum SettingsGroup {
-  // 数据中心（309）：备份导出/恢复、WebDAV 自动同步、
-  // 6 位换机码、扫码推送合成一页一个入口，功能不删只整合。
-  backup('数据中心', Icons.backup_rounded, Color(0xFFBF5AF2)),
   playback('播放', Icons.play_arrow_rounded, Color(0xFFFF375F)),
   appearance('外观', Icons.palette_rounded, Color(0xFFFF9500)),
   // 模块入口常显（307 起进设置侧栏），内容显隐仍按定版：
   // 未开启模块功能时只露已安装，开启方法在组内明示。
   modules('模块', Icons.extension_rounded, Color(0xFF6366F1)),
+  // 数据中心（309）：备份导出/恢复、WebDAV 自动同步、
+  // 6 位换机码、扫码推送合成一页一个入口，功能不删只整合。
+  backup('数据中心', Icons.backup_rounded, Color(0xFFBF5AF2)),
   download('下载', Icons.download_rounded, Color(0xFF0A84FF)),
   danmaku('弹幕', Icons.subtitles_rounded, Color(0xFF64D2FF)),
   users('用户', Icons.manage_accounts_rounded, Color(0xFFFF6482)),
