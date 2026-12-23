@@ -421,7 +421,8 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
     _field.controller.text = result;
     _field.onChanged?.call(result);
     _field.onSubmitted?.call(result);
-    _restoreFocus(force: true);
+    // 提交可能跳下一字段/新页：只在焦点悬空时还回，不抢。
+    _restoreFocus();
   }
 
   Future<void> _edit() async {
@@ -525,7 +526,9 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
       _field.onChanged?.call(result);
       _field.onSubmitted?.call(result);
     }
-    _restoreFocus(force: true);
+    // 确定提交可能跳下一字段（账号→密码）：不强制抢回；
+    // 取消才强制还焦字段。
+    _restoreFocus(force: result == null);
   }
 
   /// TV 长地址手动+扫码（309 定版）：真输入框物理键盘直输/
