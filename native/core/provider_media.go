@@ -294,18 +294,45 @@ func (d *Downloader) GetHuangguoChapters(ctx context.Context, source, sourceID s
 	return drama.DisplayTitle(), chapters, err
 }
 
+// normalizeCoverAddress 311 海报归一化：拆 TVBox @后缀
+// （url@Referer=..@User-Agent=..）、协议相对补 https、
+// 相对地址按站源基址补全。无基址的相对地址原样返回判无效。
+func normalizeCoverAddress(cover, base string) string {
+	cover = strings.TrimSpace(cover)
+	if cover == "" {
+		return cover
+	}
+	// 只拆已知头键后缀，不误伤 x@2x.jpg / token=a@b 合法地址。
+	for _, key := range []string{"@Referer=", "@User-Agent=", "@Cookie=", "@Origin="} {
+		if at := strings.Index(cover, key); at > 0 {
+			cover = cover[:at]
+			break
+		}
+	}
+	if strings.HasPrefix(cover, "//") {
+		cover = "https:" + cover
+	}
+	if parsed, err := url.Parse(cover); err == nil && !parsed.IsAbs() {
+		if baseURL, err := url.Parse(strings.TrimSpace(base)); err == nil && baseURL.IsAbs() {
+			return baseURL.ResolveReference(parsed).String()
+		}
+	}
+	return cover
+}
+
 func (d *Downloader) repairCover(drama LibraryDrama) string {
 	if d == nil {
-		return drama.Cover
+		return normalizeCoverAddress(drama.Cover, "")
 	}
 	for _, source := range []string{drama.Source, SourceFromDramaID(drama.ID)} {
 		if p, ok := d.provider(source); ok {
 			if repairer, ok := providerAs[CoverRepairer](p); ok {
-				return repairer.RepairCover(drama)
+				return normalizeCoverAddress(repairer.RepairCover(drama), d.providerBaseURL(source))
 			}
+			return normalizeCoverAddress(drama.Cover, d.providerBaseURL(source))
 		}
 	}
-	return drama.Cover
+	return normalizeCoverAddress(drama.Cover, "")
 }
 
 func (d *Downloader) mediaAuthorizer(address *url.URL) MediaAuthorizer {

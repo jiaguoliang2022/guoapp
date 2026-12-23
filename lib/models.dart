@@ -122,7 +122,17 @@ class SourceSite {
   }
 
   static void arrange(Iterable<String> order) {
-    _order = List.unmodifiable(order);
+    final next = List<String>.unmodifiable(order);
+    // 311: 顺序未变不重排，避免每次保存设置都生成新列表
+    // 触发全 App 重建（模块开关卡死感根因）。
+    if (next.length == _order.length &&
+        List.generate(
+          next.length,
+          (i) => next[i] == _order[i],
+        ).every((same) => same)) {
+      return;
+    }
+    _order = next;
     _arrange();
   }
 
@@ -136,10 +146,18 @@ class SourceSite {
     int rank(SourceSite site) =>
         orderIndex[site.id] ?? _order.length + (installedIndex[site] ?? 0);
 
-    _all = List.unmodifiable(
-      [..._installed]..sort((a, b) => rank(a).compareTo(rank(b))),
-    );
-    _available = List.unmodifiable(_all.where((site) => site.available));
+    final sorted = [..._installed]..sort((a, b) => rank(a).compareTo(rank(b)));
+    bool sameSites(List<SourceSite> a, List<SourceSite> b) =>
+        a.length == b.length &&
+        List.generate(
+          a.length,
+          (i) => identical(a[i], b[i]),
+        ).every((same) => same);
+    if (!sameSites(sorted, _all)) _all = List.unmodifiable(sorted);
+    final available = _all.where((site) => site.available).toList();
+    if (!sameSites(available, _available)) {
+      _available = List.unmodifiable(available);
+    }
     _byId = {for (final site in _all) site.id: site};
     _availableIds = {for (final site in _available) site.id};
   }

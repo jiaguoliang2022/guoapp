@@ -235,7 +235,7 @@ class LocalStore extends ChangeNotifier {
     sideBarExpanded,
     pcLegacyLayout,
     source,
-    SourceSite.values,
+    Object.hashAll(SourceSite.values.map((site) => site.id)),
   );
 
   Future<void> _initialize() async {
@@ -618,8 +618,15 @@ class LocalStore extends ChangeNotifier {
     _invalidateCaches();
   }
 
-  void _notify() {
-    _invalidateCaches();
+  void _notify({bool clearLibrary = true}) {
+    // 311: 设置类变更不清历史/收藏缓存，只清站源缓存，
+    // 避免每次拨开关全页重算。
+    if (clearLibrary) {
+      _invalidateCaches();
+    } else {
+      _cachedSources = null;
+      _cachedSourceValues = null;
+    }
     if (_disposed) return;
     final nextConfig = _appConfigSignature();
     final configChanged = nextConfig != _appConfigKey;
@@ -1327,10 +1334,18 @@ class LocalStore extends ChangeNotifier {
   }
 
   Future<void> _saveSettings(Map<String, Object?> settings) async {
+    final previousOrder = sourceOrder;
     await _write(_settingsFile, settings);
     _settings = settings;
-    SourceSite.arrange(sourceOrder);
-    _notify();
+    final nextOrder = sourceOrder;
+    if (nextOrder.length != previousOrder.length ||
+        !List.generate(
+          nextOrder.length,
+          (i) => nextOrder[i] == previousOrder[i],
+        ).every((same) => same)) {
+      SourceSite.arrange(nextOrder);
+    }
+    _notify(clearLibrary: false);
   }
 
   Future<void> _setting(String key, Object value) =>

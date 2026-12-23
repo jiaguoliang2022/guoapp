@@ -261,6 +261,12 @@ func NativeNormalize(drama Drama) LibraryDrama {
 			cover = candidate
 			break
 		}
+		// 311 相对海报先保留，repairCover 按站源基址补全，
+		// 入口清零则归一化够不着。
+		if cover == "" && candidate != "" && !strings.Contains(candidate, "://") &&
+			!strings.HasPrefix(candidate, "data:") {
+			cover = candidate
+		}
 	}
 	episodes := 0
 	for _, value := range []any{drama.TotalEpisode, drama.TotalEpisodeSnake, drama.EpisodeCount, drama.EpisodeCountSnake, drama.ChapterCount, drama.ChapterCountSnake, drama.Total, drama.Episodes} {

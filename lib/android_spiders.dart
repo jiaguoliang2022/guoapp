@@ -534,6 +534,28 @@ Object? resolveSpiderExtRelative(Object? ext, Uri base) {
 
 String _text(Object? value) => value == null ? '' : '$value';
 
+/// 311 海报归一化：拆 TVBox @后缀、协议相对补 https；
+/// 相对地址在 coverBytes 按站源基址补全。
+String normalizeCoverUrl(String cover, {String base = ''}) {
+  var value = cover.trim();
+  for (final key in ['@Referer=', '@User-Agent=', '@Cookie=', '@Origin=']) {
+    final at = value.indexOf(key);
+    if (at > 0) {
+      value = value.substring(0, at);
+      break;
+    }
+  }
+  if (value.startsWith('//')) value = 'https:$value';
+  final parsed = Uri.tryParse(value);
+  if (parsed != null && !parsed.hasScheme && base.isNotEmpty) {
+    final baseUri = Uri.tryParse(base);
+    if (baseUri != null && baseUri.hasScheme) {
+      return baseUri.resolveUri(parsed).toString();
+    }
+  }
+  return value;
+}
+
 String _stripHtml(String text) =>
     text.replaceAll(RegExp(r'<[^>]*>'), '').trim();
 
@@ -547,7 +569,9 @@ Drama spiderDrama(String source, Map<String, dynamic> vod) {
     source: source,
     sourceId: sourceId,
     title: _stripHtml(_text(vod['vod_name'] ?? vod['name'] ?? vod['title'])),
-    cover: _text(vod['vod_pic'] ?? vod['pic'] ?? vod['cover']),
+    cover: normalizeCoverUrl(
+      _text(vod['vod_pic'] ?? vod['pic'] ?? vod['cover']),
+    ),
     badge: _text(vod['vod_remarks']),
     category: _text(vod['vod_class']).isNotEmpty
         ? _text(vod['vod_class'])
@@ -2168,17 +2192,21 @@ class AndroidSpiderService {
 
   /// 封面直链下载（限大小）；非 http(s) 封面直接报错。
   Future<List<int>> coverBytes(Drama drama) async {
-    siteForSource(drama.source);
-    if (isRemovedLocalProxyAddress(drama.cover)) {
+    final site = siteForSource(drama.source);
+    final cover = normalizeCoverUrl(
+      drama.cover,
+      base: site.configUrl.isNotEmpty ? site.configUrl : site.api,
+    );
+    if (isRemovedLocalProxyAddress(cover)) {
       throw AndroidSpiderFailure(tr('海报暂不可用'));
     }
-    final uri = Uri.tryParse(drama.cover);
+    final uri = Uri.tryParse(cover);
     if (uri == null ||
         (uri.scheme != 'http' && uri.scheme != 'https') ||
         uri.host.isEmpty) {
       throw AndroidSpiderFailure(tr('海报暂不可用'));
     }
-    return _fetch(drama.cover, androidSpiderCoverMaxBytes);
+    return _fetch(cover, androidSpiderCoverMaxBytes);
   }
 
   /// 刷新全部已装安卓爬虫：重拉订阅配置更新 ext/api 并

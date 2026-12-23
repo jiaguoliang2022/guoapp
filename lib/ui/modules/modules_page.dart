@@ -106,6 +106,7 @@ class _ModulesPageState extends State<ModulesPage>
   String? _indexLoadedUrl;
   String? _indexError;
   bool _busy = false;
+  final _pendingSwitches = <String, bool>{};
 
   /// 默认仓库一键载入中（310）：地址落盘后 _indexUrl 立即
   /// 非空、合并页中段切目录，正聚焦的一键钮会被拆掉焦；
@@ -1254,7 +1255,7 @@ class _ModulesPageState extends State<ModulesPage>
                 '内置红果站源，不能删除。模块功能未开启，所以这里只有红果：在设置「关于」页连点版本号 7 次开启并重启后，出现运行时/仓库与接口/热加载，可安装其他站源模块。',
               ),
       ),
-      if (_store.transformed && installed.isNotEmpty)
+      if (installed.isNotEmpty)
         SettingsCard(
           children: [
             SettingsTile(
@@ -1262,20 +1263,23 @@ class _ModulesPageState extends State<ModulesPage>
               busy: _busy,
               icon: Icons.archive_rounded,
               title: tr('一键导出全部'),
-              subtitle: tr('已安装 {0} 个模块打成一个整包，落热加载目录，重装换机自动恢复', [
+              subtitle: tr('含内置红果本地兜底：已安装 {0} 个模块打成整包落热加载目录，上游坏时热加载导入恢复', [
                 installed.length,
               ]),
               enabled: canManage,
               onTap: canManage ? () => _exportInstalled(installed) : null,
             ),
-            SettingsTile(
-              busy: _busy,
-              icon: Icons.delete_sweep_rounded,
-              title: tr('一键卸载全部'),
-              subtitle: tr('卸载全部已安装模块（内置红果保留），追剧、历史、收藏与下载记录保留'),
-              enabled: canManage,
-              onTap: canManage ? () => _uninstallAllInstalled(installed) : null,
-            ),
+            if (_store.transformed)
+              SettingsTile(
+                busy: _busy,
+                icon: Icons.delete_sweep_rounded,
+                title: tr('一键卸载全部'),
+                subtitle: tr('卸载全部已安装模块（内置红果保留），追剧、历史、收藏与下载记录保留'),
+                enabled: canManage,
+                onTap: canManage
+                    ? () => _uninstallAllInstalled(installed)
+                    : null,
+              ),
           ],
         ),
       if (_error case final error?)
@@ -1310,7 +1314,8 @@ class _ModulesPageState extends State<ModulesPage>
     required List<SourceModule> ordered,
   }) {
     final (icon, iconColor) = _moduleIcon(module, module.name);
-    final enabled = _store.sourceEnabled(module.id);
+    final enabled =
+        _pendingSwitches[module.id] ?? _store.sourceEnabled(module.id);
     return _ModuleCard(
       // 排序/启禁后列表重排，key 让焦点与控件跟着模块走，不串行。
       key: ValueKey('installed-${module.id}'),
@@ -1393,15 +1398,24 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
-  Future<void> _toggleInstalled(SourceModule module, bool value) {
+  Future<void> _toggleInstalled(SourceModule module, bool value) async {
     final repository = _repository;
-    return saveSetting(context, () async {
-      await _store.setSourceEnabled(module.id, value);
-      if (!value && repository.supportsDownloads) {
-        await repository.controlDownloads('pauseSource', id: module.id);
-      }
-      if (mounted) setState(() {});
-    });
+    // 311 乐观更新：拇指立刻动，落盘失败回滚；暂停下载后台走不阻塞。
+    setState(() => _pendingSwitches[module.id] = value);
+    try {
+      await saveSetting(context, () async {
+        await _store.setSourceEnabled(module.id, value);
+      });
+    } finally {
+      if (mounted) setState(() => _pendingSwitches.remove(module.id));
+    }
+    if (!value && repository.supportsDownloads) {
+      unawaited(
+        repository
+            .controlDownloads('pauseSource', id: module.id)
+            .catchError((_) {}),
+      );
+    }
   }
 
   Future<void> _uninstallInstalled(

@@ -884,12 +884,42 @@ func (cache *nativeCoverCache) fetch(key, source string, drama LibraryDrama, ref
 }
 
 func (cache *nativeCoverCache) download(ctx context.Context, source, address, referer string) ([]byte, error) {
+	// 311 Referer 三级重试：站源 Referer → 图片源站 → 无 Referer，
+	// 防盗链站常只认其中一种；成功即停。
+	tiers := []string{}
+	if strings.HasPrefix(referer, "http://") || strings.HasPrefix(referer, "https://") {
+		tiers = append(tiers, referer)
+	}
+	if parsed, err := url.Parse(address); err == nil && parsed.Host != "" {
+		origin := parsed.Scheme + "://" + parsed.Host + "/"
+		if origin != referer {
+			tiers = append(tiers, origin)
+		}
+	}
+	tiers = append(tiers, "")
+	var lastErr error
+	for _, tier := range tiers {
+		data, err := cache.downloadWithReferer(ctx, source, address, tier)
+		if err == nil {
+			return data, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, lastErr
+}
+
+func (cache *nativeCoverCache) downloadWithReferer(ctx context.Context, source, address, referer string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(context.WithValue(ctx, nativeCoverNetworkKey{}, true), http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("User-Agent", UserAgent)
-	request.Header.Set("Referer", referer)
+	if referer != "" {
+		request.Header.Set("Referer", referer)
+	}
 	request.Header.Set("Accept", "image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5")
 	request.Header.Set("Sec-Fetch-Mode", "no-cors")
 	request.Header.Set("Sec-Fetch-Dest", "image")
@@ -898,7 +928,9 @@ func (cache *nativeCoverCache) download(ctx context.Context, source, address, re
 		if len(via) >= 5 || !ValidNativeCoverURL(request.URL) {
 			return errors.New("海报重定向地址无效")
 		}
-		request.Header.Set("Referer", referer)
+		if referer != "" {
+			request.Header.Set("Referer", referer)
+		}
 		return nil
 	}
 	response, err := client.Do(request)

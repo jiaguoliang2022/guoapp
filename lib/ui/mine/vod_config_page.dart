@@ -83,6 +83,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
   LocalResourceScan? _localScan;
   String _error = '';
   var _busy = false;
+  final _pendingSwitches = <String, bool>{};
   var _installing = false;
   var _cancelRequested = false;
   // 当前 busy 是否可停（302 F）：载入接口/本地扫描可停，
@@ -207,15 +208,23 @@ class _VodConfigPageState extends State<VodConfigPage> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _toggle(String siteId, bool value) {
+  Future<void> _toggle(String siteId, bool value) async {
     final repository = _repository;
-    return saveSetting(context, () async {
-      await _store.setSourceEnabled(siteId, value);
-      if (!value && repository.supportsDownloads) {
-        await repository.controlDownloads('pauseSource', id: siteId);
-      }
-      if (mounted) setState(() {});
-    });
+    setState(() => _pendingSwitches[siteId] = value);
+    try {
+      await saveSetting(context, () async {
+        await _store.setSourceEnabled(siteId, value);
+      });
+    } finally {
+      if (mounted) setState(() => _pendingSwitches.remove(siteId));
+    }
+    if (!value && repository.supportsDownloads) {
+      unawaited(
+        repository
+            .controlDownloads('pauseSource', id: siteId)
+            .catchError((_) {}),
+      );
+    }
   }
 
   /// 载入接口：装新接口全部可运行站点，移除旧接口的站点。
@@ -834,7 +843,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
         break;
       }
     }
-    final enabled = _store.sourceEnabled(siteId);
+    final enabled = _pendingSwitches[siteId] ?? _store.sourceEnabled(siteId);
     return SettingsTile(
       key: ValueKey('local-site-${site.key}'),
       focusNode: _localFocus.nodeFor(site.key),
@@ -959,7 +968,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
 
   Widget _siteRow(SourceModule site) {
     final (icon, color) = _siteIcon(site);
-    final enabled = _store.sourceEnabled(site.id);
+    final enabled = _pendingSwitches[site.id] ?? _store.sourceEnabled(site.id);
     // 整行可点/可聚焦（TV 遥控与触控都一样），不只开关一小块；
     // 校验失败的站点更要能禁止，不能把开关灰掉。
     return SwitchTile(
