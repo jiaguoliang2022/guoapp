@@ -1,12 +1,14 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../app_scope.dart';
 import '../theme/app_skin.dart';
 import '../v3/v3_tokens.dart';
 import 'bar_button.dart';
+import 'explicit_zone_focus.dart';
 import 'focus_ring.dart';
 import 'group_card.dart';
 import 'pill_button.dart';
@@ -206,6 +208,208 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
   ScrollController? _gridScroll;
   String? _scrollGroup;
 
+  /// 四签显式段（310）：签/格/动作行全登记稳定节点，
+  /// 方向键只按段表走——网格首行上键落当前签（几何遍历
+  /// 按列落错签、签拉不到，真机报）、签左右逐签边缘停、
+  /// 签下键回网格、OK 切组不抢焦（格子 autofocus 只在
+  /// 首开生效，切组后焦点留在签上）。
+  final _pool = FocusNodePool();
+  var _switchedGroup = false;
+  List<String?> _tabGroups = const [];
+  List<ChoiceOption<T>> _visibleOptions = const [];
+
+  FocusNode _tabNode(String? group) =>
+      _pool.node('choice-group|${group ?? '全部'}');
+  FocusNode _cellNode(String? group, int index) =>
+      _pool.node('choice-cell|${group ?? '全部'}|$index');
+  FocusNode _actionNode(int index) => _pool.node('choice-action|$index');
+
+  int get _actionCount =>
+      (widget.action != null ? 1 : 0) + widget.actions.length;
+
+  void _focusCell(int index, {int attempt = 0}) {
+    if (index < 0 || index >= _visibleOptions.length) return;
+    final node = _cellNode(_group, index);
+    if (focusNodeAttached(node) && node.canRequestFocus) {
+      node.requestFocus();
+      return;
+    }
+    // 目标格屏外未构建：先按行预滚再下一帧落焦，有界重试。
+    final scroll = _gridScroll;
+    if (scroll != null && scroll.hasClients) {
+      final spacing = widget.form == FormFactor.television
+          ? V3.chipGapTv
+          : V3.chipGap;
+      final row = index ~/ widget.columns;
+      final offset = (row * (_extent + spacing)).clamp(
+        0.0,
+        scroll.position.maxScrollExtent,
+      );
+      scroll.jumpTo(offset);
+    }
+    if (attempt >= 4) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusCell(index, attempt: attempt + 1);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Rect? _nodeRect(FocusNode node) {
+    final context = node.context;
+    if (context == null || !context.mounted) return null;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  /// 头部区（配置地址字段/二维码钮/历史 chip）下键落当前
+  /// 签：头部与签之间还有可聚焦行（历史 chip）时先几何
+  /// 落那行，下一键再落当前签，不跳行也不落错签。
+  bool _headerDownToCurrentTab(FocusNode primary) {
+    if (_tabGroups.isEmpty || widget.header == null) return false;
+    final tabNode = _tabNode(_group);
+    final tabRect = _nodeRect(tabNode);
+    final primaryRect = _nodeRect(primary);
+    if (tabRect == null || primaryRect == null) return false;
+    if (primaryRect.bottom > tabRect.top + 4) return false;
+    final known = <FocusNode>{
+      for (final group in _tabGroups) _tabNode(group),
+      for (var i = 0; i < _visibleOptions.length; i++) _cellNode(_group, i),
+      for (var i = 0; i < _actionCount; i++) _actionNode(i),
+    };
+    final panelBox = context.findRenderObject();
+    final panelRect = panelBox is RenderBox && panelBox.hasSize
+        ? panelBox.localToGlobal(Offset.zero) & panelBox.size
+        : null;
+    for (final node in FocusManager.instance.rootScope.descendants) {
+      if (known.contains(node) ||
+          node is FocusScopeNode ||
+          !node.canRequestFocus ||
+          node.skipTraversal) {
+        continue;
+      }
+      final rect = _nodeRect(node);
+      if (rect == null || rect.isEmpty) continue;
+      if (panelRect != null && !panelRect.contains(rect.center)) continue;
+      final route = ModalRoute.of(node.context!);
+      if (route != null && !route.isCurrent) continue;
+      if (rect.top >= primaryRect.bottom - 4 &&
+          rect.bottom <= tabRect.top + 4) {
+        return false;
+      }
+    }
+    tabNode.requestFocus();
+    return true;
+  }
+
+  KeyEventResult _onPanelKey(KeyEvent event) {
+    if (widget.form != FormFactor.television || event is KeyUpEvent) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isShiftPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final direction = arrowDirectionOf(event);
+    if (direction == null) return KeyEventResult.ignored;
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null || primary is FocusScopeNode) {
+      return KeyEventResult.ignored;
+    }
+    // 分类签段：左右逐签边缘停、下回网格（选中格/首格，
+    // 空组落动作行）、上进头部（无头部停住不跳标题）。
+    final tabIndex = _tabGroups.indexWhere(
+      (group) => _tabNode(group) == primary,
+    );
+    if (tabIndex >= 0) {
+      switch (direction) {
+        case TraversalDirection.left:
+          if (tabIndex > 0) _tabNode(_tabGroups[tabIndex - 1]).requestFocus();
+        case TraversalDirection.right:
+          if (tabIndex + 1 < _tabGroups.length) {
+            _tabNode(_tabGroups[tabIndex + 1]).requestFocus();
+          }
+        case TraversalDirection.down:
+          if (_visibleOptions.isNotEmpty) {
+            final selectedAt = _visibleOptions.indexWhere(
+              (option) => option.value == widget.selected,
+            );
+            _focusCell(selectedAt >= 0 ? selectedAt : 0);
+          } else if (_actionCount > 0) {
+            _actionNode(0).requestFocus();
+          }
+        case TraversalDirection.up:
+          if (widget.header != null) return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+    // 网格段：左右逐格、上下逐行；首行上键落当前签，
+    // 末行下键落动作行/停住，不几何斜跳。
+    var cellIndex = -1;
+    for (var i = 0; i < _visibleOptions.length; i++) {
+      if (_cellNode(_group, i) == primary) {
+        cellIndex = i;
+        break;
+      }
+    }
+    if (cellIndex >= 0) {
+      final columns = widget.columns;
+      switch (direction) {
+        case TraversalDirection.left:
+          if (cellIndex > 0) _focusCell(cellIndex - 1);
+        case TraversalDirection.right:
+          if (cellIndex + 1 < _visibleOptions.length) {
+            _focusCell(cellIndex + 1);
+          }
+        case TraversalDirection.up:
+          if (cellIndex >= columns) {
+            _focusCell(cellIndex - columns);
+          } else if (_tabGroups.isNotEmpty) {
+            _tabNode(_group).requestFocus();
+          } else if (widget.header != null) {
+            return KeyEventResult.ignored;
+          }
+        case TraversalDirection.down:
+          if (cellIndex + columns < _visibleOptions.length) {
+            _focusCell(cellIndex + columns);
+          } else if (_actionCount > 0) {
+            _actionNode(0).requestFocus();
+          }
+      }
+      return KeyEventResult.handled;
+    }
+    // 动作行段：左右逐个、上回网格末格/当前签、下停住。
+    for (var i = 0; i < _actionCount; i++) {
+      if (_actionNode(i) != primary) continue;
+      switch (direction) {
+        case TraversalDirection.left:
+          if (i > 0) _actionNode(i - 1).requestFocus();
+        case TraversalDirection.right:
+          if (i + 1 < _actionCount) _actionNode(i + 1).requestFocus();
+        case TraversalDirection.up:
+          if (_visibleOptions.isNotEmpty) {
+            _focusCell(_visibleOptions.length - 1);
+          } else if (_tabGroups.isNotEmpty) {
+            _tabNode(_group).requestFocus();
+          } else if (widget.header != null) {
+            return KeyEventResult.ignored;
+          }
+        case TraversalDirection.down:
+          break;
+      }
+      return KeyEventResult.handled;
+    }
+    // 头部区下键落当前签（见 _headerDownToCurrentTab）。
+    if (direction == TraversalDirection.down &&
+        _headerDownToCurrentTab(primary)) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   double get _extent => switch ((widget.form, widget.twoLine)) {
     (FormFactor.phone, false) => 36.0,
     (FormFactor.phone, true) => 50.0,
@@ -256,6 +460,7 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
   @override
   void dispose() {
     _gridScroll?.dispose();
+    _pool.dispose();
     super.dispose();
   }
 
@@ -278,9 +483,14 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
             for (final option in widget.options)
               if (option.group == _group) option,
           ];
+    // 显式段表登记（310）：签行显形时才有签段。
+    _tabGroups = groups.length > 1 || widget.fixedGroups.isNotEmpty
+        ? [if (widget.showAllGroup) null, ...groups]
+        : const [];
+    _visibleOptions = options;
     // 切分类后旧偏移对新组无意义：换 controller 按新组选中
-    // 项预滚，并靠 autofocus 重触发落到选中/首项（此前切组
-    // 后新组首项 autofocus 不重触发、焦点悬空）。
+    // 项预滚；焦点留在签上不抢焦（310），下键回网格时
+    // 按选中/首格落焦并预滚到该行。
     if (_scrollGroup != _group || _gridScroll == null) {
       _scrollGroup = _group;
       _gridScroll?.dispose();
@@ -321,174 +531,194 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
           ),
       ],
     );
-    return Padding(
-      padding: switch (form) {
-        FormFactor.phone => const EdgeInsets.fromLTRB(16, 0, 4, 20),
-        FormFactor.pad ||
-        FormFactor.window => const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        FormFactor.television => const EdgeInsets.fromLTRB(32, 36, 48, 32),
-      },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          header,
-          if (widget.header != null) ...[
-            SizedBox(height: television ? 16 : 10),
-            Padding(
-              padding: EdgeInsets.only(
-                right: form == FormFactor.phone ? 12 : 0,
-              ),
-              child: widget.header!,
-            ),
-          ],
-          if (groups.length > 1 || widget.fixedGroups.isNotEmpty) ...[
-            SizedBox(height: television ? 16 : 10),
-            // 分类标签一行横排等宽（模块/Python/JS/在线），
-            // 不竖排：PillButton 容器会撑满 Wrap 整行导致逐个换行。
-            Padding(
-              padding: EdgeInsets.only(
-                right: form == FormFactor.phone ? 12 : 0,
-              ),
-              child: Row(
-                spacing: V3.chipGap,
-                children: [
-                  for (final group in [
-                    if (widget.showAllGroup) null,
-                    ...groups,
-                  ])
-                    Expanded(
-                      child: FocusRing(
-                        radius: 999,
-                        child: PillButton(
-                          label: group ?? tr('全部'),
-                          style: _group == group
-                              ? PillStyle.primary
-                              : PillStyle.secondary,
-                          dense: true,
-                          expand: true,
-                          // 空签无格子可落：遥控形态首焦落
-                          // 当前分类签，左右换签有出口；
-                          // 手机/PC 不抢焦。
-                          autofocus:
-                              options.isEmpty &&
-                              _group == group &&
-                              form != FormFactor.phone &&
-                              form != FormFactor.window,
-                          onPressed: () => setState(() => _group = group),
+    return FocusSectionMarker(
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (_, event) => _onPanelKey(event),
+        child: Padding(
+          padding: switch (form) {
+            FormFactor.phone => const EdgeInsets.fromLTRB(16, 0, 4, 20),
+            FormFactor.pad ||
+            FormFactor.window => const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            FormFactor.television => const EdgeInsets.fromLTRB(32, 36, 48, 32),
+          },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              header,
+              if (widget.header != null) ...[
+                SizedBox(height: television ? 16 : 10),
+                Padding(
+                  padding: EdgeInsets.only(
+                    right: form == FormFactor.phone ? 12 : 0,
+                  ),
+                  child: widget.header!,
+                ),
+              ],
+              if (groups.length > 1 || widget.fixedGroups.isNotEmpty) ...[
+                SizedBox(height: television ? 16 : 10),
+                // 分类标签一行横排等宽（模块/Python/JS/在线），
+                // 不竖排：PillButton 容器会撑满 Wrap 整行导致逐个换行。
+                Padding(
+                  padding: EdgeInsets.only(
+                    right: form == FormFactor.phone ? 12 : 0,
+                  ),
+                  child: Row(
+                    spacing: V3.chipGap,
+                    children: [
+                      for (final group in [
+                        if (widget.showAllGroup) null,
+                        ...groups,
+                      ])
+                        Expanded(
+                          child: FocusRing(
+                            radius: 999,
+                            child: PillButton(
+                              label: group ?? tr('全部'),
+                              style: _group == group
+                                  ? PillStyle.primary
+                                  : PillStyle.secondary,
+                              dense: true,
+                              expand: true,
+                              focusNode: _tabNode(group),
+                              // 空签无格子可落：遥控形态首焦落
+                              // 当前分类签，左右换签有出口；
+                              // 手机/PC 不抢焦。切组后不靠
+                              // autofocus 抢焦（310）。
+                              autofocus:
+                                  !_switchedGroup &&
+                                  options.isEmpty &&
+                                  _group == group &&
+                                  form != FormFactor.phone &&
+                                  form != FormFactor.window,
+                              onPressed: () => setState(() {
+                                _group = group;
+                                _switchedGroup = true;
+                              }),
+                            ),
+                          ),
                         ),
-                      ),
+                    ],
+                  ),
+                ),
+              ],
+              SizedBox(height: television ? 20 : 12),
+              // 定高滚动：不用 shrinkWrap 全量建格，站源多时只建可见格。
+              SizedBox(
+                height: () {
+                  final extent = switch ((form, twoLine)) {
+                    (FormFactor.phone, false) => 36.0,
+                    (FormFactor.phone, true) => 50.0,
+                    (FormFactor.pad || FormFactor.window, false) => 34.0,
+                    (FormFactor.pad || FormFactor.window, true) => 48.0,
+                    (FormFactor.television, false) => 42.0,
+                    (FormFactor.television, true) => 56.0,
+                  };
+                  final rows = (options.length + columns - 1) ~/ columns;
+                  final full =
+                      rows * extent +
+                      (rows > 0 ? (rows - 1) * spacing : 0) +
+                      (television ? 24 : 12);
+                  // TV 720p 弹窗全高：标题/输入行/分类签/动作行
+                  // 约占 360，网格定高须按屏高收（此前固定 560
+                  // 在 720p 溢出 162px，站源弹窗真机矮屏同病）。
+                  final cap = television
+                      ? (MediaQuery.sizeOf(context).height -
+                                (widget.header != null ? 500 : 360))
+                            .clamp(120.0, 560.0)
+                      : 420.0;
+                  return full.clamp(0.0, cap);
+                }(),
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    right: form == FormFactor.phone ? 12 : 0,
+                  ),
+                  child: GridView.builder(
+                    key: ValueKey(_group),
+                    controller: _gridScroll,
+                    padding: EdgeInsets.all(television ? 12 : 6),
+                    itemCount: options.length,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      mainAxisSpacing: spacing,
+                      crossAxisSpacing: spacing,
+                      mainAxisExtent: switch ((form, twoLine)) {
+                        (FormFactor.phone, false) => 36,
+                        (FormFactor.phone, true) => 50,
+                        (FormFactor.pad || FormFactor.window, false) => 34,
+                        (FormFactor.pad || FormFactor.window, true) => 48,
+                        (FormFactor.television, false) => 42,
+                        (FormFactor.television, true) => 56,
+                      },
                     ),
-                ],
-              ),
-            ),
-          ],
-          SizedBox(height: television ? 20 : 12),
-          // 定高滚动：不用 shrinkWrap 全量建格，站源多时只建可见格。
-          SizedBox(
-            height: () {
-              final extent = switch ((form, twoLine)) {
-                (FormFactor.phone, false) => 36.0,
-                (FormFactor.phone, true) => 50.0,
-                (FormFactor.pad || FormFactor.window, false) => 34.0,
-                (FormFactor.pad || FormFactor.window, true) => 48.0,
-                (FormFactor.television, false) => 42.0,
-                (FormFactor.television, true) => 56.0,
-              };
-              final rows = (options.length + columns - 1) ~/ columns;
-              final full =
-                  rows * extent +
-                  (rows > 0 ? (rows - 1) * spacing : 0) +
-                  (television ? 24 : 12);
-              // TV 720p 弹窗全高：标题/输入行/分类签/动作行
-              // 约占 360，网格定高须按屏高收（此前固定 560
-              // 在 720p 溢出 162px，站源弹窗真机矮屏同病）。
-              final cap = television
-                  ? (MediaQuery.sizeOf(context).height -
-                            (widget.header != null ? 500 : 360))
-                        .clamp(120.0, 560.0)
-                  : 420.0;
-              return full.clamp(0.0, cap);
-            }(),
-            child: Padding(
-              padding: EdgeInsets.only(
-                right: form == FormFactor.phone ? 12 : 0,
-              ),
-              child: GridView.builder(
-                key: ValueKey(_group),
-                controller: _gridScroll,
-                padding: EdgeInsets.all(television ? 12 : 6),
-                itemCount: options.length,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
-                  mainAxisSpacing: spacing,
-                  crossAxisSpacing: spacing,
-                  mainAxisExtent: switch ((form, twoLine)) {
-                    (FormFactor.phone, false) => 36,
-                    (FormFactor.phone, true) => 50,
-                    (FormFactor.pad || FormFactor.window, false) => 34,
-                    (FormFactor.pad || FormFactor.window, true) => 48,
-                    (FormFactor.television, false) => 42,
-                    (FormFactor.television, true) => 56,
-                  },
-                ),
-                itemBuilder: (context, index) => _ChoiceCell<T>(
-                  option: options[index],
-                  selected: options[index].value == selected,
-                  autofocus:
-                      options[index].value == selected ||
-                      (index == 0 && !options.any((o) => o.value == selected)),
-                  form: form,
+                    itemBuilder: (context, index) => _ChoiceCell<T>(
+                      option: options[index],
+                      selected: options[index].value == selected,
+                      focusNode: _cellNode(_group, index),
+                      // autofocus 只首开落选中/首格；OK 切组后
+                      // 焦点留在签上，下键才回网格（310，此前
+                      // 切组格子 autofocus 抢焦、签拉不回）。
+                      autofocus:
+                          !_switchedGroup &&
+                          (options[index].value == selected ||
+                              (index == 0 &&
+                                  !options.any((o) => o.value == selected))),
+                      form: form,
+                    ),
+                  ),
                 ),
               ),
-            ),
+              if (options.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 18),
+                  child: Text(
+                    tr('这个分类里还没有站源'),
+                    style: text.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              if (action != null || widget.actions.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Wrap(
+                    spacing: V3.chipGap,
+                    runSpacing: V3.chipGap,
+                    children: [
+                      for (final (index, entry) in [
+                        ?action,
+                        ...widget.actions,
+                      ].indexed)
+                        FocusRing(
+                          radius: 999,
+                          child: PillButton(
+                            label: entry.label,
+                            icon: entry.icon,
+                            style: PillStyle.secondary,
+                            dense: true,
+                            focusNode: _actionNode(index),
+                            // 全空且无分类签时首焦落第一个动作
+                            // （打开模块），不悬空。
+                            autofocus:
+                                options.isEmpty &&
+                                groups.isEmpty &&
+                                index == 0 &&
+                                form != FormFactor.phone &&
+                                form != FormFactor.window,
+                            onPressed: () {
+                              Navigator.pop(context);
+                              entry.onPressed();
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
           ),
-          if (options.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 18),
-              child: Text(
-                tr('这个分类里还没有站源'),
-                style: text.bodyMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ),
-          if (action != null || widget.actions.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(
-                spacing: V3.chipGap,
-                runSpacing: V3.chipGap,
-                children: [
-                  for (final (index, entry) in [
-                    ?action,
-                    ...widget.actions,
-                  ].indexed)
-                    FocusRing(
-                      radius: 999,
-                      child: PillButton(
-                        label: entry.label,
-                        icon: entry.icon,
-                        style: PillStyle.secondary,
-                        dense: true,
-                        // 全空且无分类签时首焦落第一个动作
-                        // （打开模块），不悬空。
-                        autofocus:
-                            options.isEmpty &&
-                            groups.isEmpty &&
-                            index == 0 &&
-                            form != FormFactor.phone &&
-                            form != FormFactor.window,
-                        onPressed: () {
-                          Navigator.pop(context);
-                          entry.onPressed();
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
@@ -499,11 +729,13 @@ class _ChoiceCell<T> extends StatelessWidget {
     required this.option,
     required this.selected,
     this.autofocus = false,
+    this.focusNode,
     required this.form,
   });
   final ChoiceOption<T> option;
   final bool selected;
   final bool autofocus;
+  final FocusNode? focusNode;
   final FormFactor form;
 
   @override
@@ -531,6 +763,7 @@ class _ChoiceCell<T> extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           autofocus: autofocus,
+          focusNode: focusNode,
           focusColor: Colors.transparent,
           onTap: () => Navigator.pop(context, option.value),
           child: Semantics(

@@ -511,7 +511,7 @@ void main() {
       expect(newStore.favorites.single.title, '云端剧');
     });
 
-    test('both changed conflicts and keeps local until resolved', () async {
+    test('both changed auto-merges and uploads the union', () async {
       final store = await openStore();
       await store.toggleFavorite(drama('1', title: '本机剧'));
       final transport = _MemoryTransport();
@@ -529,18 +529,13 @@ void main() {
         payload: otherPayload.replaceAll('本机新剧', '云端新剧'),
       ).encode();
 
-      expect(await service.pullOnStartup(), SyncOutcome.conflict);
-      expect(service.hasPendingConflict, isTrue);
-      // 本机记录未被覆盖。
-      expect(store.favorites.map((d) => d.title), containsAll(['本机剧', '本机新剧']));
-
-      // 选保留本机：上传覆盖云端，冲突清除。
-      expect(
-        await service.resolveConflict(useRemote: false),
-        SyncOutcome.uploaded,
-      );
+      // 两边都改过自动按剧合并并回传，不再等用户选边。
+      expect(await service.pullOnStartup(), SyncOutcome.merged);
       expect(service.hasPendingConflict, isFalse);
+      expect(store.favorites.map((d) => d.title), containsAll(['本机剧', '本机新剧']));
       expect(SyncEnvelope.decode(transport.content!).payload, contains('本机新剧'));
+      // 合并后基准已记：再同步是最新，不重复冲突。
+      expect(await service.syncNow(), SyncOutcome.upToDate);
     });
 
     test('older cloud is re-uploaded, never applied over local', () async {
@@ -644,45 +639,39 @@ void main() {
       expect(SyncEnvelope.decode(transport.content!).payload, contains('本机剧'));
     });
 
-    test(
-      'etag precondition failure becomes a conflict, not overwrite',
-      () async {
-        final store = await openStore();
-        await store.toggleFavorite(drama('1', title: '本机剧'));
-        final transport = _MemoryTransport();
-        final service = await _service(
-          store,
-          transport,
-          _MemoryPasswordStore(),
-        );
-        expect(await service.syncNow(), SyncOutcome.uploaded);
-        final base = SyncEnvelope.decode(transport.content!);
-        // 本机改了；写入瞬间云端已被另一台改掉（412）。
-        await store.toggleFavorite(drama('2', title: '本机新剧'));
-        final otherPayload = (await store.exportBackup()).replaceAll(
-          '本机新剧',
-          '云端新剧',
-        );
-        transport.failNextStorePrecondition = true;
-        transport.storeGate = Completer<void>();
-        final outcomeFuture = service.syncNow();
-        // 等 PUT 挂住后把云端换成另一台的版本再放行：store
-        // 抛 412，服务重拉到的冲突副本应是这份新云端。
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        transport.content = SyncEnvelope(
-          updatedAt: base.updatedAt + 1000,
-          deviceId: 'other-device',
-          deviceName: '另一台',
-          payload: otherPayload,
-        ).encode();
-        transport.storeGate!.complete();
-        transport.storeGate = null;
-        expect(await outcomeFuture, SyncOutcome.conflict);
-        expect(service.pendingConflict?.payload, contains('云端新剧'));
-        expect(service.hasPendingConflict, isTrue);
-        expect(store.favorites.map((d) => d.title), contains('本机新剧'));
-      },
-    );
+    test('etag precondition failure auto-merges, not overwrite', () async {
+      final store = await openStore();
+      await store.toggleFavorite(drama('1', title: '本机剧'));
+      final transport = _MemoryTransport();
+      final service = await _service(store, transport, _MemoryPasswordStore());
+      expect(await service.syncNow(), SyncOutcome.uploaded);
+      final base = SyncEnvelope.decode(transport.content!);
+      // 本机改了；写入瞬间云端已被另一台改掉（412）。
+      await store.toggleFavorite(drama('2', title: '本机新剧'));
+      final otherPayload = (await store.exportBackup()).replaceAll(
+        '本机新剧',
+        '云端新剧',
+      );
+      transport.failNextStorePrecondition = true;
+      transport.storeGate = Completer<void>();
+      final outcomeFuture = service.syncNow();
+      // 等 PUT 挂住后把云端换成另一台的版本再放行：store
+      // 抛 412，服务重拉到的冲突副本应是这份新云端。
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      transport.content = SyncEnvelope(
+        updatedAt: base.updatedAt + 1000,
+        deviceId: 'other-device',
+        deviceName: '另一台',
+        payload: otherPayload,
+      ).encode();
+      transport.storeGate!.complete();
+      transport.storeGate = null;
+      // 412 后重拉云端自动合并回传，本机记录不丢。
+      expect(await outcomeFuture, SyncOutcome.merged);
+      expect(service.hasPendingConflict, isFalse);
+      expect(store.favorites.map((d) => d.title), contains('本机新剧'));
+      expect(SyncEnvelope.decode(transport.content!).payload, contains('本机新剧'));
+    });
 
     test('exit deadline cancels the in-flight request', () async {
       final store = await openStore();

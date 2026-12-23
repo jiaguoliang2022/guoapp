@@ -10,6 +10,7 @@ import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/group_card.dart';
+import '../widgets/paste_suffix_button.dart';
 import 'settings_rows.dart';
 import 'translation_tile.dart';
 
@@ -239,6 +240,10 @@ extension _TmdbKeyEdit on AppearanceSettings {
             onSubmitted: (value) => Navigator.pop(dialogContext, value),
             decoration: InputDecoration(
               hintText: tr('粘贴 TMDB API key 或读访问令牌'),
+              // 长令牌 PC/手机可见粘贴钮（310）；TV 不进小钮。
+              suffixIcon: AppScope.of(context).television
+                  ? null
+                  : PasteSuffixButton(controller: controller),
               helperText: tr('在 themoviedb.org 免费申请；清空后首页恢复现有榜单'),
               helperMaxLines: 2,
             ),

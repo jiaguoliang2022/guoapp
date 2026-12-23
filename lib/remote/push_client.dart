@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../app_language.dart';
+import '../sync/record_merge.dart';
 import 'remote_protocol.dart';
 
 /// 同名脚本冲突：接收端已有同名文件且本次未确认覆盖。
@@ -43,11 +44,17 @@ class ScanPushClient {
     return body['message']?.toString() ?? tr('推送成功');
   }
 
-  /// 一键同步：接口配置 and/or 记录收藏设置备份。
-  Future<String> syncToReceiver({String? vodConfig, String? backup}) async {
+  /// 一键同步：接口配置 and/or 记录备份。默认合并
+  /// （接收端只合管理员记录），整包覆盖显式传。
+  Future<String> syncToReceiver({
+    String? vodConfig,
+    String? backup,
+    RecordImportMode mode = RecordImportMode.merge,
+  }) async {
     final body = await _post('/sync', {
       'vodConfig': ?vodConfig,
       'backup': ?backup,
+      'mode': mode.name,
     }, timeout: const Duration(seconds: 180));
     return body['message']?.toString() ?? tr('同步完成');
   }

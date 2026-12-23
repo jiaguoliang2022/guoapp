@@ -3,8 +3,11 @@
 // manifest 的 catvod 段注入 init(extend)，不下载任何第三方代码，全端可跑。
 // 协议面（各站实现不一，逐项做容忍与降级，首选形态失败再试备选形态）：
 //   首页/分类  GET {api}?ac=list&pg=1        -> {class, list, filters}
-//   分类列表   GET {api}?ac=videolist&t=&pg=&f=筛选JSON（备选 ac=list）
-//   搜索       GET {api}?wd=&pg=             （备选 ac=list&wd / ac=detail&wd）
+//   分类列表   GET {api}?ac=videolist&t=&pg=&ext=base64(筛选JSON)
+//              &f=筛选JSON 双发（备选 ac=list）；筛选时 ext 位给
+//              筛选 base64，站点 ext 不占位（无筛选才透传站点 ext）
+//   搜索       GET {api}?ac=videolist&wd=&pg=（备选 wd / ac=list&wd
+//              / ac=detail&wd，videolist 优先命中标准 CMS）
 //   详情       GET {api}?ac=detail&ids=      （备选 ac=videolist&ids / id=）
 //   播放       GET {api}?ac=play&flag=&id=   -> {parse, url, header, jx}
 //              无播放接口时：直链 parse=0；playUrl 前缀或网页 parse=1 交宿主嗅探。
@@ -53,6 +56,12 @@ export default class Type4Spider extends Spider {
     if (hashAt >= 0) this.api = this.api.slice(0, hashAt);
     this.playUrl = t4Str(cfg.playUrl || cfg.play_url).trim();
     this.filterable = cfg.filterable;
+    // 配置顶层 flags（vip 解析线路名）：播放 vipFlags 以它为准，
+    // 宿主传入的 vipFlags 与它合并（保留任一来源的标记）。
+    const rawFlags = cfg.flags !== undefined ? cfg.flags : cfg.vipFlags;
+    this.flags = (Array.isArray(rawFlags) ? rawFlags
+      : t4Str(rawFlags).split(","))
+      .map((item) => t4Str(item).trim()).filter(Boolean);
     this.categories = (Array.isArray(cfg.categories) ? cfg.categories : [])
       .map((item) => t4Obj(item)
         ? t4Str(item.type_name || item.name || item.type_id || item.id)
@@ -138,9 +147,35 @@ export default class Type4Spider extends Spider {
   }
 
   mergeHeaders(raw) {
-    if (!t4Obj(raw)) return;
-    for (const key of Object.keys(raw)) {
-      const value = t4Str(raw[key]).trim();
+    // header 形态容忍：对象 / JSON 文本 / "Key: Value" 多行文本 /
+    // 字符串数组（站点 header 与 ext header 同口径透传）。
+    let parsed = raw;
+    if (typeof parsed === "string") {
+      const asJson = this.parseJsonValue(parsed);
+      if (t4Obj(asJson)) {
+        parsed = asJson;
+      } else {
+        parsed = {};
+        for (const line of t4Str(raw).split(/\r?\n/)) {
+          const at = line.indexOf(":");
+          if (at > 0) parsed[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+        }
+      }
+    }
+    if (Array.isArray(parsed)) {
+      const fromArray = {};
+      for (const line of parsed) {
+        const at = t4Str(line).indexOf(":");
+        if (at > 0) {
+          fromArray[t4Str(line).slice(0, at).trim()] =
+            t4Str(line).slice(at + 1).trim();
+        }
+      }
+      parsed = fromArray;
+    }
+    if (!t4Obj(parsed)) return;
+    for (const key of Object.keys(parsed)) {
+      const value = t4Str(parsed[key]).trim();
       if (!key.trim() || !value) continue;
       for (const existing of Object.keys(this.headers)) {
         if (existing.toLowerCase() === key.trim().toLowerCase()) {
@@ -297,9 +332,17 @@ export default class Type4Spider extends Spider {
     if (!this.api) throw new Error("type4 站点缺少接口地址");
     await this.loadExt();
     const merged = Object.assign({}, params);
-    // ext 透传：api 自带 ext 参数时尊重 api，不重复添加。
-    if (this.extText && merged.ext === undefined &&
-        !/[?&]ext=/.test(this.api)) {
+    // ext 透传：api 自带 ext 参数时尊重 api，不重复添加；
+    // 但调用方显式给 ext（筛选 base64）时它占 ext 位，api
+    // 预置 ext 与站点 ext 都不占位，避免重复参数服务端取错。
+    let api = this.api;
+    if (merged.ext !== undefined && /[?&]ext=/.test(api)) {
+      const at = api.indexOf("?");
+      const pairs = api.slice(at + 1).split("&")
+        .filter((pair) => pair && !/^ext=/.test(pair));
+      api = api.slice(0, at) + (pairs.length > 0 ? "?" + pairs.join("&") : "");
+    } else if (this.extText && merged.ext === undefined &&
+        !/[?&]ext=/.test(api)) {
       merged.ext = this.extText;
     }
     const query = Object.keys(merged)
@@ -308,9 +351,9 @@ export default class Type4Spider extends Spider {
       .map((key) => encodeURIComponent(key) + "=" +
         encodeURIComponent(t4Str(merged[key])))
       .join("&");
-    const joiner = this.api.endsWith("?") || this.api.endsWith("&") ? ""
-      : this.api.includes("?") ? "&" : "?";
-    const url = this.api + joiner + query;
+    const joiner = api.endsWith("?") || api.endsWith("&") ? ""
+      : api.includes("?") ? "&" : "?";
+    const url = api + joiner + query;
     const response = await this.net.req(url, {
       headers: this.requestHeaders(), timeout: timeout || 20000,
     });
@@ -671,10 +714,30 @@ export default class Type4Spider extends Spider {
       classes = this.normalizeClasses([{type_id: "0", type_name: "全部"}]);
     }
     if (this.categories.length > 0) {
-      const wanted = new Set(this.categories);
-      const picked = classes.filter(
-        (item) => wanted.has(item.type_name) || wanted.has(item.type_id));
-      if (picked.length > 0) classes = picked;
+      // categories 只排序不删：配置列出的分类按配置顺序排前，
+      // 未列出的保留在后（原相对顺序），不因配置写漏丢分类。
+      const rank = new Map();
+      this.categories.forEach((name, index) => {
+        if (!rank.has(name)) rank.set(name, index);
+      });
+      const rankOf = (item) => {
+        const byName = rank.get(item.type_name);
+        const byId = rank.get(item.type_id);
+        if (byName === undefined) return byId;
+        if (byId === undefined) return byName;
+        return Math.min(byName, byId);
+      };
+      classes = classes
+        .map((item, index) => ({item, index, rank: rankOf(item)}))
+        .sort((a, b) => {
+          if (a.rank === undefined && b.rank === undefined) {
+            return a.index - b.index;
+          }
+          if (a.rank === undefined) return 1;
+          if (b.rank === undefined) return -1;
+          return a.rank - b.rank || a.index - b.index;
+        })
+        .map((entry) => entry.item);
     }
     const result = {
       class: classes.map((item) => ({
@@ -744,11 +807,16 @@ export default class Type4Spider extends Spider {
       // tid 为空/0 表示“全部”（class 缺失时合成的分类），不传 t 拿全量。
       if (typeId && typeId !== "0") params.t = typeId;
       if (Object.keys(chosen).length > 0) {
-        // 筛选：f 传 JSON，同时展开为普通参数，两种服务端都兼容；
-        // 不覆盖 ac/t/pg/ext 等协议参数。
-        params.f = JSON.stringify(chosen);
+        // 筛选双发：ext=base64(筛选JSON)（FongMi type4 标准位，
+        // 站点 ext 不占位）+ f=筛选JSON，同时展开为普通参数，
+        // 三种服务端都兼容；不覆盖 ac/t/pg/ext/f 协议参数。
+        const filterJson = JSON.stringify(chosen);
+        params.f = filterJson;
+        try { params.ext = btoa(filterJson); } catch (_) {}
         for (const key of Object.keys(chosen)) {
-          if (!(key in params) && key !== "ext") params[key] = chosen[key];
+          if (!(key in params) && key !== "ext" && key !== "f") {
+            params[key] = chosen[key];
+          }
         }
       }
       return params;
@@ -782,7 +850,9 @@ export default class Type4Spider extends Spider {
     if (!keyword) {
       return {list: [], page: 1, pagecount: 1, limit: 20, total: 0};
     }
+    // ac=videolist 优先（标准 CMS 搜索形态），其余形态依次兜底。
     const variants = [
+      {ac: "videolist", wd: keyword, pg: page},
       {wd: keyword, pg: page},
       {ac: "list", wd: keyword, pg: page},
     ];
@@ -977,9 +1047,16 @@ export default class Type4Spider extends Spider {
     if (this.isDirectMedia(url)) {
       return {parse: 0, url, header, jx: 0, playUrl: this.playUrl || ""};
     }
-    const isVip = Array.isArray(vipFlags) &&
-      vipFlags.map(t4Str).includes(t4Str(flag));
-    if (this.playUrl && (!Array.isArray(vipFlags) || vipFlags.length === 0 ||
+    // vip 判定：配置顶层 flags 与宿主传入 vipFlags 合并保留，
+    // 任一来源标了该线路即走解析前缀；两边都空时维持旧口径
+    // （有 playUrl 就拼，兼容未配 flags 的接口站）。
+    const vipSet = new Set(this.flags);
+    if (Array.isArray(vipFlags)) {
+      for (const item of vipFlags) vipSet.add(t4Str(item).trim());
+    }
+    vipSet.delete("");
+    const isVip = vipSet.has(t4Str(flag).trim());
+    if (this.playUrl && (vipSet.size === 0 ||
         isVip || /^https?:\/\//i.test(url))) {
       // 配置了解析前缀：拼解析地址，标 parse=1 交宿主网页嗅探出直链。
       return {

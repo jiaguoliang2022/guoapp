@@ -216,7 +216,7 @@ class _AppBootstrapState extends State<AppBootstrap>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     DiaryService.add('[App] 生命周期：${state.name}');
     // 切后台/退出上传：指纹未变直接跳过，失败不阻塞，
-    // 状态在设置「备份」里可见。
+    // 状态在设置「数据中心」里可见。
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {

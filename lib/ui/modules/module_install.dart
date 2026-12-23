@@ -183,7 +183,7 @@ Future<void> offerRestoredModules(
   BuildContext context,
   LocalStore store,
 ) async {
-  // 锁定/非管理员时不消费清单：登录后进备份设置还能补装，
+  // 锁定/非管理员时不消费清单：登录后进数据中心还能补装，
   // 清单已持久化，重启也不会丢。
   if (!store.hasRestoredModules || !store.profile.admin || store.locked) {
     return;
@@ -228,7 +228,7 @@ Future<void> offerRestoredModules(
     ]);
   } catch (failure) {
     snack(
-      tr('无法读取模块仓库，备份里的 {0} 个模块未安装，清单已保留，可在「设置-备份」补装：{1}', [
+      tr('无法读取模块仓库，备份里的 {0} 个模块未安装，清单已保留，可在「设置 › 数据中心」补装：{1}', [
         wanted.length,
         failure,
       ]),
@@ -238,7 +238,7 @@ Future<void> offerRestoredModules(
   if (entries.isEmpty) {
     if (unknown.isNotEmpty) {
       snack(
-        tr('备份里有 {0} 个模块不在仓库里（{1}），需要手动安装；清单已保留，可在「设置-备份」查看', [
+        tr('备份里有 {0} 个模块不在仓库里（{1}），需要手动安装；清单已保留，可在「设置 › 数据中心」查看', [
           unknown.length,
           unknown.take(5).join('、'),
         ]),
@@ -264,14 +264,14 @@ Future<void> offerRestoredModules(
             '另有 {0} 个模块不在仓库里（{1}），需要手动安装，清单会保留。',
             [unknown.length, unknown.take(5).join('、')],
           ),
-        tr('现在取消也不会丢，之后可在「设置-备份-补装备份里的模块」再装。'),
+        tr('现在取消也不会丢，之后可在「设置 › 数据中心 › 补装备份里的模块」再装。'),
       ].join(''),
     ),
   );
   if (accepted != true) {
     // 取消保留清单并明确告知补装入口，不假装已处理完。
     snack(
-      tr('已取消安装，{0} 个模块清单已保留，可在「设置-备份-补装备份里的模块」补装', [
+      tr('已取消安装，{0} 个模块清单已保留，可在「设置 › 数据中心 › 补装备份里的模块」补装', [
         entries.length + unknown.length,
       ]),
     );
@@ -308,7 +308,7 @@ Future<void> offerRestoredModules(
     snack(
       remaining.isEmpty
           ? result.message
-          : tr('{0}；还有 {1} 个模块未装上，清单已保留，可在「设置-备份」补装', [
+          : tr('{0}；还有 {1} 个模块未装上，清单已保留，可在「设置 › 数据中心」补装', [
               result.message,
               remaining.length,
             ]),

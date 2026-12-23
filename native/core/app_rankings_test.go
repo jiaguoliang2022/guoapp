@@ -80,3 +80,40 @@ func TestTrimRankingNameAndText(t *testing.T) {
 		t.Fatalf("空榜名不应输出: %s", body)
 	}
 }
+
+// 角色星光榜行：character 透传、drama 缺失不假造；
+// drama/character 皆空与无名角色的 null 行过滤隐藏。
+func TestRankingCharacterItemAndNullFilter(t *testing.T) {
+	var page RankingPage
+	body := []byte(`{"items":[
+		{"rank":1,"character":{"id":"1","name":"独孤求败","avatar":"https://a/b.jpg","dynamic":"2小时前发布：滑雪","tags":["近期翻牌6次"]},"metric":"5050万星光","metricType":"starlight"},
+		{"rank":2,"drama":null,"character":null},
+		{"rank":3,"character":{"id":"2","name":"  "}},
+		{"rank":4,"drama":{"id":"hongguo:9","title":"剧"}}
+	]}`)
+	if err := json.Unmarshal(body, &page); err != nil {
+		t.Fatal(err)
+	}
+	items := validRankingItems(page.Items)
+	if len(items) != 2 {
+		t.Fatalf("null 行应过滤，剩 %d 行: %+v", len(items), items)
+	}
+	if items[0].Drama != nil || items[0].Character == nil ||
+		items[0].Character.Name != "独孤求败" || items[0].MetricType != "starlight" {
+		t.Fatalf("角色行解析错误: %+v", items[0])
+	}
+	out, err := json.Marshal(rankingResponseItem{
+		Rank: items[0].Rank, Character: items[0].Character,
+		Metric: items[0].Metric, MetricType: items[0].MetricType,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), `"drama"`) {
+		t.Fatalf("角色行不应假造 drama: %s", out)
+	}
+	if !strings.Contains(string(out), `"name":"独孤求败"`) ||
+		!strings.Contains(string(out), `"metricType":"starlight"`) {
+		t.Fatalf("角色行未透传: %s", out)
+	}
+}

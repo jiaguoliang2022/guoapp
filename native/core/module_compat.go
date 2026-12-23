@@ -349,6 +349,10 @@ func (catvod *ModuleCatvod) UnmarshalJSON(raw []byte) error {
 	catvod.Type, _ = fields.integer("type")
 	catvod.PlayURL = fields.string("playUrl", "playURL", "play_url")
 	catvod.Categories = fields.stringList("categories", "category", "classes")
+	if headerRaw, ok := fields.get("header", "headers"); ok {
+		catvod.Header = append(json.RawMessage{}, headerRaw...)
+	}
+	catvod.Flags = fields.stringList("flags", "vipFlags")
 	if extRaw, ok := fields.get("ext"); ok {
 		catvod.Ext = append(json.RawMessage{}, extRaw...)
 	}

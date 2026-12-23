@@ -838,8 +838,12 @@ class _VodConfigPageState extends State<VodConfigPage> {
     return SettingsTile(
       key: ValueKey('local-site-${site.key}'),
       focusNode: _localFocus.nodeFor(site.key),
-      // 行可聚焦作删项还焦落点，点按无动作。
-      onTap: () {},
+      // 行可聚焦作删项还焦落点；点按/OK 切换启用与行尾
+      // 开关同效（310：此前空动作，TV 落焦按 OK 无反应像
+      // 死钮，与听歌音源行同口径）。busy/无权限保焦不动作。
+      onTap: _canManage && SourceSite.isAvailable(siteId)
+          ? _guard(() => _toggle(siteId, !enabled))
+          : () {},
       busy: _busy,
       icon: site.isPython ? Icons.terminal_rounded : Icons.javascript_rounded,
       iconColor: site.isPython
@@ -1139,7 +1143,8 @@ class _VodConfigPageState extends State<VodConfigPage> {
                         ScanInputButton(
                           store: _store,
                           filled: true,
-                          enabled: _canManage && !_busy,
+                          enabled: _canManage,
+                          busy: _busy,
                           title: tr('推送影视配置到糖果'),
                           hint: tr(
                             '粘贴影视 json 接口地址，点发送后电视自动载入。仅载入信任的接口，换接口后旧接口站点消失。',

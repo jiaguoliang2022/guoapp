@@ -73,7 +73,15 @@ abstract final class Announcements {
   /// 双源都拉，取 revision 最大的一条（防一源 CDN 停在旧公告）。
   static Future<Announcement?> fetchLatest({
     AnnouncementFetcher? fetcher,
-  }) async {
+  }) async => (await fetchLatestChecked(fetcher: fetcher)).announcement;
+
+  /// 同 [fetchLatest]，但区分「拉取失败」与「确实没有公告」
+  /// （310）：设置里手动回看时失败要明说，不能与暂无公告
+  /// 混为一谈让用户以为作者没发。任一源成功解析即不算
+  /// 失败（另一源挂了不误报）；双源都失败/超时/格式错
+  /// 才算失败。启动检查仍走 fetchLatest 静默，不挡启动。
+  static Future<({Announcement? announcement, bool failed})>
+  fetchLatestChecked({AnnouncementFetcher? fetcher}) async {
     final fetch = fetcher ?? _fetch;
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final found = <Announcement>[];
@@ -91,9 +99,9 @@ abstract final class Announcements {
           } catch (_) {}
         }(),
     ]).timeout(const Duration(seconds: 4), onTimeout: () => []);
-    if (found.isEmpty) return null;
+    if (found.isEmpty) return (announcement: null, failed: true);
     found.sort((a, b) => b.revision.compareTo(a.revision));
-    return found.first;
+    return (announcement: found.first, failed: false);
   }
 
   static Future<int> seenRevision() async {

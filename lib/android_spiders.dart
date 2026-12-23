@@ -366,6 +366,14 @@ List<int>? _aes128CbcDecrypt(List<int> data, List<int> key, List<int> iv) {
 /// 站点种类：'python'（.py）/ 'java'（csp_*，已不支持，仅用于
 /// 明确报错）/ ''（非 Python 爬虫）。与 Go 核心 catvodSiteKind 对齐。
 String androidSpiderKindOf(Map<String, dynamic> raw) {
+  // 显式 type 优先（与 Go catvodSiteKind 对齐）：type1/type4
+  // 接口站 api 以 .py 结尾也不是 Python 爬虫，type0 同理；
+  // 只有 type3 或 type 缺省才按 api 形态判定。
+  final rawType = raw['type'];
+  final siteType = rawType is num
+      ? rawType.toInt()
+      : int.tryParse('${rawType ?? ''}'.trim());
+  if (siteType != null && siteType != 3) return '';
   final api = '${raw['api'] ?? ''}'.trim();
   if (api.startsWith('csp_')) return 'java';
   // 反斜杠相对路径（py\甲.py）与正斜杠同口径判定种类。
@@ -925,6 +933,7 @@ class AndroidSpiderSite {
     this.filterable = 1,
     this.playUrl = '',
     this.categories = const [],
+    this.flags = const [],
     this.scriptPath = '',
     this.configUrl = '',
     this.updatedAt = '',
@@ -947,6 +956,9 @@ class AndroidSpiderSite {
   final int filterable;
   final String playUrl;
   final List<String> categories;
+
+  /// 配置顶层 flags（vip 解析线路名）：playerContent vipFlags。
+  final List<String> flags;
 
   /// 已下载的 .py 本地绝对路径。
   final String scriptPath;
@@ -999,6 +1011,7 @@ class AndroidSpiderSite {
     int? filterable,
     String? playUrl,
     List<String>? categories,
+    List<String>? flags,
     String? scriptPath,
     String? configUrl,
     String? api,
@@ -1016,6 +1029,7 @@ class AndroidSpiderSite {
     filterable: filterable ?? this.filterable,
     playUrl: playUrl ?? this.playUrl,
     categories: categories ?? this.categories,
+    flags: flags ?? this.flags,
     scriptPath: scriptPath ?? this.scriptPath,
     configUrl: configUrl ?? this.configUrl,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -1034,6 +1048,7 @@ class AndroidSpiderSite {
     'filterable': filterable,
     'playUrl': playUrl,
     'categories': categories,
+    'flags': flags,
     'scriptPath': scriptPath,
     'configUrl': configUrl,
     'updatedAt': updatedAt,
@@ -1053,6 +1068,9 @@ class AndroidSpiderSite {
         filterable: intValue(json['filterable']),
         playUrl: _text(json['playUrl']),
         categories: (json['categories'] as List? ?? const [])
+            .whereType<String>()
+            .toList(),
+        flags: (json['flags'] as List? ?? const [])
             .whereType<String>()
             .toList(),
         // 旧版混合分隔符记录 load 时规范化（见纯函数注释）。
@@ -1472,6 +1490,7 @@ class AndroidSpiderService {
       categories: (raw['categories'] as List? ?? const [])
           .whereType<String>()
           .toList(),
+      flags: (raw['flags'] as List? ?? const []).whereType<String>().toList(),
       scriptPath: file.path,
       configUrl: stripLocalResourceToken(configUrl),
       // updatedAt 是刷新节流戳：缓存命中没真检查过远程，
@@ -2113,7 +2132,8 @@ class AndroidSpiderService {
     final result = await _call(
       site,
       'playerContent',
-      [flag, playId, const <String>[]],
+      // vipFlags 以配置顶层 flags 为准（与 Go shim 对齐）。
+      [flag, playId, site.flags],
       priority: preload
           ? SpiderCallPriority.background
           : SpiderCallPriority.foreground,
@@ -2250,6 +2270,10 @@ class AndroidSpiderService {
       throw AndroidSpiderFailure(tr('订阅配置里已没有该站点，保留现有版本'));
     }
     matched['configUrl'] = configUrl;
+    // 顶层 flags 附着（站点自带优先），与 Go 配置解析对齐。
+    if (matched['flags'] is! List && config['flags'] is List) {
+      matched['flags'] = config['flags'];
+    }
     final kind = androidSpiderKindOf(matched);
     if (kind != site.kind) {
       throw AndroidSpiderFailure(tr('订阅里该站点类型已变化，保留现有版本'));
@@ -2270,6 +2294,7 @@ class AndroidSpiderService {
     'filterable': site.filterable,
     'playUrl': site.playUrl,
     'categories': site.categories,
+    'flags': site.flags,
     'configUrl': site.configUrl,
   };
 

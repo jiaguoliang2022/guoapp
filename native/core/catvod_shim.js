@@ -2308,7 +2308,12 @@ function __catvodAdapt(SpiderClass, extend) {
     };
   }
   let categoryIds = null;
-  let vipFlags = [];
+  // vipFlags 以配置顶层 flags 为准（Go 注入 __cvVipFlags，
+  // FongMi 口径）；详情的播放线路名只作线路保留，不再冒充
+  // vipFlags（否则每条线都被当 vip 解析线）。
+  let vipFlags = typeof __cvVipFlags !== "undefined" &&
+    Array.isArray(__cvVipFlags)
+    ? __cvVipFlags.map((f) => __cvStr(f).trim()).filter(Boolean) : [];
   let initialized = null;
   function ensureInit() {
     if (!initialized) {
@@ -2444,7 +2449,6 @@ function __catvodAdapt(SpiderClass, extend) {
       if (!drama.sourceId) drama.sourceId = __cvStr(sourceId);
       if (!drama.id) drama.id = host.dramaId(drama.sourceId);
       const flags = __cvStr(vod.vod_play_from).split("$$$");
-      vipFlags = flags.map((f) => f.trim()).filter(Boolean);
       const rawLines = __cvStr(vod.vod_play_url).split("$$$");
       const playLines = [];
       for (let i = 0; i < rawLines.length; i++) {

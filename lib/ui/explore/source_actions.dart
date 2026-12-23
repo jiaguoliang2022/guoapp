@@ -224,6 +224,11 @@ class _ConfigAddressInput extends StatefulWidget {
 
 class _ConfigAddressInputState extends State<_ConfigAddressInput> {
   late String? _error = widget.error;
+
+  /// 头部行显式焦点（310）：字段右键二维码钮后逐格到
+  /// 粘贴/载入，label 可追踪不靠几何猜。
+  final _pasteFocus = FocusNode(debugLabel: 'source-config-paste');
+  final _loadFocus = FocusNode(debugLabel: 'source-config-load');
   late final _controller = TextEditingController(
     text:
         widget.current.startsWith('http://') ||
@@ -235,6 +240,8 @@ class _ConfigAddressInputState extends State<_ConfigAddressInput> {
   @override
   void dispose() {
     _controller.dispose();
+    _pasteFocus.dispose();
+    _loadFocus.dispose();
     super.dispose();
   }
 
@@ -318,6 +325,7 @@ class _ConfigAddressInputState extends State<_ConfigAddressInput> {
             FocusRing(
               radius: 20,
               child: IconButton.outlined(
+                focusNode: _pasteFocus,
                 tooltip: tr('粘贴'),
                 icon: const Icon(Icons.content_paste_rounded, size: 18),
                 onPressed: () async {
@@ -339,7 +347,11 @@ class _ConfigAddressInputState extends State<_ConfigAddressInput> {
           FocusRing(
             radius: 20,
             child: FilledButton(
-              onPressed: _controller.text.trim().isEmpty ? null : _submit,
+              focusNode: _loadFocus,
+              // 空地址也保焦可达（310）：禁用会让遥控右键
+              // 跳过载入钮落到别处；空按走 _submit 明说
+              // 地址无效、当前接口不变。
+              onPressed: _submit,
               child: Text(tr('载入')),
             ),
           ),

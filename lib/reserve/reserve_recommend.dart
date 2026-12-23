@@ -154,7 +154,12 @@ abstract final class ReserveRecommend {
               final page = await repository
                   .rankings(board)
                   .timeout(const Duration(seconds: 8));
-              addAll(page.items.map((item) => item.drama).take(20));
+              addAll(
+                page.items
+                    .map((item) => item.drama)
+                    .whereType<Drama>()
+                    .take(20),
+              );
               break;
             } catch (_) {}
           }

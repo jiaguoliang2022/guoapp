@@ -8,6 +8,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../app_language.dart';
 import '../local_store.dart';
+import '../sync/record_merge.dart';
 import '../ui/app_scope.dart';
 import '../ui/settings/settings_rows.dart';
 import '../ui/widgets/focus_ring.dart';
@@ -267,6 +268,46 @@ class _ScanPushPageState extends State<ScanPushPage> {
     return confirmed == true && mounted;
   }
 
+  /// 同步方式确认：默认合并，整包覆盖显式选。取消 null。
+  Future<RecordImportMode?> _confirmSyncMode(
+    String title,
+    String content,
+  ) async {
+    final mode = await showDialog<RecordImportMode>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(content),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              onPressed: () =>
+                  Navigator.pop(context, RecordImportMode.overwrite),
+              child: Text(tr('整包覆盖')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context, RecordImportMode.merge),
+              child: Text(tr('合并同步')),
+            ),
+          ),
+        ],
+      ),
+    );
+    return mounted ? mode : null;
+  }
+
   /// 执行一次推送：成功令牌作废、清目标提示重新扫码；
   /// 失败保留目标可改了重试（令牌过期前有效）。
   Future<void> _runPush(Future<String> Function(ScanPushClient) work) async {
@@ -313,21 +354,24 @@ class _ScanPushPageState extends State<ScanPushPage> {
 
   Future<void> _sync({required bool vod, required bool backup}) async {
     final address = _pushableVodAddress;
-    final ok = await _confirm(
+    final mode = await _confirmSyncMode(
       tr('同步到接收设备？'),
       [
         if (backup)
           tr(
-            '接收设备上的用户、播放记录、收藏与设置将被本机的覆盖（接收设备显示形态保留）；若本机设了管理员密码，接收端恢复后用那个密码登录。',
+            '「合并同步」（默认）：只把本机管理员的观看记录与收藏按剧合并到接收设备'
+            '（同剧取较新记录、收藏取并集、已删的不带回），接收设备的用户、设置和其他记录保留。'
+            '「整包覆盖」：接收设备上的用户、播放记录、收藏与设置将被本机的覆盖'
+            '（接收设备显示形态保留）；若本机设了管理员密码，接收端恢复后用那个密码登录。',
           ),
-        if (vod && address.isNotEmpty) tr('接口配置也会按本机的载入，旧接口站点消失。'),
-        if (vod && address.isEmpty) tr('本机当前没有可推送的接口地址，本次只同步记录与设置。'),
+        if (vod && address.isNotEmpty)
+          tr('接口：合并时接收设备已有不同接口会保留它自己的、为空才载入本机的；整包覆盖按本机的载入，旧接口站点消失。'),
+        if (vod && address.isEmpty) tr('本机当前没有可推送的接口地址，本次只同步记录。'),
       ].join(),
-      tr('同步'),
     );
-    if (!ok) return;
+    if (mode == null) return;
     await _runPush((client) async {
-      // 备份带模块清单：接收端缺的模块之后能在设置「备份」
+      // 备份带模块清单：接收端缺的模块之后能在设置「数据中心」
       // 里补装，不带清单站源开关指向不存在的站。
       var modules = const <String>[];
       if (backup) {
@@ -345,6 +389,7 @@ class _ScanPushPageState extends State<ScanPushPage> {
         backup: backup
             ? await widget.store.exportBackup(modules: modules)
             : null,
+        mode: mode,
       );
     });
   }
@@ -669,7 +714,7 @@ class _ScanPushPageState extends State<ScanPushPage> {
               if (configUrls.isNotEmpty) ...[
                 Text(
                   tr(
-                    '手机连同一 Wi-Fi，用糖果「我的 → 扫码推送」扫码，可推接口配置、播放记录/收藏/设置与 py/js 脚本文件',
+                    '手机连同一 Wi-Fi，用糖果「设置 › 数据中心 › 扫码推送」扫码，可推接口配置、播放记录/收藏/设置与 py/js 脚本文件',
                   ),
                   textAlign: TextAlign.center,
                   style: const TextStyle(
@@ -821,7 +866,7 @@ class _ScanPushPageState extends State<ScanPushPage> {
         const SizedBox(height: 6),
         Text(
           tr(
-            '把 .json 配置或 .py/.js 爬虫文件拖进窗口即可导入；也可以在影视配置页粘贴接口地址载入、点「添加 Python/JS 爬虫」选文件；播放记录与设置在设置「备份」里导出/恢复。下方可手动填接收设备推送地址，把本机的配置、记录设置与脚本推到接收设备。',
+            '把 .json 配置、.py/.js 爬虫或 .zip 模块包拖进窗口即可导入；也可以在影视配置页粘贴接口地址载入、点「添加 Python/JS 爬虫」选文件；播放记录与设置在设置「数据中心」里导出/恢复。下方可手动填接收设备推送地址，把本机的配置、记录设置与脚本推到接收设备。',
           ),
           style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
         ),

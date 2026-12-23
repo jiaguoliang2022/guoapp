@@ -262,6 +262,63 @@ Future<List<int>> collectCoverBytesLimited(
   return bytes;
 }
 
+/// 内置模块（红果）热更新检查结论。310 前只回版本号/空串，
+/// 手动检查分不清「已最新」与「检查失败」；现在状态、当前/
+/// 通道版本、失败原因、上次检查时间一并回，设置页直接展示。
+enum BundledModuleUpdateStatus {
+  updated,
+  latest,
+  failed,
+  rolledBack,
+  skipped,
+  never,
+}
+
+class BundledModuleUpdateResult {
+  const BundledModuleUpdateResult({
+    this.status = BundledModuleUpdateStatus.never,
+    this.currentVersion = '',
+    this.latestVersion = '',
+    this.message = '',
+    this.checkedAt,
+  });
+
+  factory BundledModuleUpdateResult.fromJson(Map<String, dynamic> json) {
+    final status = switch (json['status'] as String? ?? '') {
+      'updated' => BundledModuleUpdateStatus.updated,
+      'latest' => BundledModuleUpdateStatus.latest,
+      'failed' => BundledModuleUpdateStatus.failed,
+      'rolled_back' => BundledModuleUpdateStatus.rolledBack,
+      'skipped' => BundledModuleUpdateStatus.skipped,
+      _ =>
+        json['updated'] == true
+            ? BundledModuleUpdateStatus.updated
+            : BundledModuleUpdateStatus.never,
+    };
+    final checkedAt = json['checkedAt'] as String? ?? '';
+    return BundledModuleUpdateResult(
+      status: status,
+      currentVersion:
+          json['currentVersion'] as String? ?? json['version'] as String? ?? '',
+      latestVersion: json['latestVersion'] as String? ?? '',
+      message: json['message'] as String? ?? '',
+      checkedAt: checkedAt.isEmpty
+          ? null
+          : DateTime.tryParse(checkedAt)?.toLocal(),
+    );
+  }
+
+  final BundledModuleUpdateStatus status;
+  final String currentVersion;
+  final String latestVersion;
+  final String message;
+  final DateTime? checkedAt;
+
+  bool get failed =>
+      status == BundledModuleUpdateStatus.failed ||
+      status == BundledModuleUpdateStatus.rolledBack;
+}
+
 abstract class AppRepository {
   Future<void> syncIncognito(String mode, {bool clear = false}) async {}
   Future<void> resetNetwork() async {}
@@ -398,7 +455,13 @@ abstract class AppRepository {
       throw AppFailure(tr('当前环境不支持安装模块'));
   Future<void> uninstallModule(String id) async =>
       throw AppFailure(tr('当前环境不支持卸载模块'));
-  Future<String> updateBundledModules() async => '';
+  Future<BundledModuleUpdateResult> updateBundledModules() async =>
+      BundledModuleUpdateResult(
+        status: BundledModuleUpdateStatus.skipped,
+        message: tr('当前环境不支持检查红果模块更新'),
+      );
+  Future<BundledModuleUpdateResult> bundledModuleUpdateStatus() async =>
+      const BundledModuleUpdateResult();
   Future<ModuleCode> moduleCode(String id) async =>
       throw AppFailure(tr('当前环境不支持导出模块'));
   Future<List<int>> modulePackageBytes(String token) async =>
@@ -1747,16 +1810,23 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  /// 检查内置模块（红果）远程新版并热更新，返回更新到的版本号，
-  /// 无新版或失败返回空串（保留旧版）。
-  Future<String> updateBundledModules() async {
+  /// 检查内置模块（红果）远程新版并热更新。结论区分已更新/
+  /// 已最新/失败原因/探活回滚，不再用空串混报（310）。
+  Future<BundledModuleUpdateResult> updateBundledModules() async {
     final result = await _call({'action': 'updateBundledModules'});
     if (result['updated'] == true) {
       _installSources(result['sources']);
-      return result['version'] as String? ?? '';
     }
-    return '';
+    return BundledModuleUpdateResult.fromJson(result);
   }
+
+  @override
+  /// 上次检查结论与当前模块版本（不触发网络检查），
+  /// 设置页回显「当前版本 · 上次检查」。
+  Future<BundledModuleUpdateResult> bundledModuleUpdateStatus() async =>
+      BundledModuleUpdateResult.fromJson(
+        await _call({'action': 'bundledModuleUpdateStatus'}),
+      );
 
   @override
   Map<String, int> missingSourceDownloads() {

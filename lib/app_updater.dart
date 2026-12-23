@@ -74,6 +74,16 @@ class AppUpdater {
         downloadUrl: downloadUrl,
       );
     }
+    // 310 TV 安卓 9：拉安装器前先落待装记录。安装界面没
+    // 起来/用户中途返回/授权后回来，下次启动凭记录直接
+    // 继续装已下载的包，不重下、不埋私有 cache 逼手动装
+    // （与 Windows pending 同闭环）。
+    if (targetVersion.isNotEmpty) {
+      await recordPendingAndroidInstall(
+        targetVersion: targetVersion,
+        packagePath: path,
+      ).catchError((_) {});
+    }
     return await _channel.invokeMethod<String>('installApk', {'path': path}) ??
         '';
   }
@@ -191,12 +201,19 @@ class AppUpdater {
     if (packagePath.toLowerCase().endsWith('.exe')) {
       // 兜底：主程序直接拉起安装包非静默安装，指定装回运行
       // 目录，用户点几下下一步即可；本进程随后退出解锁文件。
+      // 拉起本身失败（杀毒拦截等）明示原因，不抛原始异常被
+      // 上层泛化成「请稍后再试」（310 同类排查）。
       final appDir = path_lib.dirname(exe);
-      await Process.start(packagePath, [
-        '/DIR=$appDir',
-        '/CLOSEAPPLICATIONS',
-        '/NORESTART',
-      ], mode: ProcessStartMode.detached);
+      try {
+        await Process.start(packagePath, [
+          '/DIR=$appDir',
+          '/CLOSEAPPLICATIONS',
+          '/NORESTART',
+        ], mode: ProcessStartMode.detached);
+      } catch (failure) {
+        await state.appendLog('fallback direct install failed: $failure');
+        throw AppFailure(tr('升级助手与安装包都未能启动，请手动下载安装包覆盖安装'));
+      }
       return 'restarting';
     }
     throw AppFailure(tr('升级助手未能启动，请手动下载安装包覆盖安装'));
@@ -292,6 +309,78 @@ Future<Directory> _updateDirectory() async {
   );
   await directory.create(recursive: true);
   return directory;
+}
+
+/// 安卓待装记录：安装包已下载、安装未确认完成。310 TV
+/// 安卓 9「下载完无安装界面」后凭此续装，不重下。
+class PendingAndroidInstall {
+  const PendingAndroidInstall({
+    required this.targetVersion,
+    required this.packagePath,
+  });
+  final String targetVersion;
+  final String packagePath;
+}
+
+File _pendingAndroidInstallFile(Directory directory) =>
+    File(path_lib.join(directory.path, 'candy-pending-install.json'));
+
+Future<void> recordPendingAndroidInstall({
+  required String targetVersion,
+  required String packagePath,
+  Directory? directory,
+}) async {
+  final dir = directory ?? await _updateDirectory();
+  await _pendingAndroidInstallFile(dir).writeAsString(
+    jsonEncode({'targetVersion': targetVersion, 'package': packagePath}),
+  );
+}
+
+Future<void> clearPendingAndroidInstall({Directory? directory}) async {
+  try {
+    final dir = directory ?? await _updateDirectory();
+    final file = _pendingAndroidInstallFile(dir);
+    if (await file.exists()) await file.delete();
+  } catch (_) {}
+}
+
+/// 启动时结算待装记录：已升到目标版或包已不在，清记录
+/// 返回 null；仍是旧版且包还在，返回记录供弹窗续装。
+Future<PendingAndroidInstall?> pendingAndroidInstall(
+  String currentVersion, {
+  Directory? directory,
+}) async {
+  try {
+    final dir = directory ?? await _updateDirectory();
+    final file = _pendingAndroidInstallFile(dir);
+    if (!await file.exists()) return null;
+    final decoded = jsonDecode(
+      await file.readAsString(encoding: const Utf8Codec(allowMalformed: true)),
+    );
+    if (decoded is! Map) {
+      await clearPendingAndroidInstall(directory: dir);
+      return null;
+    }
+    final target = '${decoded['targetVersion'] ?? ''}';
+    final packagePath = '${decoded['package'] ?? ''}';
+    if (target.isEmpty ||
+        packagePath.isEmpty ||
+        compareUpdateBuilds(currentVersion, target) >= 0) {
+      await clearPendingAndroidInstall(directory: dir);
+      return null;
+    }
+    final package = File(packagePath);
+    if (!await package.exists() || await package.length() == 0) {
+      await clearPendingAndroidInstall(directory: dir);
+      return null;
+    }
+    return PendingAndroidInstall(
+      targetVersion: target,
+      packagePath: packagePath,
+    );
+  } catch (_) {
+    return null;
+  }
 }
 
 /// 下载安装包到缓存目录，onProgress 回调 0~1（无法拿到总长度时回调 -1）。

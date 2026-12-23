@@ -20,6 +20,7 @@ import '../v3/v3_tokens.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/page_header.dart';
+import '../widgets/paste_suffix_button.dart';
 import '../widgets/tv_focus_sections.dart';
 import 'music_player_page.dart';
 
@@ -652,6 +653,7 @@ class _MusicPageState extends State<MusicPage>
     String hint, {
     String initial = '',
     ValueChanged<String>? onChanged,
+    bool scan = false,
   }) async {
     final controller = TextEditingController(text: initial);
     // 输入即自动保存（防抖落盘）：取消/导入失败也不用重打地址。
@@ -673,6 +675,16 @@ class _MusicPageState extends State<MusicPage>
           controller: controller,
           autofocus: true,
           url: onChanged != null,
+          // TV 长链接扫码首选（310）：链接导入此前没传
+          // scanStore，电视上只能遥控逐格打长地址；与影视
+          // 配置/模块地址同口径手动输入+扫码钮。歌单名等
+          // 短文本不传，不多出扫码钮。
+          scanStore: scan ? widget.store : null,
+          scanTitle: scan ? title : null,
+          scanHint: scan
+              ? tr('粘贴音源脚本链接，点发送后电视自动导入。仅导入信任的来源。')
+              : null,
+          scanPlaceholder: scan ? 'https://…' : null,
           decoration: InputDecoration(hintText: hint),
           onChanged: changed,
           onSubmitted: (value) => Navigator.pop(context, value),
@@ -958,7 +970,13 @@ class _MusicPageState extends State<MusicPage>
             controller: controller,
             autofocus: true,
             multiline: true,
-            decoration: InputDecoration(hintText: tr('把落雪音源脚本全文粘贴到这里')),
+            decoration: InputDecoration(
+              hintText: tr('把落雪音源脚本全文粘贴到这里'),
+              // PC/手机长文本可见粘贴钮（310）；TV 不进字段内小钮。
+              suffixIcon: AppScope.of(context).television
+                  ? null
+                  : PasteSuffixButton(controller: controller, multiline: true),
+            ),
           ),
         ),
         actions: [
@@ -982,6 +1000,7 @@ class _MusicPageState extends State<MusicPage>
       tr('音源脚本链接'),
       initial: _music.lastSourceUrl,
       onChanged: _music.setLastSourceUrl,
+      scan: true,
     );
     if (url == null || url.trim().isEmpty) return;
     // 确认即先保存地址，下载/导入失败下次打开还在。

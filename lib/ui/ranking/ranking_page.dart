@@ -13,6 +13,7 @@ import '../../ranking_models.dart';
 import '../../reserve/reservation_book.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
+import '../search/search_page.dart';
 import '../shell/app_shell.dart';
 import '../theme/motion.dart';
 import '../v3/v3_tokens.dart';
@@ -643,20 +644,35 @@ class _RankingsPageState extends State<RankingsPage> {
     (_) => DetailPage(store: widget.store, drama: drama, autoplay: autoplay),
   );
 
+  /// 角色行点击：角色不是剧集、无详情页，走角色名相关
+  /// 搜索（行内「相关搜索」标注明示，不冒充角色主页）。
+  void _openCharacter(RankingCharacter character, RankingBoard board) =>
+      openPage(
+        context,
+        (_) => SearchPage(
+          store: widget.store,
+          source: SourceSite.byId(board.source),
+          query: character.name,
+        ),
+      );
+
   /// PC 右键菜单动作（预约榜不摆播放/详情假入口，
-  /// 预约走行内预约钮；其余详情/播放/追剧/下载）。
+  /// 预约走行内预约钮；角色行无剧集动作；其余详情/
+  /// 播放/追剧/下载）。
   List<DramaContextAction> _contextActions(
     RankingItem item, {
     required bool upcoming,
-  }) => upcoming
-      ? const []
-      : dramaContextActions(
-          context,
-          widget.store,
-          item.drama,
-          onDetail: () => _open(item.drama),
-          onPlay: () => _open(item.drama, autoplay: true),
-        );
+  }) {
+    final drama = item.drama;
+    if (upcoming || drama == null) return const [];
+    return dramaContextActions(
+      context,
+      widget.store,
+      drama,
+      onDetail: () => _open(drama),
+      onPlay: () => _open(drama, autoplay: true),
+    );
+  }
 
   ReservationBook get _book => ReservationBook(
     widget.store.preferences,
@@ -842,14 +858,20 @@ class _RankingsPageState extends State<RankingsPage> {
   /// 刷新重排时焦点节点、widget key 都认它不认下标，
   /// 焦点随剧走、不串到占住原下标的新剧；同榜同剧重复
   /// 出现时第二起加出现序号防节点共用。
-  static String _stableOf(Drama drama) => '${drama.source}|${drama.id}';
+  static String _stableOf(RankingItem item) {
+    final drama = item.drama;
+    if (drama != null) return '${drama.source}|${drama.id}';
+    final character = item.character;
+    // 角色行认角色 id（缺失认名字），与剧集键不撞。
+    return 'character|${character?.id.isNotEmpty == true ? character!.id : character?.name ?? item.rank}';
+  }
 
   static List<String> _stableKeys(List<RankingItem> items) {
     final seen = <String, int>{};
     return [
       for (final item in items)
         () {
-          final stable = _stableOf(item.drama);
+          final stable = _stableOf(item);
           final count = (seen[stable] ?? 0) + 1;
           seen[stable] = count;
           return count > 1 ? '$stable#$count' : stable;
@@ -1474,6 +1496,23 @@ class _RankingsPageState extends State<RankingsPage> {
             },
             itemBuilder: (context, i) {
               final item = items[i];
+              final character = item.character;
+              if (character != null) {
+                // 角色行：头像/名/星光/动态 + 相关搜索标注，
+                // 点击走角色名搜索，不进详情、不摆追剧钮。
+                return _CharacterRankRow(
+                  key: ValueKey(keys[i]),
+                  rowFocusNode: _pool.node(_rowKey(board.id, keys[i])),
+                  trailingFocusNode: _pool.node(
+                    _rowKey(board.id, keys[i], trailing: true),
+                  ),
+                  item: item,
+                  television: AppScope.tvLayoutOf(context),
+                  onTap: () => _openCharacter(character, board),
+                );
+              }
+              final drama = item.drama;
+              if (drama == null) return const SizedBox.shrink();
               final upcoming = item.isUpcoming || board.isSubscribe;
               final form = AppScope.formFactorOf(context);
               final remote =
@@ -1490,20 +1529,19 @@ class _RankingsPageState extends State<RankingsPage> {
                 repository: _repository,
                 television: AppScope.tvLayoutOf(context),
                 upcoming: upcoming,
-                reserved: upcoming && _book.isReserved(item.drama.id),
+                reserved: upcoming && _book.isReserved(drama.id),
                 onTap: () => upcoming
-                    ? unawaited(_reserve(item.drama, i, board.id, keys[i]))
-                    : _open(item.drama),
+                    ? unawaited(_reserve(drama, i, board.id, keys[i]))
+                    : _open(drama),
                 onReserve: upcoming
-                    ? () =>
-                          unawaited(_reserve(item.drama, i, board.id, keys[i]))
+                    ? () => unawaited(_reserve(drama, i, board.id, keys[i]))
                     : null,
                 // 非预约行 pad/TV 行尾快速追剧；预约行已有预约钮
                 // 不重复，手机/PC 不加钮。
-                followed: widget.store.isFavorite(item.drama.id),
+                followed: widget.store.isFavorite(drama.id),
                 onFollow: upcoming || !remote
                     ? null
-                    : () => quickFollow(context, widget.store, item.drama),
+                    : () => quickFollow(context, widget.store, drama),
                 contextActions: _contextActions(item, upcoming: upcoming),
               );
             },
@@ -1559,6 +1597,20 @@ class _RankingsPageState extends State<RankingsPage> {
           },
           itemBuilder: (context, i) {
             final item = items[i];
+            final character = item.character;
+            if (character != null) {
+              return _CharacterRankCard(
+                key: ValueKey(keys[i]),
+                cardFocusNode: _pool.node(_rowKey(board.id, keys[i])),
+                trailingFocusNode: _pool.node(
+                  _rowKey(board.id, keys[i], trailing: true),
+                ),
+                item: item,
+                onTap: () => _openCharacter(character, board),
+              );
+            }
+            final drama = item.drama;
+            if (drama == null) return const SizedBox.shrink();
             final upcoming = item.isUpcoming || board.isSubscribe;
             return _RankCard(
               key: ValueKey(keys[i]),
@@ -1569,17 +1621,17 @@ class _RankingsPageState extends State<RankingsPage> {
               item: item,
               repository: _repository,
               upcoming: upcoming,
-              reserved: upcoming && _book.isReserved(item.drama.id),
+              reserved: upcoming && _book.isReserved(drama.id),
               onTap: () => upcoming
-                  ? unawaited(_reserve(item.drama, i, board.id, keys[i]))
-                  : _open(item.drama),
+                  ? unawaited(_reserve(drama, i, board.id, keys[i]))
+                  : _open(drama),
               onReserve: upcoming
-                  ? () => unawaited(_reserve(item.drama, i, board.id, keys[i]))
+                  ? () => unawaited(_reserve(drama, i, board.id, keys[i]))
                   : null,
-              followed: widget.store.isFavorite(item.drama.id),
+              followed: widget.store.isFavorite(drama.id),
               onFollow: upcoming
                   ? null
-                  : () => quickFollow(context, widget.store, item.drama),
+                  : () => quickFollow(context, widget.store, drama),
               contextActions: _contextActions(item, upcoming: upcoming),
             );
           },
@@ -1776,6 +1828,7 @@ class _BoardChip extends StatelessWidget {
 String _rankingMetricText(RankingItem item, {required bool television}) {
   if (item.metric.isNotEmpty) return item.metric;
   final drama = item.drama;
+  if (drama == null) return '';
   if (television && drama.score.isNotEmpty) return tr('评分{0}', [drama.score]);
   if (drama.heat.isNotEmpty) return tr('{0}热度', [drama.heat]);
   return drama.views;
@@ -1792,6 +1845,8 @@ Color _rankingMetricColor(RankingItem item, {required bool television}) {
     'score' => V3.rating,
     'expect' => V3.metricExpect,
     'share' || 'collect' || 'like' => V3.metricSocial,
+    // 星光值金（官方 rec_text_item 橙金口径）。
+    'starlight' => V3.rankGold,
     _ => V3.rating,
   };
 }
@@ -1878,7 +1933,8 @@ class _RankRowState extends State<_RankRow> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    final drama = item.drama;
+    // 本行只由剧集行构建（角色行走 _CharacterRankRow）。
+    final drama = item.drama!;
     final metric = _rankingMetricText(item, television: widget.television);
     final rankColor = switch (item.rank) {
       1 => V3.rankGold,
@@ -2131,7 +2187,8 @@ class _RankCardState extends State<_RankCard> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    final drama = item.drama;
+    // 本卡只由剧集行构建（角色行走 _CharacterRankCard）。
+    final drama = item.drama!;
     final metric = _rankingMetricText(item, television: true);
     final episodes = drama.episodeLabel;
     // PC hover 显追剧胶囊+提亮，不抢键盘焦点。
@@ -2324,6 +2381,358 @@ class _RankCardState extends State<_RankCard> {
           ),
         ),
       ),
+      ),
+    );
+  }
+}
+
+/// 角色头像：官方头像原文；缺失/加载失败显首字占位，
+/// 不拿剧集封面冒充。
+class _CharacterAvatar extends StatelessWidget {
+  const _CharacterAvatar({required this.character, required this.size});
+  final RankingCharacter character;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final placeholder = ColoredBox(
+      color: V3.bgCard,
+      child: Center(
+        child: Text(
+          character.name.isEmpty ? '?' : character.name.characters.first,
+          style: TextStyle(
+            color: V3.textSecondary,
+            fontSize: size * 0.4,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+    return ClipOval(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: character.avatar.isEmpty
+            ? placeholder
+            : Image.network(
+                character.avatar,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => placeholder,
+              ),
+      ),
+    );
+  }
+}
+
+/// 「相关搜索」标注钮：角色行点击去向明示（角色名搜索，
+/// 不是角色主页/详情）；行尾焦点位与剧行追剧钮同段表。
+class _CharacterSearchChip extends StatelessWidget {
+  const _CharacterSearchChip({required this.focusNode, required this.onTap});
+  final FocusNode focusNode;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => FocusRing(
+    radius: 999,
+    child: OutlinedButton.icon(
+      focusNode: focusNode,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: V3.textSecondary,
+        side: const BorderSide(color: V3.glassCardBorder),
+        visualDensity: VisualDensity.compact,
+      ),
+      icon: const Icon(Icons.search_rounded, size: 16),
+      label: Text(tr('相关搜索')),
+      onPressed: onTap,
+    ),
+  );
+}
+
+/// 角色星光榜名次行（手机/pad/TV 列表）：名次+头像+名+
+/// 星光值+动态原文+近期标签，行尾相关搜索标注。
+class _CharacterRankRow extends StatelessWidget {
+  const _CharacterRankRow({
+    super.key,
+    required this.rowFocusNode,
+    required this.trailingFocusNode,
+    required this.item,
+    required this.television,
+    required this.onTap,
+  });
+  final FocusNode rowFocusNode;
+  final FocusNode trailingFocusNode;
+  final RankingItem item;
+  final bool television;
+  final VoidCallback onTap;
+
+  KeyEventResult _onKey(KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final intended = intendedFocusNode();
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
+        (rowFocusNode.hasPrimaryFocus || intended == rowFocusNode)) {
+      focusSync(trailingFocusNode);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+        (trailingFocusNode.hasPrimaryFocus || intended == trailingFocusNode)) {
+      focusSync(rowFocusNode);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final character = item.character!;
+    final rankColor = switch (item.rank) {
+      1 => V3.rankGold,
+      2 => V3.rankSilver,
+      3 => V3.rankBronze,
+      _ => V3.textTertiary,
+    };
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) => _onKey(event),
+      child: FocusRing(
+        radius: V3.radiusCard,
+        child: InkWell(
+          focusNode: rowFocusNode,
+          onTap: onTap,
+          hoverColor: Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(V3.radiusCard),
+          focusColor: Colors.transparent,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: television ? 64 : 52,
+                  child: Text(
+                    '${item.rank}',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: rankColor,
+                      fontSize: item.rank <= 3
+                          ? (television ? 40 : 34)
+                          : (television ? 30 : 26),
+                      fontWeight: FontWeight.w900,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                ),
+                _CharacterAvatar(
+                  character: character,
+                  size: television ? 84 : 72,
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        character.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: V3.textPrimary,
+                          fontSize: television ? 18 : V3.fontCardTitle,
+                          fontWeight: FontWeight.w600,
+                          height: 1.3,
+                        ),
+                      ),
+                      if (item.metric.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          item.metric,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: V3.rankGold,
+                            fontSize: V3.fontCardSub,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                      if (character.dynamicText.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          character.dynamicText,
+                          maxLines: television ? 2 : 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: V3.textSecondary,
+                            fontSize: V3.fontCardSub,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                      if (character.tags.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          character.tags.join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: V3.textTertiary,
+                            fontSize: V3.fontCardSub,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                _CharacterSearchChip(
+                  focusNode: trailingFocusNode,
+                  onTap: onTap,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 角色星光榜 TV 栅格卡：头像居中+TOP 角标+相关搜索
+/// 标注常显（不藏焦点后），卡/钮 OK 均走角色名搜索；
+/// 段表下键进钮与剧卡同口径。
+class _CharacterRankCard extends StatelessWidget {
+  const _CharacterRankCard({
+    super.key,
+    required this.cardFocusNode,
+    required this.trailingFocusNode,
+    required this.item,
+    required this.onTap,
+  });
+  final FocusNode cardFocusNode;
+  final FocusNode trailingFocusNode;
+  final RankingItem item;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final character = item.character!;
+    final (badgeText, badgeColor) = switch (item.rank) {
+      1 => ('TOP 1', const Color(0xFFE60023)),
+      2 => ('TOP 2', const Color(0xFFFF9500)),
+      3 => ('TOP 3', const Color(0xFF0096E6)),
+      _ => ('#${item.rank}', Colors.black54),
+    };
+    return Semantics(
+      label: character.name,
+      child: FocusRing(
+        radius: V3.radiusPoster,
+        child: InkWell(
+          focusNode: cardFocusNode,
+          onTap: onTap,
+          hoverColor: Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(V3.radiusPoster),
+          focusColor: Colors.transparent,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AspectRatio(
+                aspectRatio: 3 / 4,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(V3.radiusPoster),
+                      child: ColoredBox(
+                        color: V3.bgCard,
+                        child: Center(
+                          child: _CharacterAvatar(
+                            character: character,
+                            size: 96,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 6,
+                      top: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: badgeColor,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          badgeText,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: 6,
+                      bottom: 6,
+                      child: _CharacterSearchChip(
+                        focusNode: trailingFocusNode,
+                        onTap: onTap,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 39,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      character.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: V3.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
+                      ),
+                    ),
+                    if (character.dynamicText.isNotEmpty)
+                      Text(
+                        character.dynamicText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: V3.textSecondary,
+                          fontSize: V3.fontCardSub,
+                          height: 1.3,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                height: 20,
+                child: item.metric.isEmpty
+                    ? null
+                    : Text(
+                        item.metric,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: V3.rankGold,
+                          fontSize: V3.fontCardSubTv,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

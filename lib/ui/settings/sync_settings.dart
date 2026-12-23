@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../sync/migration.dart';
+import '../../sync/record_merge.dart';
 import '../../sync/sync_service.dart';
 import '../../sync/webdav_client.dart';
 import '../app_scope.dart';
@@ -73,6 +74,44 @@ Future<bool> _confirm(
   return accepted ?? false;
 }
 
+/// 接收方式确认：默认合并（只合管理员历史/收藏，本机
+/// 用户与设置保留），整包覆盖是显式选项。取消返回 null。
+Future<RecordImportMode?> _confirmImportMode(
+  BuildContext context, {
+  required String title,
+  required String message,
+}) => showDialog<RecordImportMode>(
+  context: context,
+  builder: (context) => AlertDialog(
+    title: Text(title),
+    content: Text(message),
+    actions: [
+      FocusRing(
+        radius: 20,
+        child: TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('取消')),
+        ),
+      ),
+      FocusRing(
+        radius: 20,
+        child: TextButton(
+          onPressed: () => Navigator.pop(context, RecordImportMode.overwrite),
+          child: Text(tr('整包覆盖')),
+        ),
+      ),
+      FocusRing(
+        radius: 20,
+        child: FilledButton(
+          autofocus: true,
+          onPressed: () => Navigator.pop(context, RecordImportMode.merge),
+          child: Text(tr('合并接收')),
+        ),
+      ),
+    ],
+  ),
+);
+
 /// 设置「数据中心」分组里的云同步与换机迁移卡片。
 /// 手机触摸 / PC 鼠标 / TV 遥控共用 SettingsTile 焦点体系。
 class SyncSettingsCard extends StatefulWidget {
@@ -94,6 +133,20 @@ class SyncSettingsCard extends StatefulWidget {
 }
 
 class _SyncSettingsCardState extends State<SyncSettingsCard> {
+  /// 异步行消失还焦锚点（310）：configured 行整批消失
+  /// （清配置）落 WebDAV 行，冲突/补装行消失落换机迁移
+  /// 行；正聚焦行被拆时焦点不悬空等自救乱送。
+  final _webdavFocus = FocusNode(debugLabel: 'sync-webdav-focus');
+  final _migrationFocus = FocusNode(debugLabel: 'sync-migration-focus');
+  Set<String>? _prevRowKeys;
+
+  @override
+  void dispose() {
+    _webdavFocus.dispose();
+    _migrationFocus.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -117,6 +170,36 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
       listenable: Listenable.merge([service, store]),
       builder: (context, _) {
         final lastSync = service.lastSyncAt;
+        // 异步行消失还焦（310）：与下方条件行同口径登记
+        // 当前行集，行集缩小且焦点已悬空时落锚点行；
+        // 焦点在真实节点上 refocusIfLost 不抢。
+        final rowKeys = <String>{
+          if (service.configured) ...[
+            'sync-auto',
+            'sync-now',
+            'sync-force-upload',
+            if (service.remoteCorrupt) 'sync-remote-corrupt',
+            'sync-force-download',
+            if (service.hasPendingConflict) 'sync-conflict',
+          ],
+          if (store.hasRestoredModules) 'sync-restored-modules',
+        };
+        final disappeared = _prevRowKeys?.difference(rowKeys) ?? const {};
+        if (disappeared.isNotEmpty) {
+          const configuredRows = {
+            'sync-auto',
+            'sync-now',
+            'sync-force-upload',
+            'sync-remote-corrupt',
+            'sync-force-download',
+          };
+          refocusIfLost(
+            disappeared.any(configuredRows.contains)
+                ? _webdavFocus
+                : _migrationFocus,
+          );
+        }
+        _prevRowKeys = rowKeys;
         // 全卡稳定 ValueKey：remoteCorrupt/冲突/补装入口异步
         // 插入时，其后 tile 的元素与焦点节点按 key 对位，
         // 不按位置复用变身成新入口（TV 焦点停在原项上）。
@@ -124,6 +207,7 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
           children: [
             SettingsTile(
               key: const ValueKey('sync-webdav'),
+              focusNode: _webdavFocus,
               title: tr('WebDAV 云同步'),
               subtitle: !admin
                   ? tr('需要管理员')
@@ -163,7 +247,8 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                 onTap: () async {
                   final outcome = await service.syncNow();
                   if (!context.mounted) return;
-                  if (outcome == SyncOutcome.downloaded) {
+                  if (outcome == SyncOutcome.downloaded ||
+                      outcome == SyncOutcome.merged) {
                     unawaited(offerRestoredModules(context, store));
                   }
                   _snack(context, service.status);
@@ -291,7 +376,8 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                       useRemote: useRemote,
                     );
                     if (!context.mounted) return;
-                    if (outcome == SyncOutcome.downloaded) {
+                    if (outcome == SyncOutcome.downloaded ||
+                        outcome == SyncOutcome.merged) {
                       unawaited(offerRestoredModules(context, store));
                     }
                     _snack(context, service.status);
@@ -312,6 +398,7 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
               ),
             SettingsTile(
               key: const ValueKey('sync-migration'),
+              focusNode: _migrationFocus,
               title: tr('换机迁移'),
               subtitle: tr('同 Wi-Fi 下 6 位配对码把记录传到新设备'),
               icon: Icons.swap_horiz_rounded,
@@ -563,10 +650,15 @@ class _MigrationViewState extends State<MigrationView>
   // 停止发送后停止钮消失，焦点落发送行不掉 scope。
   final _sendFocus = FocusNode(debugLabel: 'migration-send');
 
+  /// 重新发现后设备行整批替换：正聚焦设备行被拆时落
+  /// 「从旧设备接收」行，不悬空（310）。
+  final _receiveFocus = FocusNode(debugLabel: 'migration-receive');
+
   @override
   void dispose() {
     _sender?.dispose();
     _sendFocus.dispose();
+    _receiveFocus.dispose();
     _pin.dispose();
     _manualAddress.dispose();
     super.dispose();
@@ -627,6 +719,7 @@ class _MigrationViewState extends State<MigrationView>
           ? tr('没发现设备：确认旧设备已开启迁移且在同一 Wi-Fi，也可手动填地址')
           : null;
     });
+    refocusIfLost(_receiveFocus);
   }
 
   Future<void> _receive() async {
@@ -645,22 +738,27 @@ class _MigrationViewState extends State<MigrationView>
       _message = null;
     });
     final receiver = MigrationReceiver(device);
+    // 默认合并，整包覆盖显式选；确认时定下，载荷到达后照此导入。
+    var mode = RecordImportMode.merge;
     try {
-      // 确认前置：先拿摘要弹确认，点「接收并恢复」后发送端
+      // 确认前置：先拿摘要弹确认，选合并/覆盖后发送端
       // 才发载荷；取消时发送端换新配对码、不会误报完成。
       final envelope = await receiver.fetch(
         _pin.text,
         confirm: (summary) async {
           if (!mounted) return false;
-          return _confirm(
+          final chosen = await _confirmImportMode(
             context,
             title: tr('接收迁移数据？'),
             message: tr(
               '来自 {0}（{1}），包含 {2} 个用户、{3} 个模块清单。'
-              '将替换本机追剧、记录、收藏、听歌记录、设置和站源开关；'
-              '已下载视频保留，本机显示形态不变，恢复失败自动回滚，'
-              '完成后可选择安装缺少的模块。'
+              '「合并接收」（默认）：只把旧设备管理员的观看记录与收藏按剧合并到本机'
+              '（同剧取较新记录、收藏取并集、已删的不带回），'
+              '本机用户、设置、听歌和其他用户记录保留，管理员密码不变。'
+              '「整包覆盖」：替换本机追剧、记录、收藏、听歌记录、设置和站源开关，'
               '若旧设备设了管理员密码，恢复后用那个密码登录。'
+              '已下载视频保留，本机显示形态不变，失败自动回滚，'
+              '完成后可选择安装缺少的模块。'
               '迁移数据未加密，含观看与搜索历史，请确认是自己的设备。',
               [
                 summary.deviceName,
@@ -671,8 +769,10 @@ class _MigrationViewState extends State<MigrationView>
                 summary.modules,
               ],
             ),
-            action: tr('接收并恢复'),
           );
+          if (chosen == null) return false;
+          mode = chosen;
+          return true;
         },
       );
       if (!mounted) return;
@@ -680,11 +780,14 @@ class _MigrationViewState extends State<MigrationView>
       await widget.store.importBackup(
         envelope.payload,
         preserveDisplayMode: true,
+        mode: mode,
       );
       if (!mounted) return;
       _pin.clear();
       _manualAddress.clear();
-      _message = tr('迁移完成，记录已恢复');
+      _message = mode == RecordImportMode.merge
+          ? tr('迁移完成，记录已合并')
+          : tr('迁移完成，记录已恢复');
       unawaited(offerRestoredModules(context, widget.store));
     } catch (failure) {
       if (mounted) setState(() => _message = '$failure');
@@ -778,6 +881,7 @@ class _MigrationViewState extends State<MigrationView>
         SettingsCard(
           children: [
             SettingsTile(
+              focusNode: _receiveFocus,
               title: tr('从旧设备接收'),
               subtitle: tr('发现同 Wi-Fi 的旧设备，输入配对码拉取'),
               icon: Icons.download_rounded,

@@ -6,6 +6,7 @@ import 'package:duanju_app/local_resources.dart'
 import 'package:duanju_app/remote/remote_protocol.dart';
 import 'package:duanju_app/remote/remote_server.dart';
 import 'package:duanju_app/remote/scan_push_page.dart';
+import 'package:duanju_app/sync/record_merge.dart';
 import 'package:duanju_app/ui/app_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,10 +54,15 @@ void main() {
       store: store,
       television: true,
       onConfigUrl: (url) async => '已载入 $url',
-      onSync: ({String? vodConfig, String? backup}) async {
-        syncedBackup = backup ?? '';
-        return '播放记录与设置已同步';
-      },
+      onSync:
+          ({
+            String? vodConfig,
+            String? backup,
+            RecordImportMode mode = RecordImportMode.merge,
+          }) async {
+            syncedBackup = backup ?? '';
+            return '播放记录与设置已同步';
+          },
       onScript:
           ({
             required String name,

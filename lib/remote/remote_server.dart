@@ -9,10 +9,16 @@ import '../app_language.dart';
 import '../lan_util.dart'
     show isPrivateIpv4, lanTokenMatches, localLanAddresses;
 import '../local_store.dart';
+import '../sync/migration.dart' show migrationBeaconPort;
+import '../sync/record_merge.dart';
+import 'lan_merge.dart';
 import 'remote_protocol.dart';
 
 /// 扫码推送接收器（305）：局域网 HTTP 服务，TV 模式自动
 /// 开启、PC/手机在扫码推送页手动开启（设置开关落盘）。
+/// 310 智能互联共用本服务：开启期间 UDP 广播本机（换机
+/// 发现端口、独立标记），同 Wi-Fi 设备在数据中心点选即
+/// 双向合并（/lan-merge，首次确认后记住免确认）。
 ///
 /// 手机扫屏幕二维码（一次性令牌、5 分钟过期、成功作废
 /// 可刷新）后可推：影视配置地址（/config）、播放记录/
@@ -88,13 +94,36 @@ class RemoteReceiver extends ChangeNotifier {
   HttpServer? _server;
   LocalStore? _store;
   Future<String> Function(String url)? _onConfigUrl;
-  Future<String> Function({String? vodConfig, String? backup})? _onSync;
+  Future<String> Function({
+    String? vodConfig,
+    String? backup,
+    RecordImportMode mode,
+  })?
+  _onSync;
   Future<String> Function({
     required String name,
     required List<int> bytes,
     required bool overwrite,
   })?
   _onScript;
+  // 智能互联：执行双向合并（app 层合并对方备份后现导出
+  // 回传）与首次确认弹窗。确认回调缺席（无界面）即拒绝，
+  // 不静默放行陌生设备。
+  Future<LanMergeOutcome> Function({
+    required String backup,
+    required String vodConfig,
+  })?
+  _onLanMerge;
+  Future<bool> Function({required String deviceName, required String host})?
+  _onLanMergeConfirm;
+  // 智能互联广播（换机发现端口）：服务开启期间每 2 秒
+  // 广播本机 id/名/端口/可接收状态，停服即停广播。
+  RawDatagramSocket? _beaconSocket;
+  Timer? _beaconTimer;
+  // 首次确认被拒冷却：1 分钟内陌生设备不再弹窗（全局，
+  // 防轮换设备 id 反复刷确认框骚扰电视；已记住设备免
+  // 确认不受影响）。
+  DateTime? _lanMergeRejectedUntil;
   // 扫码推送一次性令牌：二维码只给本次推送用，任一推送
   // 成功即轮换，拍下旧码不能反复改接收端。
   String _configToken = '';
@@ -233,13 +262,25 @@ class RemoteReceiver extends ChangeNotifier {
     required LocalStore? store,
     required bool television,
     Future<String> Function(String url)? onConfigUrl,
-    Future<String> Function({String? vodConfig, String? backup})? onSync,
+    Future<String> Function({
+      String? vodConfig,
+      String? backup,
+      RecordImportMode mode,
+    })?
+    onSync,
     Future<String> Function({
       required String name,
       required List<int> bytes,
       required bool overwrite,
     })?
     onScript,
+    Future<LanMergeOutcome> Function({
+      required String backup,
+      required String vodConfig,
+    })?
+    onLanMerge,
+    Future<bool> Function({required String deviceName, required String host})?
+    onLanMergeConfirm,
   }) async {
     _store = store;
     // 锁定瞬间作废在途任务的授权代次：已读完/正读请求体
@@ -262,6 +303,8 @@ class RemoteReceiver extends ChangeNotifier {
     _onConfigUrl = onConfigUrl ?? _onConfigUrl;
     _onSync = onSync ?? _onSync;
     _onScript = onScript ?? _onScript;
+    _onLanMerge = onLanMerge ?? _onLanMerge;
+    _onLanMergeConfirm = onLanMergeConfirm ?? _onLanMergeConfirm;
     final want =
         store != null &&
         (_sessionEnabled || shouldRun(store, television: television));
@@ -321,10 +364,12 @@ class RemoteReceiver extends ChangeNotifier {
       _configTokenExpiresAt = DateTime.now().add(scanInputTtl);
       _configStatus = '';
       server.listen(_handle, onError: (_, _) {});
+      unawaited(_beacon());
       notifyListeners();
     } catch (_) {
       // 端口/网络不可用时静默失败，页面会显示未开启。
       // 已绑定的 socket 必须关掉，不能只丢引用留裸监听。
+      _stopBeacon();
       final server = _server;
       _server = null;
       _configToken = '';
@@ -334,9 +379,63 @@ class RemoteReceiver extends ChangeNotifier {
     }
   }
 
+  /// 智能互联广播：与换机迁移同端口不同标记，两边发现
+  /// 互不误认。ready 随管理员锁定状态走，对方列表里能
+  /// 明示「需解锁」而不是点下去才失败。
+  Future<void> _beacon() async {
+    try {
+      final socket = await RawDatagramSocket.bind(
+        InternetAddress.anyIPv4,
+        0,
+        reuseAddress: true,
+      );
+      if (!running) {
+        socket.close();
+        return;
+      }
+      _beaconSocket = socket;
+      socket.broadcastEnabled = true;
+      void send() {
+        final store = _store;
+        if (!running || store == null) return;
+        final packet = utf8.encode(
+          jsonEncode({
+            'app': lanMergeAppTag,
+            'v': 1,
+            'id': LanMergeTrust(store.preferences).deviceId,
+            'name': lanMergeDeviceName(),
+            'port': port,
+            'ready': _canReceive,
+          }),
+        );
+        try {
+          socket.send(
+            packet,
+            InternetAddress('255.255.255.255'),
+            migrationBeaconPort,
+          );
+        } catch (_) {}
+      }
+
+      send();
+      _beaconTimer?.cancel();
+      _beaconTimer = Timer.periodic(const Duration(seconds: 2), (_) => send());
+    } catch (_) {
+      // 广播不可用时智能互联发现不到本机，扫码推送不受影响。
+    }
+  }
+
+  void _stopBeacon() {
+    _beaconTimer?.cancel();
+    _beaconTimer = null;
+    _beaconSocket?.close();
+    _beaconSocket = null;
+  }
+
   Future<void> stop() async {
     _desired = false;
     _generation++;
+    _stopBeacon();
     final server = _server;
     _server = null;
     // 停用即作废推送令牌，旧二维码不可复用。
@@ -400,6 +499,8 @@ class RemoteReceiver extends ChangeNotifier {
           await _respond(request, HttpStatus.ok, {'ok': true});
         case ('POST', '/sync'):
           await _syncFromPhone(request);
+        case ('POST', '/lan-merge'):
+          await _lanMerge(request, remote);
         case ('POST', '/script'):
           await _pushScript(request);
         case ('GET', '/input'):
@@ -650,8 +751,16 @@ class RemoteReceiver extends ChangeNotifier {
       final body = await _readJson(request, maxBytes: 20 * 1024 * 1024);
       final vod = body?['vodConfig'];
       final backup = body?['backup'];
+      // 旧版发送端不带 mode：按默认合并处理，不整包覆盖
+      // 接收端记录（合并不会丢本机数据）。
+      final mode = switch (body?['mode']) {
+        null || 'merge' => RecordImportMode.merge,
+        'overwrite' => RecordImportMode.overwrite,
+        _ => null,
+      };
       if ((vod != null && (vod is! String || !isValidConfigPushUrl(vod))) ||
           (backup != null && backup is! String) ||
+          mode == null ||
           (vod == null && backup == null)) {
         await _respond(request, HttpStatus.badRequest, {
           'message': tr('同步内容不对'),
@@ -676,6 +785,7 @@ class RemoteReceiver extends ChangeNotifier {
       final message = await sync(
         vodConfig: vod as String?,
         backup: backup as String?,
+        mode: mode,
       );
       _rotatePushToken(generation);
       _configStatus = message;
@@ -683,6 +793,140 @@ class RemoteReceiver extends ChangeNotifier {
       await _respond(request, HttpStatus.ok, {'message': message});
     } catch (failure) {
       _configStatus = tr('同步失败：{0}', [failure]);
+      notifyListeners();
+      await _respond(request, HttpStatus.badRequest, {
+        'message': _configStatus,
+      });
+    } finally {
+      _releaseBusy();
+    }
+  }
+
+  /// 智能互联双向合并（310 路 G）：对方带备份过来，本机
+  /// 合并后回传合并结果，对方再合并即两端收敛。无同步
+  /// 码：已记住设备出示令牌免确认，陌生设备首次弹窗
+  /// 确认、确认后互发记住令牌；拒绝进 1 分钟冷却防刷框。
+  /// 只合管理员记录（合并引擎口径），本机用户/设置保留。
+  Future<void> _lanMerge(HttpRequest request, String remote) async {
+    if (!_claimBusy()) {
+      await _respond(request, HttpStatus.conflict, {
+        'message': tr('对方正在处理上一个请求，请稍等再点'),
+      });
+      return;
+    }
+    final generation = _generation;
+    try {
+      // 备份上限 8MiB，嵌进 JSON 转义后还会变大：上限给足。
+      final body = await _readJson(request, maxBytes: 20 * 1024 * 1024);
+      final peerId = body?['deviceId'];
+      final backup = body?['backup'];
+      final vodConfig = body?['vodConfig'];
+      final token = body?['token'];
+      final returnToken = body?['returnToken'];
+      final rawName = body?['deviceName']?.toString().trim() ?? '';
+      final peerName = rawName.isEmpty
+          ? tr('糖果设备')
+          : rawName.substring(0, rawName.length > 64 ? 64 : rawName.length);
+      if (peerId is! String ||
+          !isValidLanMergeDeviceId(peerId) ||
+          backup is! String ||
+          backup.isEmpty ||
+          (vodConfig != null && vodConfig is! String) ||
+          (vodConfig is String &&
+              vodConfig.isNotEmpty &&
+              !isValidConfigPushUrl(vodConfig)) ||
+          (token != null && token is! String) ||
+          (returnToken != null &&
+              (returnToken is! String || returnToken.length < 32))) {
+        await _respond(request, HttpStatus.badRequest, {
+          'message': tr('智能互联数据不对，本机记录未改动'),
+        });
+        return;
+      }
+      final store = _store;
+      final merge = _onLanMerge;
+      if (store == null || merge == null) {
+        await _respond(request, HttpStatus.serviceUnavailable, {
+          'message': tr('对方还没准备好智能互联，请在对方打开糖果数据中心再试'),
+        });
+        return;
+      }
+      final trust = LanMergeTrust(store.preferences);
+      if (peerId == trust.deviceId) {
+        await _respond(request, HttpStatus.badRequest, {
+          'message': tr('不能和自己合并'),
+        });
+        return;
+      }
+      if (!_canReceive) {
+        await _respond(request, HttpStatus.forbidden, {
+          'message': tr('对方当前不能合并（需管理员未锁定），请在对方切到管理员并解锁后重试'),
+        });
+        return;
+      }
+      final remembered = trust.isTrusted(peerId, token as String?);
+      String? issuedToken;
+      if (!remembered) {
+        final rejectedUntil = _lanMergeRejectedUntil;
+        if (rejectedUntil != null && rejectedUntil.isAfter(DateTime.now())) {
+          await _respond(request, HttpStatus.tooManyRequests, {
+            'message': tr('对方刚刚拒绝了合并，稍等一分钟再试'),
+          });
+          return;
+        }
+        final confirm = _onLanMergeConfirm;
+        final accepted =
+            confirm != null &&
+            await confirm(deviceName: peerName, host: remote);
+        if (!accepted) {
+          _lanMergeRejectedUntil = DateTime.now().add(
+            const Duration(minutes: 1),
+          );
+          _configStatus = tr('已拒绝 {0} 的智能互联合并', [peerName]);
+          notifyListeners();
+          await _respond(request, HttpStatus.forbidden, {
+            'code': 'rejected',
+            'message': tr('对方未确认本次合并，本机记录未改动'),
+          });
+          return;
+        }
+        _lanMergeRejectedUntil = null;
+      }
+      // 确认等待期间关接收/锁定：旧授权中止不合并。
+      if (_staleGeneration(generation) || !_canReceive) {
+        await _respond(request, HttpStatus.conflict, {
+          'message': tr('对方状态已变化，本次合并已取消，请重新点设备合并'),
+        });
+        return;
+      }
+      _configStatus = tr('正在与 {0} 双向合并…', [peerName]);
+      notifyListeners();
+      final outcome = await merge(
+        backup: backup,
+        vodConfig: (vodConfig as String?) ?? '',
+      );
+      // 合并成功才发/记令牌：失败不记住，下次仍走确认。
+      if (!remembered) {
+        issuedToken = await trust.issueToken(peerId, peerName);
+      }
+      if (returnToken is String) {
+        // 对方点选即同意我以后免确认回推：记下它发的令牌，
+        // 电视回推手机、手机推电视两个方向都通。
+        await trust.rememberPeerToken(peerId, peerName, returnToken);
+      }
+      _configStatus = outcome.message;
+      notifyListeners();
+      await _respond(request, HttpStatus.ok, {
+        'ok': true,
+        'backup': outcome.backup,
+        'vodConfig': outcome.vodConfig,
+        'deviceId': trust.deviceId,
+        'deviceName': lanMergeDeviceName(),
+        'message': outcome.message,
+        'token': ?issuedToken,
+      });
+    } catch (failure) {
+      _configStatus = tr('智能互联合并失败：{0}', [failure]);
       notifyListeners();
       await _respond(request, HttpStatus.badRequest, {
         'message': _configStatus,

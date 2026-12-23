@@ -152,6 +152,13 @@ def main() -> None:
     print(f"上游 {remote}，本地 {local}")
     if not newer(remote, local):
         print("本地已是最新，无需同步")
+        # 通道修复（310 根因）：本地版可能由手动补丁升版而
+        # 通道没跟上（内置 1.0.16、latest.json 停 1.0.15），
+        # 此前直接 return，通道永远追不上。publish 幂等
+        # （固定时间戳同内容同哈希），每次顺手发布对齐，
+        # 无脱节时不产生 diff。
+        if not args.dry_run:
+            publish_hongguo_module()
         return
     print(f"main.js {len(code)} 字节，sha256 {hashlib.sha256(code.encode()).hexdigest()[:16]}…")
     if args.dry_run:

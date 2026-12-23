@@ -61,6 +61,11 @@ jobs:
       platforms: ${{ steps.plan.outputs.platforms }}
     steps:
       - uses: actions/checkout@v4
+      # 红果热更新通道必须与内置同版（310 实证：内置 1.0.16、
+      # 通道停 1.0.15，老用户永远热更新不到且无报错）。prepare
+      # 是所有出包路径的共同前置，卡版在此直接拦发版。
+      - name: 校验红果热更新通道与内置同版
+        run: python3 scripts/check_hongguo_channel.py
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}

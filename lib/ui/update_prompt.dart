@@ -35,7 +35,11 @@ void startBackgroundStartupTasks(BuildContext context, LocalStore store) {
   // 有新版静默下载校验并热替换，失败保留旧版。设置里可关闭。
   Future<void> checkHongguo() async {
     if (!store.hongguoAutoUpdate || store.locked) return;
-    await repository.updateBundledModules().catchError((_) => '');
+    // 自动检查静默：结论（含失败原因）已由 native 落盘，
+    // 设置「检查红果模块更新」副标题回显上次检查结果。
+    await repository.updateBundledModules().catchError(
+      (_) => const BundledModuleUpdateResult(),
+    );
   }
 
   unawaited(checkHongguo());
@@ -96,6 +100,17 @@ Future<void> _checkAppUpdateAtStartup(
       } catch (_) {
         // 结算失败不挡正常更新检查。
       }
+    }
+    // 安卓待装续装（310 TV 安卓 9）：上次下载完安装界面
+    // 没起来/授权后没装，启动直接给继续安装，不重下。
+    // 已处理过待装就不叠新版横幅（多半是同一版本）。
+    if (Platform.isAndroid && context.mounted) {
+      try {
+        if (await _resumePendingAndroidInstall(context, current)) return;
+      } catch (_) {
+        // 续装失败不挡正常更新检查。
+      }
+      if (!context.mounted) return;
     }
     if (!store.checkUpdates) return;
     final latest = await repository.checkUpdate(current);
@@ -214,6 +229,77 @@ Future<void> _showUpdateFailure(
   } else if (choice == 'download' && failure.downloadUrl.isNotEmpty) {
     await _openRelease(context, failure.downloadUrl);
   }
+}
+
+/// 有待装包时弹窗续装；返回是否已处理（处理过就不再叠
+/// 新版横幅）。稍后只关本次弹窗，记录保留，下次启动再问；
+/// 继续安装失败明示原因，记录同样保留可再试。
+Future<bool> _resumePendingAndroidInstall(
+  BuildContext context,
+  String current,
+) async {
+  final pending = await pendingAndroidInstall(current);
+  if (pending == null || !context.mounted) return false;
+  final resume = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(tr('新版本已下载，继续安装？')),
+      content: Text(
+        tr('{0} 的安装包已经下载好，上次没有装上。点「继续安装」直接打开系统安装界面，不用重新下载。', [
+          pending.targetVersion,
+        ]),
+      ),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(tr('稍后')),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(tr('继续安装')),
+          ),
+        ),
+      ],
+    ),
+  );
+  if (resume != true || !context.mounted) return true;
+  if (!await _ensureInstallPermission(context)) return true;
+  if (!context.mounted) return true;
+  try {
+    var outcome = await AppUpdater.install(
+      pending.packagePath,
+      targetVersion: pending.targetVersion,
+    );
+    if (outcome == 'permission' && context.mounted) {
+      // 授权回来必须重试安装，旧逻辑到此 return 是死路。
+      if (await _ensureInstallPermission(context) && context.mounted) {
+        outcome = await AppUpdater.install(
+          pending.packagePath,
+          targetVersion: pending.targetVersion,
+        );
+      }
+    }
+    if (context.mounted && outcome == 'installer') {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('已打开系统安装界面，确认安装后糖果会自动重启'))));
+    }
+  } on PlatformException catch (failure) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('更新失败：{0}', [failure.message ?? failure.code])),
+        ),
+      );
+    }
+  }
+  return true;
 }
 
 Future<void> checkUpdateManually(BuildContext context) async {
@@ -374,11 +460,17 @@ class _UpdateDialogContent extends StatelessWidget {
   }
 }
 
+/// 本次运行已确认系统设置页打不开（310 TV 安卓 9 厂商
+/// 设置无未知来源页）：不再反复弹「去开启」，直达安装器
+/// 由它拦截提示。
+var _installPermissionSettingsUnavailable = false;
+
 /// 更新前先把「安装未知应用」权限要到位并说清用途：
 /// 没有它，系统不会让糖果自己装新版本，只能每次都跳到浏览器手动装。
 /// 用户从设置回来后自动继续，安装包已经下载好的不会重下。
 Future<bool> _ensureInstallPermission(BuildContext context) async {
   if (await AppUpdater.canInstall()) return true;
+  if (_installPermissionSettingsUnavailable) return true;
   for (var attempt = 0; attempt < 3; attempt++) {
     if (!context.mounted) return false;
     final open = await showDialog<bool>(
@@ -410,7 +502,20 @@ Future<bool> _ensureInstallPermission(BuildContext context) async {
       ),
     );
     if (open != true) return false;
-    await AppUpdater.openInstallPermission();
+    try {
+      await AppUpdater.openInstallPermission();
+    } on PlatformException {
+      // 310 TV 安卓 9：设置页根本打不开时旧逻辑未捕获抛
+      // 错、无任何界面。明示后放行直达安装器（它会拦截
+      // 并给设置入口），本次运行不再重复弹此窗。
+      _installPermissionSettingsUnavailable = true;
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('这台设备打不开「安装未知应用」设置页，将直接尝试安装'))),
+        );
+      }
+      return true;
+    }
     if (!context.mounted) return false;
     final granted = await showDialog<bool>(
       context: context,
@@ -445,6 +550,14 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
   if (!context.mounted) return;
   final progress = UpdateProgress();
   final navigator = Navigator.of(context, rootNavigator: true);
+  // 下载弹窗只关一次：安装阶段抛错时 catch 再 pop 会误退
+  // 底层页面，错误提示也随 context 卸载丢失（310 同类）。
+  var downloadDialogClosed = false;
+  void closeDownloadDialog() {
+    if (downloadDialogClosed) return;
+    downloadDialogClosed = true;
+    if (navigator.canPop()) navigator.pop();
+  }
   unawaited(
     showDialog<void>(
       context: context,
@@ -468,14 +581,30 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
       onRoute: (index, total, route) =>
           progress.setStage(tr('线路 {0}/{1} · {2}', [index, total, route])),
     );
-    if (navigator.canPop()) navigator.pop();
-    if (!context.mounted) return;
-    if (!await _ensureInstallPermission(context)) return;
-    final outcome = await AppUpdater.install(
+    closeDownloadDialog();
+    // 310 TV：下载完安装不以页面 context 存活为前提。
+    // 旧逻辑 context 已卸载（下载中 BACK 误退底层页等）
+    // 就 return，包下完无安装界面。权限弹窗需要 context，
+    // 页面还在才问；页面没了也照样拉安装器，待装记录
+    // 已在 install 内落盘，失败下次启动续装。
+    if (context.mounted && !await _ensureInstallPermission(context)) {
+      return;
+    }
+    var outcome = await AppUpdater.install(
       file.path,
       targetVersion: update.version,
       downloadUrl: update.url,
     );
+    if (outcome == 'permission' && context.mounted) {
+      // 授权回来必须重试安装：旧逻辑只开权限就 return，
+      // 下载完永远等不到安装界面（310 根因之一）。
+      if (!await _ensureInstallPermission(context)) return;
+      outcome = await AppUpdater.install(
+        file.path,
+        targetVersion: update.version,
+        downloadUrl: update.url,
+      );
+    }
     if (outcome == 'restarting') {
       // Windows：升级助手已拉起，关闭本进程让它静默安装，
       // 装完自动重新启动，不走浏览器、不用手动关软件。
@@ -490,19 +619,27 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
     }
     if (!context.mounted) return;
     if (outcome == 'permission') {
-      await _ensureInstallPermission(context);
+      // 二次仍要授权（用户没开开关）：明示包已下载好，
+      // 开启后下次启动会续装，不假装已打开安装界面。
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('安装包已下载好，开启「安装未知应用」后重新打开糖果即可继续安装'))),
+      );
       return;
     }
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(tr('已打开系统安装界面，确认安装后糖果会自动重启'))));
   } catch (failure) {
-    if (navigator.canPop()) navigator.pop();
+    closeDownloadDialog();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          failure is AppFailure ? tr('更新失败：{0}', [failure]) : tr('更新失败，请稍后再试'),
+          failure is AppFailure
+              ? tr('更新失败：{0}', [failure])
+              : failure is PlatformException
+              ? tr('更新失败：{0}', [failure.message ?? failure.code])
+              : tr('更新失败，请稍后再试'),
         ),
       ),
     );
@@ -548,46 +685,54 @@ class _UpdateDownloadDialog extends StatelessWidget {
   final UpdateProgress progress;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(tr('正在下载新版本')),
-    content: ListenableBuilder(
-      listenable: progress,
-      builder: (context, _) {
-        final percent = progress.value <= 0
-            ? null
-            : '${(progress.value * 100).clamp(0, 100).toStringAsFixed(0)}%';
-        final mega = (progress.received / 1024 / 1024).toStringAsFixed(1);
-        final total = progress.total > 0
-            ? ' / ${(progress.total / 1024 / 1024).toStringAsFixed(1)} MB'
-            : ' MB';
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            LinearProgressIndicator(
-              value: progress.value <= 0 ? null : progress.value,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              percent == null
-                  ? tr('已下载 {0}{1}', [mega, total])
-                  : tr('已下载 {0}{1} · {2}', [mega, total, percent]),
-            ),
-            if (progress.stage.isNotEmpty) ...[
-              const SizedBox(height: 4),
+  // 下载中 BACK 不关弹窗（310 P1）：barrierDismissible 只挡
+  // 点外侧，遥控/系统返回此前能把弹窗 pop 掉，随后代码里
+  // 关弹窗的 navigator.pop() 会误退底层页面。PopScope 拦
+  // 返回，下载结束代码 imperative pop 照常关（与迁移弹窗
+  // 同口径）。
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    child: AlertDialog(
+      title: Text(tr('正在下载新版本')),
+      content: ListenableBuilder(
+        listenable: progress,
+        builder: (context, _) {
+          final percent = progress.value <= 0
+              ? null
+              : '${(progress.value * 100).clamp(0, 100).toStringAsFixed(0)}%';
+          final mega = (progress.received / 1024 / 1024).toStringAsFixed(1);
+          final total = progress.total > 0
+              ? ' / ${(progress.total / 1024 / 1024).toStringAsFixed(1)} MB'
+              : ' MB';
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              LinearProgressIndicator(
+                value: progress.value <= 0 ? null : progress.value,
+              ),
+              const SizedBox(height: 12),
               Text(
-                progress.stage,
+                percent == null
+                    ? tr('已下载 {0}{1}', [mega, total])
+                    : tr('已下载 {0}{1} · {2}', [mega, total, percent]),
+              ),
+              if (progress.stage.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  progress.stage,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+              const SizedBox(height: 6),
+              Text(
+                tr('下载完成后会自动升级并重新启动，不需要再去浏览器。'),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
-            const SizedBox(height: 6),
-            Text(
-              tr('下载完成后会自动升级并重新启动，不需要再去浏览器。'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        );
-      },
+          );
+        },
+      ),
     ),
   );
 }

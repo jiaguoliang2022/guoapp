@@ -52,7 +52,8 @@ List<String> hotSearchWords(RankingPage page, {int limit = 10}) {
   final words = <String>[];
   final seen = <String>{};
   for (final item in page.items) {
-    final title = item.drama.title.trim();
+    // 热搜词只取剧集行标题；角色行不冒充热搜词。
+    final title = item.drama?.title.trim() ?? '';
     if (title.isEmpty || !seen.add(title)) continue;
     words.add(title);
     if (words.length >= limit) break;

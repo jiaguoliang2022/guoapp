@@ -1,4 +1,34 @@
 const englishTexts = <String, String>{
+  '跳过进入': 'Skip and enter',
+  '禁用站源': 'Disable source',
+  '禁用站源失败：{0}': 'Failed to disable source: {0}',
+  '{0}\n\n可以直接重试，或在网络设置中修改代理后重试；也可以跳过进入（该站源可能不可用，下次启动会再注册），或禁用该站源后进入。':
+      '{0}\n\nRetry, or change the proxy in network settings and retry. You can also skip and enter (this source may not work; registration will retry next launch), or disable this source and enter.',
+  '已跳过 {0} 个不支持的文件（只认 .json 配置、.py/.js 爬虫、.zip 模块包）：{1}':
+      'Skipped {0} unsupported file(s) (only .json configs, .py/.js spiders and .zip module packages): {1}',
+  '没有可导入的文件（只认 .json 配置、.py/.js 爬虫、.zip 模块包）':
+      'No importable files (only .json configs, .py/.js spiders and .zip module packages)',
+  '松开导入配置 / 爬虫 / 模块包（.json / .py / .js / .zip）':
+      'Release to import config / spider / module package (.json / .py / .js / .zip)',
+  '粘贴音源脚本链接，点发送后电视自动导入。仅导入信任的来源。':
+      'Paste the music source script link; after sending, the TV imports it automatically. Only import trusted sources.',
+  '公告加载失败，请检查网络后重试':
+      'Failed to load the announcement. Check your network and try again',
+  '暂无公告': 'No announcement yet',
+  '无法读取模块仓库，备份里的 {0} 个模块未安装，清单已保留，可在「设置 › 数据中心」补装：{1}':
+      'Could not read the module repository; {0} module(s) from the backup were not installed. The list is kept; install them in Settings > Data Center: {1}',
+  '备份里有 {0} 个模块不在仓库里（{1}），需要手动安装；清单已保留，可在「设置 › 数据中心」查看':
+      '{0} module(s) in the backup are not in the repository ({1}) and need manual installation. The list is kept; see Settings > Data Center',
+  '现在取消也不会丢，之后可在「设置 › 数据中心 › 补装备份里的模块」再装。':
+      'Cancelling now loses nothing; install later in Settings > Data Center > Install modules from backup.',
+  '已取消安装，{0} 个模块清单已保留，可在「设置 › 数据中心 › 补装备份里的模块」补装':
+      'Installation cancelled; the list of {0} module(s) is kept. Install them in Settings > Data Center > Install modules from backup',
+  '{0}；还有 {1} 个模块未装上，清单已保留，可在「设置 › 数据中心」补装':
+      '{0}; {1} module(s) still not installed. The list is kept; install them in Settings > Data Center',
+  '手机连同一 Wi-Fi，用糖果「设置 › 数据中心 › 扫码推送」扫码，可推接口配置、播放记录/收藏/设置与 py/js 脚本文件':
+      'Connect the phone to the same Wi-Fi and scan with Candy under Settings > Data Center > Scan Push to send config, history/favorites/settings and py/js scripts',
+  '把 .json 配置、.py/.js 爬虫或 .zip 模块包拖进窗口即可导入；也可以在影视配置页粘贴接口地址载入、点「添加 Python/JS 爬虫」选文件；播放记录与设置在设置「数据中心」里导出/恢复。下方可手动填接收设备推送地址，把本机的配置、记录设置与脚本推到接收设备。':
+      'Drop .json configs, .py/.js spiders or .zip module packages into the window to import. You can also paste a config address on the config page or pick spider files there. History and settings export/restore live in Settings > Data Center. Below, enter a receiver address manually to push this device\'s config, records, settings and scripts.',
   '发现 / 推荐 / 追剧 / 历史 / 下载 / 设置（详情/播放中不抢键）':
       'Discover / Recommend / Following / History / Downloads / Settings (not captured in detail/player)',
   '听歌与听剧': 'Music and audio drama',
@@ -1846,6 +1876,7 @@ const englishTexts = <String, String>{
   '第 {0} 季 · 待上线': 'Season {0} · Coming soon',
   '上线后第一时间提醒你': 'We will remind you as soon as it drops',
   '预约': 'Reserve',
+  '相关搜索': 'Related search',
   '已预约': 'Reserved',
   '云预约': 'Cloud reserve',
   '等下一季': 'Waiting for next season',
@@ -2227,6 +2258,16 @@ const englishTexts = <String, String>{
   '线路 {0}/{1} · {2}': 'Route {0}/{1} · {2}',
   '已打开系统安装界面，确认安装后糖果会自动重启':
       'System installer opened; Candy will restart automatically after you confirm installation',
+  '新版本已下载，继续安装？': 'New version downloaded — continue installing?',
+  '{0} 的安装包已经下载好，上次没有装上。点「继续安装」直接打开系统安装界面，不用重新下载。':
+      'The {0} installer is already downloaded but was not installed last time. Tap Continue installing to open the system installer without downloading again.',
+  '继续安装': 'Continue installing',
+  '这台设备打不开「安装未知应用」设置页，将直接尝试安装':
+      'This device cannot open the Install unknown apps settings page; trying to install directly',
+  '安装包已下载好，开启「安装未知应用」后重新打开糖果即可继续安装':
+      'The installer is downloaded; enable Install unknown apps, then reopen Candy to continue installing',
+  '升级助手与安装包都未能启动，请手动下载安装包覆盖安装':
+      'Neither the update helper nor the installer could start; please download the installer and install it manually',
   '更新失败：{0}': 'Update failed: {0}',
   '更新失败，请稍后再试': 'Update failed; please try again later',
   '正在下载新版本': 'Downloading the new version',
@@ -2474,11 +2515,27 @@ const englishTexts = <String, String>{
       'Sends a system notification when a followed show gets new episodes or a new season; each episode is only announced once',
   '应用崩溃时下次启动静默上报版本、平台与脱敏堆栈，不含账号和观看记录':
       'On the next launch after a crash, silently reports version, platform and a sanitized stack trace, with no account or watch history',
-  '红果模块已是最新，或检查失败已保留当前版本':
-      'Hongguo module is already up to date, or the check failed and the current version was kept',
   '红果模块已更新到 {0}': 'Hongguo module updated to {0}',
+  '红果模块已是最新（当前版本 {0}）':
+      'Hongguo module is already up to date (current version {0})',
+  '红果模块更新未生效：{0}': 'Hongguo module update was not applied: {0}',
+  '红果模块检查失败，已保留当前版本 {0}：{1}':
+      'Hongguo module check failed; current version {0} kept: {1}',
+  '红果模块未检查更新': 'Hongguo module update was not checked',
+  '红果模块未检查更新：{0}': 'Hongguo module update was not checked: {0}',
   '红果模块检查失败：{0}': 'Hongguo module check failed: {0}',
   '检查红果模块更新': 'Check for Hongguo module updates',
+  '当前环境不支持检查红果模块更新':
+      'Checking for Hongguo module updates is not supported here',
+  '点按检查内置红果站源新版': 'Tap to check for a new built-in Hongguo source',
+  '当前版本未知': 'Current version unknown',
+  '当前版本 {0}': 'Current version {0}',
+  '尚未检查过': 'Not checked yet',
+  '上次检查 {0}': 'Last checked {0}',
+  '已是最新': 'Up to date',
+  '检查失败': 'Check failed',
+  '新版不可用，已保留上一版': 'New version unusable; previous version kept',
+  '未检查': 'Not checked',
   '好剧 · 好时光': 'Great shows · great times',
   '收起侧栏（Ctrl+B）': 'Collapse sidebar (Ctrl+B)',
   '隐藏侧栏（Ctrl+B）': 'Hide sidebar (Ctrl+B)',
@@ -2917,4 +2974,67 @@ const englishTexts = <String, String>{
       'This device cannot receive scripts now (admin, unlocked required).',
   '脚本 {0} 已保存到 {1}/{2}，在影视配置页点「本地资源」即可载入':
       'Script {0} saved to {1}/{2}. Tap Local Resources on the source config page to load it.',
+  '智能互联': 'Smart Link',
+  '双向合并完成': 'Two-way merge complete',
+  '对方回传的数据无法解析，本机记录未改动':
+      'The data returned by the other device could not be parsed; this device was not changed.',
+  '对方回传的数据过大，已拒绝':
+      'The data returned by the other device is too large and was rejected.',
+  '对方接口载入失败，已保留本机现状：{0}':
+      'Loading the other device’s source failed; this device was kept as is: {0}',
+  '智能互联失败（{0}），请确认对方糖果开着且在同一 Wi-Fi':
+      'Smart Link failed ({0}). Make sure Candy is open on the other device and both are on the same Wi-Fi.',
+  '不能和自己合并': 'Cannot merge with this device itself.',
+  '允许并记住': 'Allow and remember',
+  '拒绝': 'Reject',
+  '双向合并完成：观看记录 {0} 条、收藏 {1} 部':
+      'Two-way merge complete: {0} history entries, {1} favorites.',
+  '对方刚刚拒绝了合并，稍等一分钟再试':
+      'The other device just rejected the merge; wait a minute and try again.',
+  '对方当前不能合并（需管理员未锁定），请在对方切到管理员并解锁后重试':
+      'The other device cannot merge now (admin, unlocked required). Switch it to admin, unlock, and retry.',
+  '对方未确认本次合并，本机记录未改动':
+      'The other device did not confirm this merge; this device was not changed.',
+  '对方正在处理上一个请求，请稍等再点':
+      'The other device is busy with the previous request; wait and tap again.',
+  '对方状态已变化，本次合并已取消，请重新点设备合并':
+      'The other device changed state; this merge was cancelled. Tap the device again.',
+  '对方还没准备好智能互联，请在对方打开糖果数据中心再试':
+      'The other device is not ready for Smart Link; open Candy Data Center there and retry.',
+  '已拒绝 {0} 的智能互联合并': 'Rejected the Smart Link merge from {0}.',
+  '智能互联合并失败：{0}': 'Smart Link merge failed: {0}',
+  '智能互联数据不对，本机记录未改动': 'Invalid Smart Link data; this device was not changed.',
+  '本机当前不能合并（需管理员未锁定）':
+      'This device cannot merge now (admin, unlocked required).',
+  '正在与 {0} 双向合并…': 'Merging both ways with {0}…',
+  '两台连同一 Wi-Fi 并打开糖果数据中心，点下方设备一次双向合并记录与收藏，无需同步码':
+      'Connect both devices to the same Wi-Fi and open Candy Data Center, then tap a device below to merge history and favorites both ways. No sync code needed.',
+  '{0} · 对方需管理员解锁': '{0} · admin unlock needed there',
+  '{0} · 已记住，点按直接双向合并': '{0} · remembered; tap to merge both ways',
+  '{0} · 首次合并需在对方确认': '{0} · first merge needs confirmation there',
+  '「{0}」当前不能合并（需管理员未锁定），请在对方切到管理员并解锁':
+      '“{0}” cannot merge now (admin, unlocked required). Switch it to admin and unlock.',
+  '已与「{0}」双向合并：观看记录 {1} 条、收藏 {2} 部，两边已一致':
+      'Merged both ways with “{0}”: {1} history entries, {2} favorites; both sides now match.',
+  '已忘记全部已记住的设备': 'Forgot all remembered devices.',
+  '忘记后下次合并重新确认，记录不受影响':
+      'After forgetting, the next merge needs confirmation again; records are unaffected.',
+  '忘记后，与这些设备下次智能互联需要重新在对方确认。记录本身不受影响。':
+      'After forgetting, the next Smart Link with these devices needs confirmation there again. Records are unaffected.',
+  '忘记已记住的设备': 'Forget remembered devices',
+  '忘记已记住的设备？': 'Forget remembered devices?',
+  '正在与「{0}」双向合并…': 'Merging both ways with “{0}”…',
+  '正在与「{0}」双向合并，首次请在对方设备上点「允许并记住」…':
+      'Merging both ways with “{0}”; first time, tap “Allow and remember” on the other device…',
+  '正在发现同 Wi-Fi 的设备…': 'Discovering devices on this Wi-Fi…',
+  '确认另一台已打开糖果「设置 › 数据中心」且连同一 Wi-Fi':
+      'Make sure the other device has Candy Settings › Data Center open on the same Wi-Fi.',
+  '还没发现其他设备': 'No other device found yet',
+  '需要管理员未锁定才能合并': 'Admin, unlocked, is required to merge.',
+  '需要管理员未锁定才能合并，请先切到管理员并解锁':
+      'Admin, unlocked, is required to merge; switch to admin and unlock first.',
+  '换设备或保数据都在这一页：两台同 Wi-Fi 打开本页，智能互联点设备一次双向合并；不在同一 Wi-Fi 可导出备份、开启 WebDAV 自动同步，或用换机迁移、扫码推送直接传。':
+      'Everything for switching devices or keeping data is on this page: open it on both devices on the same Wi-Fi and tap a device in Smart Link to merge both ways; otherwise export a backup, enable WebDAV auto-sync, or use migration or scan push.',
+  '「{0}」（{1}）想与本机双向合并观看记录与收藏：两边记录按剧合并（同剧取较新、收藏取并集、已删的不带回），本机用户、设置和管理员密码不变。允许后会记住这台设备，以后同 Wi-Fi 点选直接合并、不再弹窗；可在「设置 › 数据中心」忘记已记住的设备。只允许自己的设备。':
+      '“{0}” ({1}) wants to merge history and favorites with this device both ways: records merge per show (newer wins, favorites union, deleted stays deleted); users, settings and the admin password here stay unchanged. Allowing remembers this device so future same-Wi-Fi merges need no prompt; you can forget it in Settings › Data Center. Only allow your own devices.',
 };

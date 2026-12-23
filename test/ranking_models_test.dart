@@ -183,4 +183,51 @@ void main() {
     );
     expect(homeHotRankingBoard(const []), isNull);
   });
+
+  test('角色星光榜行解析与 null 行隐藏', () {
+    const board = RankingBoard(
+      id: 'hongguo-rank:character:starlight',
+      source: 'hongguo',
+      name: '星光榜',
+      group: 'character',
+      groupName: '角色',
+    );
+    expect(board.isCharacterBoard, isTrue);
+    final page = RankingPage.fromJson({
+      'items': [
+        {
+          'rank': 1,
+          'character': {
+            'id': '1215418799502275',
+            'name': '独孤求败',
+            'avatar': 'https://example.com/a.jpg',
+            'dynamic': '2小时前发布：滑雪',
+            'tags': ['近期翻牌6次', '近期发表动态4条'],
+          },
+          'metric': '5050万星光',
+          'metricType': 'starlight',
+        },
+        // null 行隐藏：drama/character 皆空、无名角色都不展示。
+        {'rank': 2, 'drama': null, 'character': null},
+        {
+          'rank': 3,
+          'character': {'id': '2', 'name': '  '},
+        },
+        {
+          'rank': 4,
+          'drama': {'id': 'hongguo:9', 'source': 'hongguo', 'title': '剧'},
+        },
+      ],
+    });
+    expect(page.items.length, 2);
+    final first = page.items.first;
+    expect(first.isCharacter, isTrue);
+    expect(first.drama, isNull);
+    expect(first.character?.name, '独孤求败');
+    expect(first.character?.dynamicText, contains('滑雪'));
+    expect(first.metric, '5050万星光');
+    expect(first.metricType, 'starlight');
+    expect(page.items.last.drama?.title, '剧');
+    expect(page.items.last.character, isNull);
+  });
 }

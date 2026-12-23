@@ -173,6 +173,9 @@ bool backupPayloadIsEmpty(String payload) {
       }
       final states = library['followStates'];
       if (states is Map && states.isNotEmpty) return false;
+      // 只剩删除墓碑也算改过：按空记录拉云端会把已删的带回来。
+      final tombstones = library['tombstones'];
+      if (tombstones is List && tombstones.isNotEmpty) return false;
       final music = library['music'];
       if (music is Map &&
           const ['scripts', 'playlists', 'favorites'].any(

@@ -21,7 +21,8 @@ import (
 const catvodTestManifest = `{"id":"catvod-demo","name":"演示爬虫","version":"1.0.0",` +
 	`"runtime":"catvod-js","api":1,"adult":false,"hosts":[],` +
 	`"capabilities":["search"],"allowEmptyCatalog":true,` +
-	`"catvod":{"siteKey":"demo","ext":{"media_url":"https://media.example.invalid/play.m3u8"},"searchable":1}}`
+	`"catvod":{"siteKey":"demo","type":3,"flags":["qq","iqiyi"],` +
+	`"ext":{"media_url":"https://media.example.invalid/play.m3u8"},"searchable":1}}`
 
 const catvodTestSpider = `
 import {Spider, aesX, htmlQuery, page, sha256X} from "catvod";
@@ -71,8 +72,9 @@ export default class Demo extends Spider {
     }]};
   }
   playerContent(flag, id, vipFlags) {
-    if (!Array.isArray(vipFlags) || vipFlags.length !== 2) {
-      return {parse: 0, msg: "vipFlags 不完整"};
+    // vipFlags 以配置顶层 flags 为准，不是详情线路名。
+    if (!Array.isArray(vipFlags) || vipFlags.join(",") !== "qq,iqiyi") {
+      return {parse: 0, msg: "vipFlags 不是配置 flags: " + vipFlags};
     }
     if (!((flag === "主要线" && id === "play/1") ||
         (flag === "备用线" && id === "play/backup-1"))) {
@@ -223,7 +225,7 @@ func TestCatvodConfigClassify(t *testing.T) {
 		{Key: "cms", Name: "CMS站", Type: 1, API: "https://example.com/api.php"},
 	}
 	// PC（linux）：JS/Python 内置引擎可装，Java 已不支持置灰，
-	// type1 置灰说明。
+	// type1 与 type4 同路可装。
 	for index := range sites {
 		classifyCatvodSiteFor(&sites[index], base, "linux")
 	}
@@ -236,8 +238,8 @@ func TestCatvodConfigClassify(t *testing.T) {
 	if !sites[2].Supported {
 		t.Fatalf("PC Python 内置引擎应可装：%+v", sites[2])
 	}
-	if sites[3].Supported || sites[3].Reason == "" {
-		t.Fatalf("type1 应置灰：%+v", sites[3])
+	if !sites[3].Supported || sites[3].quickSearchValue() != 1 {
+		t.Fatalf("type1 应同路可装且 quickSearch 缺省 1：%+v", sites[3])
 	}
 	// iOS：Python 明确标注不支持，JS 仍可装。
 	iosPy := catvodSite{Key: "py", Name: "Py站", Type: 3,

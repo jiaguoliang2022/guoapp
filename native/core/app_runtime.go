@@ -654,6 +654,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.uninstallModule(input.Source)
 	case "updateBundledModules":
 		return engine.updateBundledModules(ctx)
+	case "bundledModuleUpdateStatus":
+		return engine.bundledModuleUpdateStatus(), nil
 	case "sourceDevices":
 		return engine.sourceDevices(ctx, nativeActionSource(input), input.Command == "register")
 	case "soraniAccount", "sourceAccount":

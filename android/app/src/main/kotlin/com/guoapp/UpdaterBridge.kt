@@ -1,8 +1,10 @@
 package com.guoapp
 
+import android.content.ClipData
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -81,9 +83,15 @@ class UpdaterBridge(
         if (Build.VERSION.SDK_INT >= 26 &&
             !activity.packageManager.canRequestPackageInstalls()
         ) {
-            openPermission(null)
-            result.success("permission")
-            return
+            // 310 TV 安卓 9：厂商设置常没有「未知来源」 per-app
+            // 页面，旧逻辑开设置失败被吞、仍报 permission，
+            // 下载完无任何界面。设置真打开了才报 permission；
+            // 打不开就直达安装器——安卓 9 安装器自己会拦下并
+            // 给设置入口，比死路强。
+            if (tryOpenPermission()) {
+                result.success("permission")
+                return
+            }
         }
         try {
             val uri = FileProvider.getUriForFile(
@@ -91,14 +99,78 @@ class UpdaterBridge(
                 "${activity.packageName}.updates",
                 file,
             )
-            val intent = Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            activity.startActivity(intent)
+            launchInstaller(uri)
             result.success("installer")
         } catch (error: Exception) {
-            result.error("install_failed", error.message ?: "无法打开系统安装器", null)
+            result.error(
+                "install_failed",
+                "无法打开系统安装器：${error.message ?: error.javaClass.simpleName}",
+                null,
+            )
+        }
+    }
+
+    /**
+     * 拉起系统安装器。310 TV 安卓 9 根因修复：
+     * - 只靠 FLAG_GRANT_READ_URI_PERMISSION 时，授权给的是
+     *   resolver/选择器，真正安装器（厂商文件管理器/应用
+     *   商店也抢 apk 的盒子很常见）读不到私有 cache 里的
+     *   content URI，静默退出、无安装界面。逐个给所有能
+     *   处理 apk 的包 grantUriPermission，并带 ClipData，
+     *   授权穿过 resolver 链。
+     * - ACTION_VIEW 无处理者时退 ACTION_INSTALL_PACKAGE
+     *   （安卓 9 正规入口，API 29 才弃用），再不行才报错
+     *   明示，不假成功。
+     */
+    private fun launchInstaller(uri: Uri) {
+        val mime = "application/vnd.android.package-archive"
+        val view = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        view.clipData = ClipData.newUri(activity.contentResolver, "candy-update", uri)
+        grantInstallerAccess(uri, view)
+        try {
+            activity.startActivity(view)
+            return
+        } catch (_: Exception) {
+            // 落到下面的旧入口兜底。
+        }
+        @Suppress("DEPRECATION")
+        val legacy = Intent(Intent.ACTION_INSTALL_PACKAGE)
+            .setDataAndType(uri, mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        legacy.clipData = ClipData.newUri(activity.contentResolver, "candy-update", uri)
+        grantInstallerAccess(uri, legacy)
+        activity.startActivity(legacy)
+    }
+
+    private fun grantInstallerAccess(uri: Uri, intent: Intent) {
+        val packages = mutableSetOf(
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+        )
+        try {
+            @Suppress("DEPRECATION")
+            val handlers = activity.packageManager.queryIntentActivities(
+                intent,
+                PackageManager.MATCH_DEFAULT_ONLY,
+            )
+            for (handler in handlers) {
+                handler.activityInfo?.packageName?.let { packages.add(it) }
+            }
+        } catch (_: Exception) {
+        }
+        for (pkg in packages) {
+            try {
+                activity.grantUriPermission(
+                    pkg,
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -278,20 +350,50 @@ class UpdaterBridge(
         result.error("open_failed", "无法打开下载目录", null)
     }
 
+    /**
+     * 打开「安装未知应用」设置，返回是否真打开了。
+     * 310 TV 安卓 9：厂商设置常不处理 per-app 未知来源
+     * intent（ActivityNotFound），旧逻辑抛错被 Dart 未捕获
+     * 吞掉、无任何界面。逐级退：per-app 页 → 未知来源
+     * 列表 → 安全设置 → 系统设置总页；全打不开返回
+     * false，调用方直达安装器或明示，不假装已开设置。
+     */
+    private fun tryOpenPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return true
+        val intents = listOf(
+            Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${activity.packageName}"),
+            ),
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+            Intent(Settings.ACTION_SECURITY_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (intent in intents) {
+            try {
+                activity.startActivity(
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
+    }
+
     private fun openPermission(result: MethodChannel.Result?) {
         if (Build.VERSION.SDK_INT < 26) {
             result?.success("installer")
             return
         }
-        try {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${activity.packageName}"),
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            activity.startActivity(intent)
+        if (tryOpenPermission()) {
             result?.success("permission")
-        } catch (error: Exception) {
-            result?.error("permission_failed", error.message ?: "无法打开安装权限设置", null)
+        } else {
+            result?.error(
+                "permission_failed",
+                "这台设备打不开「安装未知应用」设置页",
+                null,
+            )
         }
     }
 

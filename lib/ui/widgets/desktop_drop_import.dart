@@ -9,9 +9,13 @@ import '../../local_resources.dart';
 import '../../local_store.dart';
 import '../app_scope.dart';
 import '../mine/vod_config_loader.dart';
+import '../modules/module_bundle.dart' show moduleArchiveMaxBytes;
+import '../modules/module_install.dart' show installModuleArchiveBytes;
 
 /// PC 拖放导入（A 方案）：配置 .json / Python 爬虫 .py /
-/// JS 爬虫 .js 拖入窗口即导入，复用已有导入口径——配置走
+/// JS 爬虫 .js / 模块包 .zip（.idjplugin）拖入窗口即导入，
+/// 复用已有导入口径——模块包走 installModuleArchiveBytes
+/// （与模块管理「选择本地文件」同口径，整包自动拆装），配置走
 /// [loadVodConfigUrl]（与影视配置页手输本地路径同口径，
 /// 失败保留当前接口），爬虫走 [writeLocalResourceFile] 落
 /// Candy/py|js 后刷新本地资源并自动载入（与「添加爬虫」
@@ -26,7 +30,7 @@ import '../mine/vod_config_loader.dart';
 /// 壳层须传 [DesktopDropImport.navigatorKey]，弹窗挂到
 /// Navigator 的 overlay 上。
 
-enum DropImportKind { config, python, javascript, unsupported }
+enum DropImportKind { config, python, javascript, module, unsupported }
 
 /// 按扩展名分类拖入文件（大小写不敏感，路径分隔符两种都认）。
 DropImportKind classifyDropFile(String path) {
@@ -35,21 +39,26 @@ DropImportKind classifyDropFile(String path) {
   if (name.endsWith('.json')) return DropImportKind.config;
   if (name.endsWith('.py')) return DropImportKind.python;
   if (name.endsWith('.js')) return DropImportKind.javascript;
+  if (name.endsWith('.zip') || name.endsWith('.idjplugin')) {
+    return DropImportKind.module;
+  }
   return DropImportKind.unsupported;
 }
 
 String dropFileName(String path) => path.split(RegExp(r'[/\\]')).last;
 
-/// 一次拖放的解析结果：配置/爬虫/不支持三堆，顺序保留。
+/// 一次拖放的解析结果：配置/爬虫/模块包/不支持四堆，顺序保留。
 typedef DropImportPlan = ({
   List<String> configs,
   List<String> scripts,
+  List<String> modules,
   List<String> unsupported,
 });
 
 DropImportPlan planDropImport(List<String> paths) {
   final configs = <String>[];
   final scripts = <String>[];
+  final modules = <String>[];
   final unsupported = <String>[];
   for (final path in paths) {
     switch (classifyDropFile(path)) {
@@ -57,11 +66,18 @@ DropImportPlan planDropImport(List<String> paths) {
         configs.add(path);
       case DropImportKind.python || DropImportKind.javascript:
         scripts.add(path);
+      case DropImportKind.module:
+        modules.add(path);
       case DropImportKind.unsupported:
         unsupported.add(path);
     }
   }
-  return (configs: configs, scripts: scripts, unsupported: unsupported);
+  return (
+    configs: configs,
+    scripts: scripts,
+    modules: modules,
+    unsupported: unsupported,
+  );
 }
 
 /// 爬虫单文件上限：与扫描 smartLoadScriptMaxBytes、推送
@@ -104,7 +120,7 @@ Future<String> importDroppedFiles({
   final failures = <String>[];
   if (plan.unsupported.isNotEmpty) {
     notes.add(
-      tr('已跳过 {0} 个不支持的文件（只认 .json 配置、.py/.js 爬虫）：{1}', [
+      tr('已跳过 {0} 个不支持的文件（只认 .json 配置、.py/.js 爬虫、.zip 模块包）：{1}', [
         plan.unsupported.length,
         plan.unsupported.take(3).map(dropFileName).join(tr('、')),
       ]),
@@ -225,6 +241,40 @@ Future<String> importDroppedFiles({
     }
   }
 
+  if (plan.modules.isNotEmpty) {
+    // 模块包逐个安装（整包在 installModuleArchiveBytes 内
+    // 拆装）；单包失败不中止整批，与爬虫同口径。放在配置
+    // 之前：同拖配置时以配置为准切换接口，模块已装好保留。
+    var modulesInstalled = 0;
+    for (final path in plan.modules) {
+      final name = dropFileName(path);
+      try {
+        final file = File(path);
+        if (!await file.exists()) {
+          failures.add('$name：${tr('文件不存在或已被移动')}');
+          continue;
+        }
+        if (await file.length() > moduleArchiveMaxBytes) {
+          failures.add(
+            '$name：${tr('安装包过大，请拆成多个整包或逐个导入模块包')}',
+          );
+          continue;
+        }
+        modulesInstalled += await installModuleArchiveBytes(
+          repository,
+          store,
+          await file.readAsBytes(),
+          name: name,
+        );
+      } catch (failure) {
+        failures.add('$name：${dropImportErrorText(failure)}');
+      }
+    }
+    if (modulesInstalled > 0) {
+      notes.add(tr('已安装 {0} 个模块', [modulesInstalled]));
+    }
+  }
+
   if (plan.configs.isNotEmpty) {
     // 单配置模型：一次只载入一个，拖多个取最后一个并明说，
     // 不逐个载入互相覆盖让用户猜最后生效的是哪个。
@@ -258,7 +308,9 @@ Future<String> importDroppedFiles({
       tr('{0} 个失败：{1}', [failures.length, failures.take(3).join(tr('；'))]),
     );
   }
-  if (notes.isEmpty) return tr('没有可导入的文件（只认 .json 配置、.py/.js 爬虫）');
+  if (notes.isEmpty) {
+    return tr('没有可导入的文件（只认 .json 配置、.py/.js 爬虫、.zip 模块包）');
+  }
   return notes.join(tr('，'));
 }
 
@@ -445,7 +497,7 @@ class _DesktopDropImportState extends State<DesktopDropImport> {
                           child: Text(
                             _busy
                                 ? tr('正在导入…')
-                                : tr('松开导入配置 / 爬虫文件（.json / .py / .js）'),
+                                : tr('松开导入配置 / 爬虫 / 模块包（.json / .py / .js / .zip）'),
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,

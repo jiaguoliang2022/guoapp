@@ -25,12 +25,27 @@ type RankingBoard struct {
 	UpstreamKey string `json:"-"`
 }
 
+// RankingCharacter 角色榜行（如红果角色星光榜 ugc_user_data）：
+// 角色不是剧集，不假造 Drama；Drama 与 Character 二选一，
+// 两者皆空的行在入缓存/响应前过滤隐藏。
+type RankingCharacter struct {
+	ID      string `json:"id,omitempty"`
+	Name    string `json:"name"`
+	Avatar  string `json:"avatar,omitempty"`
+	ActorID string `json:"actorId,omitempty"`
+	// Dynamic 动态文案原文（如「2小时前发布：…」），缺失为空。
+	Dynamic string   `json:"dynamic,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+}
+
 type RankingItem struct {
-	Rank   int    `json:"rank"`
-	Drama  Drama  `json:"drama"`
-	Metric string `json:"metric,omitempty"`
-	// MetricType 指标口径（heat/score/expect/share/collect/like 等），
-	// 模块返回透传；旧缓存无此字段，omitempty 兼容。
+	Rank int `json:"rank"`
+	// Drama 剧集行；角色行此字段缺失（null），不假造。
+	Drama     *Drama            `json:"drama,omitempty"`
+	Character *RankingCharacter `json:"character,omitempty"`
+	Metric    string            `json:"metric,omitempty"`
+	// MetricType 指标口径（heat/score/expect/share/collect/like/
+	// starlight 等），模块返回透传；旧缓存无此字段，omitempty 兼容。
 	MetricType string `json:"metricType,omitempty"`
 }
 
@@ -88,6 +103,23 @@ func cloneRankingPage(page RankingPage) RankingPage {
 	return page
 }
 
+// validRankingItems 过滤空行：drama 与 character 皆空、或角色
+// 无名字的行隐藏，不进缓存也不下发（null 行不假造剧集）。
+func validRankingItems(items []RankingItem) []RankingItem {
+	kept := make([]RankingItem, 0, len(items))
+	for _, item := range items {
+		if item.Rank < 1 {
+			continue
+		}
+		if item.Drama == nil &&
+			(item.Character == nil || strings.TrimSpace(item.Character.Name) == "") {
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept
+}
+
 func (d *Downloader) loadRankingPage(ctx context.Context, board RankingBoard, page int, refresh bool) (RankingPage, error) {
 	key := board.ID + ":" + strconv.Itoa(page)
 	cache := &d.rankings
@@ -119,6 +151,7 @@ func (d *Downloader) loadRankingPage(ctx context.Context, board RankingBoard, pa
 
 	result, err := d.fetchRankingPage(ctx, board, page)
 	if err == nil {
+		result.Items = validRankingItems(result.Items)
 		result.BoardName = trimRankingName(result.BoardName)
 		result.GroupName = trimRankingName(result.GroupName)
 		result.UpdatedText = trimRankingText(result.UpdatedText)

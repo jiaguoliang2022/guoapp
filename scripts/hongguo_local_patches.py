@@ -242,11 +242,14 @@ def apply(code: str) -> str:
     return _apply_reviews(_apply_ranking(_apply_account(code)))
 
 
-# 官方榜单声明：内容组（全部/真人/漫剧/AI）× 各组真实可得的榜单，
-# description 为接口口径文案（去掉每日更新日期前缀，运行时
-# updatedText 带接口原文）。末尾旧四热播榜 id 保留兼容老缓存/入口，
-# 应用分组展示时隐藏 legacy 组。系列剧/角色组官方目录虽有，
-# 不在产品分组内，不声明。
+# 官方榜单声明：内容组（全部/真人/漫剧/AI/系列剧/角色）×
+# 各组真实可得的榜单，description 为接口口径文案（去掉每日
+# 更新日期前缀，运行时 updatedText 带接口原文）。末尾旧四
+# 热播榜 id 保留兼容老缓存/入口，应用分组展示时隐藏 legacy
+# 组。2026-12-23 实测官方 selector 目录补过期声明：真人/
+# 漫剧/AI 臻果榜、系列剧推荐/新季榜、角色星光榜（角色组
+# 官方无子榜无口径文案，description 为星光值口径说明，
+# 运行时无 updatedText 时回退此文案）。
 _RANKING_GROUPS = [
     ("all", "全部", [
         ("ranklist_hot_sc", "推荐榜", "基于红果观看/互动以及个人兴趣排序"),
@@ -262,6 +265,7 @@ _RANKING_GROUPS = [
     ("human", "真人剧", [
         ("human_hot_sc", "推荐榜", "基于红果观看/互动以及个人兴趣排序"),
         ("human_hot_play", "热播榜", "基于红果内观看/互动等综合热度排序"),
+        ("human_prestige", "臻果榜", "根据红果已开分真人剧评分排序"),
         ("human_new_rank", "新剧榜", "红果上架5天内的剧集热度排名"),
         ("human_subscribe", "预约榜", "基于红果预约/播放等综合期待值排序"),
         ("human_hot_search", "热搜榜", "基于红果观看/互动以及个人兴趣排序"),
@@ -271,6 +275,7 @@ _RANKING_GROUPS = [
     ("comic_series_rank", "漫剧", [
         ("comic_series_hot_rank", "推荐榜", "基于红果观看/互动以及个人兴趣排序"),
         ("comic_series_hot_play", "热播榜", "基于红果内观看/互动等综合热度排序"),
+        ("comic_series_prestige", "臻果榜", "根据红果已开分漫剧评分排序"),
         ("comic_series_new_rank", "新剧榜", "红果上架5天内的剧集热度排名"),
         ("comic_series_subscribe", "预约榜", "基于红果预约/播放等综合期待值排序"),
         ("comic_series_hot_search", "热搜榜", "基于红果观看/互动以及个人兴趣排序"),
@@ -278,11 +283,19 @@ _RANKING_GROUPS = [
     ("ai_playlet", "AI剧", [
         ("ai_playlet_hot_sc", "推荐榜", "基于红果观看/互动以及个人兴趣排序"),
         ("ai_playlet_hot_play", "热播榜", "基于红果内观看/互动等综合热度排序"),
+        ("ai_playlet_prestige", "臻果榜", "根据红果已开分AI剧评分排序"),
         ("ai_playlet_new_rank", "新剧榜", "红果上架5天内的剧集热度排名"),
         ("ai_playlet_subscribe", "预约榜", "基于红果预约/播放等综合期待值排序"),
         ("ai_playlet_hot_search", "热搜榜", "基于红果观看/互动以及个人兴趣排序"),
         ("ai_playlet_must_watch", "必看榜", "2025年后的剧集回溯新版最高热度值排序"),
         ("ai_playlet_followed", "收藏榜", "基于红果累计收藏人数进行排序"),
+    ]),
+    ("series_album", "系列剧", [
+        ("series_album_hot_sc", "推荐榜", "基于红果观看/互动以及个人兴趣排序"),
+        ("series_album_new_rank", "新季榜", "基于系列剧新季热度值排序"),
+    ]),
+    ("character", "角色", [
+        ("starlight", "星光榜", "基于红果角色星光值排序"),
     ]),
 ]
 

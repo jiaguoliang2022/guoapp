@@ -28,6 +28,10 @@ class RankingBoard {
   bool get isSubscribe =>
       id.startsWith('hongguo-rank:') && id.endsWith('_subscribe');
 
+  /// 角色榜（如红果角色星光榜）：行是角色不是剧集，
+  /// 只在排行榜页展示，不进发现页榜单 tab（无剧集可播）。
+  bool get isCharacterBoard => group == 'character';
+
   factory RankingBoard.fromJson(Map<String, dynamic> json) => RankingBoard(
     id: json['id'] as String? ?? '',
     source: json['source'] as String? ?? '',
@@ -105,31 +109,90 @@ List<RankingGroup> groupRankingBoards(List<RankingBoard> boards) {
   ];
 }
 
+/// 角色榜行（如红果角色星光榜）：角色不是剧集，不假造
+/// Drama；点击走角色名相关搜索（见排行榜页标注）。
+class RankingCharacter {
+  const RankingCharacter({
+    this.id = '',
+    required this.name,
+    this.avatar = '',
+    this.actorId = '',
+    this.dynamicText = '',
+    this.tags = const [],
+  });
+  final String id;
+  final String name;
+  final String avatar;
+  final String actorId;
+
+  /// 动态文案原文（如「2小时前发布：…」），缺失为空不显。
+  final String dynamicText;
+
+  /// 近期翻牌/动态等原文标签，缺失为空不显。
+  final List<String> tags;
+
+  factory RankingCharacter.fromJson(Map<String, dynamic> json) =>
+      RankingCharacter(
+        id: json['id'] as String? ?? '',
+        name: (json['name'] as String? ?? '').trim(),
+        avatar: json['avatar'] as String? ?? '',
+        actorId: json['actorId'] as String? ?? '',
+        dynamicText: json['dynamic'] as String? ?? '',
+        tags: [
+          for (final tag in json['tags'] as List? ?? [])
+            if (tag is String && tag.trim().isNotEmpty) tag.trim(),
+        ],
+      );
+}
+
 class RankingItem {
   const RankingItem(
     this.rank,
     this.drama, {
+    this.character,
     this.metric = '',
     this.metricType = '',
   });
   final int rank;
-  final Drama drama;
 
-  /// 指标原文（如「5290万热度」「681.9万人预约 · 预计12月18日上线」）。
+  /// 剧集行；角色行为 null（不假造 Drama）。
+  final Drama? drama;
+
+  /// 角色行；剧集行为 null。两者皆 null 的行在
+  /// RankingPage.fromJson 过滤隐藏。
+  final RankingCharacter? character;
+
+  bool get isCharacter => character != null;
+
+  /// 指标原文（如「5290万热度」「5050万星光」）。
   final String metric;
 
-  /// 指标口径：heat/score/expect/share/collect/like，旧数据为空。
+  /// 指标口径：heat/score/expect/share/collect/like/starlight，
+  /// 旧数据为空。
   final String metricType;
 
   /// 预约榜行（未上线）：点击走预约而非详情播放。
   bool get isUpcoming => metricType == 'expect';
 
-  factory RankingItem.fromJson(Map<String, dynamic> json) => RankingItem(
-    intValue(json['rank']),
-    Drama.fromJson(Map<String, dynamic>.from(json['drama'] as Map)),
-    metric: json['metric'] as String? ?? '',
-    metricType: json['metricType'] as String? ?? '',
-  );
+  factory RankingItem.fromJson(Map<String, dynamic> json) {
+    final dramaJson = json['drama'];
+    final characterJson = json['character'];
+    final character = characterJson is Map
+        ? RankingCharacter.fromJson(Map<String, dynamic>.from(characterJson))
+        : null;
+    return RankingItem(
+      intValue(json['rank']),
+      dramaJson is Map
+          ? Drama.fromJson(Map<String, dynamic>.from(dramaJson))
+          : null,
+      // 无名字角色行视为 null 行，整行隐藏（见 fromJson 过滤）。
+      character: character != null && character.name.isNotEmpty
+          ? character
+          : null,
+      metric: json['metric'] as String? ?? '',
+      metricType: json['metricType'] as String? ?? '',
+    );
+  }
 }
 
 class RankingPage {
@@ -160,7 +223,12 @@ class RankingPage {
   factory RankingPage.fromJson(Map<String, dynamic> json) => RankingPage(
     items: [
       for (final row in json['items'] as List? ?? [])
-        RankingItem.fromJson(Map<String, dynamic>.from(row as Map)),
+        if (row is Map)
+          // null 行隐藏：drama 与 character 皆空不展示、
+          // 不假造剧集（角色榜空行/旧缓存脏行同口径）。
+          if (RankingItem.fromJson(Map<String, dynamic>.from(row))
+              case final item when item.drama != null || item.character != null)
+            item,
     ],
     page: intValue(json['page']),
     hasMore: json['hasMore'] == true,

@@ -51,6 +51,7 @@ import 'mihomo_settings.dart';
 import 'settings_rows.dart';
 import 'player_bindings_settings.dart';
 import 'storage_view.dart';
+import 'lan_merge_card.dart';
 import 'sync_settings.dart';
 
 /// 分组按使用频率分两层（309 Jordan 拍板）：常用组前置
@@ -434,6 +435,15 @@ bool settingsSearchEntryVisible(
   // dart:io 平台判据，测试宿主上凑不齐真值组合。生产不传。
   bool? englishActiveOverride,
   bool? translationSupportedOverride,
+  // 以下为运行时状态幽灵项（310）：对应行条件渲染，搜索
+  // 结果必须同条件过滤，否则搜得到点进去找不到。生产由
+  // 设置页传真值；不传时按「未知」保守处理（见各分支）。
+  bool? androidExoEngine,
+  bool? platformIsIosOverride,
+  bool? platformIsAndroidOverride,
+  String? proxyMode,
+  bool? canDownload,
+  bool? profileProtected,
 }) {
   final title = entry.title;
   bool matches(String source) => title == tr(source);
@@ -498,6 +508,21 @@ bool settingsSearchEntryVisible(
       matches('横屏底部进度线')) {
     return (Platform.isAndroid || Platform.isIOS) && !television;
   }
+  // 预开下一集：iOS 不渲染；Android 选 ExoPlayer 时不渲染
+  // （standby 播放器只在 mpv 路径，见 _playback 条件）。
+  if (matches('预开下一集')) {
+    return !(platformIsIosOverride ?? Platform.isIOS) &&
+        !((platformIsAndroidOverride ?? Platform.isAndroid) &&
+            (androidExoEngine ?? false));
+  }
+  // 代理地址行只在连接方式=手动时渲染；非手动搜「代理」
+  // 仍有「连接方式」结果可达，不留幽灵行。
+  if (matches('代理地址')) return proxyMode == 'manual';
+  // 下载目录只在有下载权限时渲染（StorageView 条件）；
+  // 清理缓存/删除全部数据恒渲染，不在此过滤。
+  if (matches('下载目录')) return canDownload ?? true;
+  // 锁定当前用户只在当前用户设了密码时渲染（UsersView 条件）。
+  if (matches('锁定当前用户')) return profileProtected ?? false;
   return true;
 }
 
@@ -1408,10 +1433,15 @@ class SettingsSection extends StatelessWidget {
   List<Widget> _backup(BuildContext context) => [
     _Note(
       tr(
-        '换设备或保数据都在这一页：旧设备先导出备份或开启 WebDAV 自动同步，'
-        '新设备在同一页恢复或同步；两台同 Wi-Fi 也可用换机迁移或扫码推送直接传。',
+        '换设备或保数据都在这一页：两台同 Wi-Fi 打开本页，智能互联点设备一次双向合并；'
+        '不在同一 Wi-Fi 可导出备份、开启 WebDAV 自动同步，或用换机迁移、扫码推送直接传。',
       ),
     ),
+    SectionHeader(
+      title: tr('智能互联'),
+      padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+    ),
+    LanMergeCard(store: store),
     SectionHeader(
       title: tr('手机与电视互传'),
       padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
@@ -1936,12 +1966,17 @@ class _AnnouncementTileState extends State<_AnnouncementTile> {
   Future<void> _open() async {
     setState(() => _busy = true);
     try {
-      final latest = await Announcements.fetchLatest();
+      final result = await Announcements.fetchLatestChecked();
       if (!mounted) return;
+      final latest = result.announcement;
       if (latest == null || latest.isEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(tr('暂无公告'))));
+        // 失败与暂无公告分开明说（310）：网络拉不到不说成
+        // 「暂无公告」，免得用户以为作者没发、也不知道重试。
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.failed ? tr('公告加载失败，请检查网络后重试') : tr('暂无公告')),
+          ),
+        );
         return;
       }
       await showAnnouncementDialog(context, latest);
@@ -2025,6 +2060,10 @@ class _IgnoredUpdateTileState extends State<_IgnoredUpdateTile> {
   }
 }
 
+/// 红果模块手动检查（310）：副标题常显当前模块版本与上次
+/// 检查时间/结论（自动检查也刷新，native 落盘回读），点按
+/// 结果区分已更新/已是最新/检查失败原因/探活回滚，不再
+/// 把已最新与失败混成一句。
 class _HongguoUpdateTile extends StatefulWidget {
   const _HongguoUpdateTile();
 
@@ -2034,17 +2073,71 @@ class _HongguoUpdateTile extends StatefulWidget {
 
 class _HongguoUpdateTileState extends State<_HongguoUpdateTile> {
   var _busy = false;
+  var _loaded = false;
+  BundledModuleUpdateResult? _result;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_loaded) return;
+    _loaded = true;
+    AppScope.of(context).repository.bundledModuleUpdateStatus().then((result) {
+      if (mounted) setState(() => _result = result);
+    }, onError: (_) {});
+  }
+
+  String _statusText(BundledModuleUpdateResult result) =>
+      switch (result.status) {
+        BundledModuleUpdateStatus.updated => tr('已更新'),
+        BundledModuleUpdateStatus.latest => tr('已是最新'),
+        BundledModuleUpdateStatus.failed => tr('检查失败'),
+        BundledModuleUpdateStatus.rolledBack => tr('新版不可用，已保留上一版'),
+        BundledModuleUpdateStatus.skipped => tr('未检查'),
+        BundledModuleUpdateStatus.never => tr('未检查'),
+      };
+
+  String get _subtitle {
+    final result = _result;
+    if (result == null) return tr('点按检查内置红果站源新版');
+    final version = result.currentVersion.isEmpty
+        ? tr('当前版本未知')
+        : tr('当前版本 {0}', [result.currentVersion]);
+    final checkedAt = result.checkedAt;
+    if (checkedAt == null) return '$version · ${tr('尚未检查过')}';
+    String two(int value) => value.toString().padLeft(2, '0');
+    final time =
+        '${checkedAt.year}-${two(checkedAt.month)}-${two(checkedAt.day)} '
+        '${two(checkedAt.hour)}:${two(checkedAt.minute)}';
+    return '$version · ${tr('上次检查 {0}', [time])} · ${_statusText(result)}';
+  }
 
   Future<void> _check() async {
     setState(() => _busy = true);
     String message;
     try {
-      final version = await AppScope.of(
+      final result = await AppScope.of(
         context,
       ).repository.updateBundledModules();
-      message = version.isEmpty
-          ? tr('红果模块已是最新，或检查失败已保留当前版本')
-          : tr('红果模块已更新到 {0}', [version]);
+      if (mounted) setState(() => _result = result);
+      message = switch (result.status) {
+        BundledModuleUpdateStatus.updated => tr('红果模块已更新到 {0}', [
+          result.currentVersion,
+        ]),
+        BundledModuleUpdateStatus.latest => tr('红果模块已是最新（当前版本 {0}）', [
+          result.currentVersion,
+        ]),
+        BundledModuleUpdateStatus.rolledBack => tr('红果模块更新未生效：{0}', [
+          result.message,
+        ]),
+        BundledModuleUpdateStatus.failed => tr('红果模块检查失败，已保留当前版本 {0}：{1}', [
+          result.currentVersion,
+          result.message,
+        ]),
+        BundledModuleUpdateStatus.skipped || BundledModuleUpdateStatus.never =>
+          result.message.isEmpty
+              ? tr('红果模块未检查更新')
+              : tr('红果模块未检查更新：{0}', [result.message]),
+      };
     } catch (failure) {
       message = tr('红果模块检查失败：{0}', [failure]);
     } finally {
@@ -2060,6 +2153,7 @@ class _HongguoUpdateTileState extends State<_HongguoUpdateTile> {
   @override
   Widget build(BuildContext context) => SettingsTile(
     title: tr('检查红果模块更新'),
+    subtitle: _subtitle,
     value: _busy ? tr('检查中') : null,
     busy: _busy,
     onTap: _check,

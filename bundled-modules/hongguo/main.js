@@ -5094,8 +5094,10 @@ function account(command, payload) {
 
 // 红果官方榜单（本地补丁，同步上游时由 scripts/hongguo_local_patches.py 重放）：
 // 官方 App 榜单接口（plan/v + cell/change 分页）替代旧网页抓取，
-// 覆盖全部/真人/漫剧/AI 四个内容组的推荐/热播/臻果/预约/新剧/
-// 热搜/追更/必看/收藏榜（各组实际有的榜单才声明，见 manifest）。
+// 覆盖全部/真人/漫剧/AI/系列剧/角色六个内容组（各组实际有的
+// 榜单才声明，见 manifest；2026-12-23 实测官方 selector 目录：
+// 真人/漫剧/AI 新增臻果榜、系列剧组推荐/新季榜、角色组无子榜
+// 直接返回 ugc_user_data 角色星光榜）。
 // 榜名/组名/口径文案与行指标全部取接口原文（selector
 // show_name / sub_title、secondary_info_list / score），不自编；
 // 接口缺字段时返回空，应用回退 manifest 声明。旧四热播榜 id 映射到
@@ -5123,6 +5125,7 @@ const officialRankingGroups = {
     boards: {
       human_hot_sc: { name: "推荐榜", kind: "recommend" },
       human_hot_play: { name: "热播榜", kind: "hot" },
+      human_prestige: { name: "臻果榜", kind: "prestige" },
       human_new_rank: { name: "新剧榜", kind: "new" },
       human_subscribe: { name: "预约榜", kind: "subscribe" },
       human_hot_search: { name: "热搜榜", kind: "hotsearch" },
@@ -5135,6 +5138,7 @@ const officialRankingGroups = {
     boards: {
       comic_series_hot_rank: { name: "推荐榜", kind: "recommend" },
       comic_series_hot_play: { name: "热播榜", kind: "hot" },
+      comic_series_prestige: { name: "臻果榜", kind: "prestige" },
       comic_series_new_rank: { name: "新剧榜", kind: "new" },
       comic_series_subscribe: { name: "预约榜", kind: "subscribe" },
       comic_series_hot_search: { name: "热搜榜", kind: "hotsearch" },
@@ -5145,11 +5149,30 @@ const officialRankingGroups = {
     boards: {
       ai_playlet_hot_sc: { name: "推荐榜", kind: "recommend" },
       ai_playlet_hot_play: { name: "热播榜", kind: "hot" },
+      ai_playlet_prestige: { name: "臻果榜", kind: "prestige" },
       ai_playlet_new_rank: { name: "新剧榜", kind: "new" },
       ai_playlet_subscribe: { name: "预约榜", kind: "subscribe" },
       ai_playlet_hot_search: { name: "热搜榜", kind: "hotsearch" },
       ai_playlet_must_watch: { name: "必看榜", kind: "must" },
       ai_playlet_followed: { name: "收藏榜", kind: "followed" },
+    },
+  },
+  // 系列剧组行仍是 video_data 剧集形态（实测 2026-12-23），
+  // 分类混真人/AI 不硬套组分类，题材取行 sub_title_list。
+  series_album: {
+    name: "系列剧", category: "",
+    boards: {
+      series_album_hot_sc: { name: "推荐榜", kind: "recommend" },
+      series_album_new_rank: { name: "新季榜", kind: "newseason" },
+    },
+  },
+  // 角色组官方无子榜：sub_selected_items 传空才选中该组，
+  // 行是 ugc_user_data 角色（非剧集），不假造 Drama。
+  // 榜 id 末段 starlight 只作本机标识，请求 sub 走 requestSub。
+  character: {
+    name: "角色", category: "",
+    boards: {
+      starlight: { name: "星光榜", kind: "character", requestSub: "" },
     },
   },
 };
@@ -5196,6 +5219,7 @@ function rankingMetricTypeOf(text) {
   if (text.includes("分享")) return "share";
   if (text.includes("收藏")) return "collect";
   if (text.includes("点赞")) return "like";
+  if (text.includes("星光")) return "starlight";
   return "";
 }
 
@@ -5218,6 +5242,7 @@ function rankingMetric(row, kind) {
   const preferred = {
     recommend: "热度", hotsearch: "热度", chase: "热度",
     hot: "收藏", new: "收藏", must: "收藏", followed: "分享",
+    newseason: "收藏",
   }[kind];
   const picked = (preferred && find(preferred)) || texts[0] || "";
   return { metric: picked, metricType: rankingMetricTypeOf(picked) };
@@ -5293,23 +5318,55 @@ function rankingDrama(row, group, kind) {
   return drama;
 }
 
-function rankingCellVideos(cell) {
-  const videos = [];
+// 角色星光榜行（ugc_user_data，2026-12-23 实测形态）：
+// user_info.base_info 名字/头像/id、rec_text_item 星光值、
+// intro 动态文案、sub_title_list 近期翻牌/动态。名字缺失
+// 的行返回 null 隐藏，不拿 id 冒充角色名、不假造 Drama。
+function rankingCharacter(row) {
+  const base = nested(row, "user_info", "base_info");
+  const name = mapString(base, "user_name").trim();
+  if (name === "") return null;
+  const tags = [];
+  for (const item of anyList(row.sub_title_list)) {
+    const text = mapString(item, "content").trim();
+    if (text !== "" && !tags.includes(text)) tags.push(text);
+  }
+  return {
+    character: {
+      id: mapString(base, "user_id"),
+      name,
+      avatar: coverAddress(mapString(base, "user_avatar")),
+      actorId: mapString(base, "actor_id_str", "actor_id"),
+      dynamic: mapString(row, "intro").trim(),
+      tags,
+    },
+    metric: mapString(nested(row, "rec_text_item"), "RecommendText").trim(),
+  };
+}
+
+function rankingCellRows(cell) {
+  const rows = { videos: [], characters: [] };
   const visit = (node) => {
     if (!isRecord(node)) return;
     for (const video of anyList(node.video_data)) {
-      if (isRecord(video)) videos.push(video);
+      if (isRecord(video)) rows.videos.push(video);
+    }
+    for (const user of anyList(node.ugc_user_data)) {
+      if (isRecord(user)) rows.characters.push(user);
     }
     for (const child of anyList(node.cell_data)) visit(child);
   };
   visit(cell);
-  return videos;
+  return rows;
 }
 
 function rankingRequestParams(target) {
+  const board = officialRankingGroups[target.group].boards[target.sub];
   return {
     scene: "10", from: "video_ranklist", bookstore_tab_type: "26",
-    selected_items: target.group, sub_selected_items: target.sub,
+    selected_items: target.group,
+    // 角色组无子榜，官方要求 sub 为空（requestSub 覆盖）。
+    sub_selected_items: board.requestSub !== undefined ? board.requestSub : target.sub,
     panel_selected_items: "", background_selected_items: "",
   };
 }
@@ -5327,17 +5384,25 @@ function rankingFirstCell(target, deadline) {
   const selectedGroup = groups.find((item) => isRecord(item) && item.is_selected === true);
   const boards = selectedGroup ? anyList(nested(selectedGroup, "sub_cell_selector", "outer_row").items) : [];
   const selectedBoard = boards.find((item) => isRecord(item) && item.is_selected === true);
+  const board = officialRankingGroups[target.group].boards[target.sub];
+  // 角色组官方无子榜 selector：只校验组选中，榜名/口径
+  // 回退 manifest 声明（星光榜），不自造官方文案。
+  const boardMatches = board.kind === "character"
+    ? boards.length === 0
+    : selectedBoard && mapString(selectedBoard, "selector_item_id") === target.sub;
   if (!selectedGroup || mapString(selectedGroup, "selector_item_id") !== target.group ||
-      !selectedBoard || mapString(selectedBoard, "selector_item_id") !== target.sub) {
+      !boardMatches) {
     throw new Error("红果官方榜单返回的榜单与请求不符");
   }
   return {
-    videos: rankingCellVideos(cell),
+    rows: rankingCellRows(cell),
     // 榜名/组名取 selector 原文（show_name 为官方字段，
     // title/name 兜底同义字段）；截断防异常长文案撑爆胶囊。
-    boardName: mapString(selectedBoard, "show_name", "title", "name").slice(0, 40),
+    boardName: selectedBoard
+      ? mapString(selectedBoard, "show_name", "title", "name").slice(0, 40)
+      : "",
     groupName: mapString(selectedGroup, "show_name", "title", "name").slice(0, 40),
-    updatedText: mapString(selectedBoard, "sub_title"),
+    updatedText: selectedBoard ? mapString(selectedBoard, "sub_title") : "",
     cellId: mapString(cell, "cell_id_str"),
     sessionId: mapString(cell, "session_id"),
     rankVersion: mapString(cell, "rank_version"),
@@ -5359,7 +5424,7 @@ function rankingNextCell(target, context, deadline) {
     throw new Error("红果官方榜单分页未返回数据");
   }
   return {
-    videos: rankingCellVideos(view),
+    rows: rankingCellRows(view),
     boardName: context.boardName || "",
     groupName: context.groupName || "",
     updatedText: context.updatedText,
@@ -5400,26 +5465,44 @@ function officialRankingPage(boardId, target, page) {
       if (!cell.hasMore || !(cell.nextOffset > 0)) {
         return { items: [], hasMore: false, totalPages: current, boardName: cell.boardName || "", groupName: cell.groupName || "", updatedText: cell.updatedText };
       }
-      rankBase += cell.videos.length;
+      rankBase += cell.rows.videos.length + cell.rows.characters.length;
       cell = rankingNextCell(target, cell, deadline);
     }
   }
   const items = [];
   const seen = new Set();
-  for (const row of cell.videos) {
-    const drama = rankingDrama(row, group, board.kind);
-    if (drama === null || seen.has(drama.sourceId)) continue;
-    seen.add(drama.sourceId);
-    const metric = rankingMetric(row, board.kind);
-    items.push({
-      rank: rankBase + items.length + 1,
-      drama,
-      metric: metric.metric,
-      metricType: metric.metricType,
-    });
+  if (board.kind === "character") {
+    for (const row of cell.rows.characters) {
+      const parsed = rankingCharacter(row);
+      if (parsed === null) continue;
+      const key = parsed.character.id || parsed.character.name;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({
+        rank: rankBase + items.length + 1,
+        character: parsed.character,
+        metric: parsed.metric,
+        metricType: parsed.metric === "" ? "" : "starlight",
+      });
+    }
+  } else {
+    for (const row of cell.rows.videos) {
+      const drama = rankingDrama(row, group, board.kind);
+      if (drama === null || seen.has(drama.sourceId)) continue;
+      seen.add(drama.sourceId);
+      const metric = rankingMetric(row, board.kind);
+      items.push({
+        rank: rankBase + items.length + 1,
+        drama,
+        metric: metric.metric,
+        metricType: metric.metricType,
+      });
+    }
   }
   if (items.length === 0) {
-    throw new Error("红果官方榜单没有返回可展示的剧集");
+    throw new Error(board.kind === "character"
+      ? "红果官方榜单没有返回可展示的角色"
+      : "红果官方榜单没有返回可展示的剧集");
   }
   try {
     cacheWrite(cacheKey, {

@@ -34,9 +34,12 @@ func (d *Downloader) loadRankingCache() {
 			key != page.BoardID+":"+strconv.Itoa(page.Page) || age < 0 || age >= 24*time.Hour || len(page.Items) > 100 {
 			continue
 		}
+		// 剧集行校验站源归属；角色行（无 drama）校验名字非空；
+		// 两者皆空的 null 行直接过滤隐藏，不整页作废。
+		page.Items = validRankingItems(page.Items)
 		valid = true
 		for _, item := range page.Items {
-			if SourceFromDramaID(item.Drama.ID) != board.Source || item.Rank < 1 {
+			if item.Drama != nil && SourceFromDramaID(item.Drama.ID) != board.Source {
 				valid = false
 				break
 			}
@@ -94,10 +97,13 @@ func (d *Downloader) writeRankingCacheLocked() {
 // 一起透传，Dart 侧靠 metricType 做指标分色与预约行判定
 // （isUpcoming），漏传会让分色全死、预约行误进详情。
 type rankingResponseItem struct {
-	Rank       int          `json:"rank"`
-	Drama      LibraryDrama `json:"drama"`
-	Metric     string       `json:"metric,omitempty"`
-	MetricType string       `json:"metricType,omitempty"`
+	Rank int `json:"rank"`
+	// Drama/Character 二选一透传：角色行 drama 缺失（null），
+	// Dart 侧按 character 渲染，不假造剧集。
+	Drama      *LibraryDrama     `json:"drama,omitempty"`
+	Character  *RankingCharacter `json:"character,omitempty"`
+	Metric     string            `json:"metric,omitempty"`
+	MetricType string            `json:"metricType,omitempty"`
 }
 
 func (engine *nativeEngine) nativeRanking(ctx context.Context, input nativeInput) (any, error) {
@@ -114,21 +120,29 @@ func (engine *nativeEngine) nativeRanking(ctx context.Context, input nativeInput
 	}
 	items := make([]rankingResponseItem, 0, len(page.Items))
 	dramas := make([]LibraryDrama, 0, len(page.Items))
-	normalized := make([]LibraryDrama, len(page.Items))
+	normalized := make([]*LibraryDrama, len(page.Items))
 	for i, row := range page.Items {
-		normalized[i] = NativeNormalize(row.Drama)
+		if row.Drama != nil {
+			drama := NativeNormalize(*row.Drama)
+			normalized[i] = &drama
+		}
 	}
 	engine.mu.Lock()
 	for i := range normalized {
+		if normalized[i] == nil {
+			continue
+		}
 		if old, exists := engine.lookupDramaLocked(board.Source, normalized[i].ID); exists {
-			normalized[i] = MergeNativeDrama(old, normalized[i])
+			merged := MergeNativeDrama(old, *normalized[i])
+			normalized[i] = &merged
 		}
 	}
 	engine.mu.Unlock()
 	for i, row := range page.Items {
-		drama := normalized[i]
-		items = append(items, rankingResponseItem{Rank: row.Rank, Drama: drama, Metric: row.Metric, MetricType: row.MetricType})
-		dramas = append(dramas, drama)
+		items = append(items, rankingResponseItem{Rank: row.Rank, Drama: normalized[i], Character: row.Character, Metric: row.Metric, MetricType: row.MetricType})
+		if normalized[i] != nil {
+			dramas = append(dramas, *normalized[i])
+		}
 	}
 	response := map[string]any{"boardId": page.BoardID, "page": page.Page, "items": items,
 		"hasMore": page.HasMore, "totalPages": page.TotalPages,

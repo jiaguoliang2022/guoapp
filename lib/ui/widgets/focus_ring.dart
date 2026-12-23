@@ -48,6 +48,31 @@ bool textFieldKeepsKey(LogicalKeyboardKey key) {
   };
 }
 
+/// 扫码字段焦点登记（310）：FormTextField 扫码形态的字段
+/// 节点自带显式键处理（右直达二维码钮、左跳头、上下交
+/// 页面段表），全局 _leaveTextField 几何离开必须让位，
+/// 否则站源弹窗头部字段下键被几何送到按列的错签、段表
+/// 的「落当前签」永远轮不到。
+final _scanFieldFocusNodes = <FocusNode>{};
+
+void registerScanFieldFocus(FocusNode node) => _scanFieldFocusNodes.add(node);
+
+void unregisterScanFieldFocus(FocusNode node) =>
+    _scanFieldFocusNodes.remove(node);
+
+bool isScanFieldFocus(FocusNode? node) =>
+    node != null && _scanFieldFocusNodes.contains(node);
+
+/// 页面显式段表标记：包住段表 Focus 的区域（设置详情/
+/// 模块详情/站源弹窗），扫码字段据此把上下/左边缘交段表
+/// 而非几何兜底；无标记的裸弹窗字段自己几何离开。
+class FocusSectionMarker extends InheritedWidget {
+  const FocusSectionMarker({super.key, required super.child});
+
+  @override
+  bool updateShouldNotify(FocusSectionMarker oldWidget) => false;
+}
+
 typedef _Outline = ({
   LayerLink link,
   double radius,

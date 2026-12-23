@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -105,6 +106,11 @@ class _ModulesPageState extends State<ModulesPage>
   String? _indexLoadedUrl;
   String? _indexError;
   bool _busy = false;
+
+  /// 默认仓库一键载入中（310）：地址落盘后 _indexUrl 立即
+  /// 非空、合并页中段切目录，正聚焦的一键钮会被拆掉焦；
+  /// 载入期间保留默认仓库段保焦，成功再切目录并落焦。
+  bool _loadingDefaultRepo = false;
   bool _exportCancelled = false;
   final _exportProgress = ValueNotifier<String>('');
   List<ModuleArchiveFile>? _archives;
@@ -340,6 +346,17 @@ class _ModulesPageState extends State<ModulesPage>
   final _exportFocus = FocusNode(debugLabel: 'modules-export');
   final _scanFocus = FocusNode(debugLabel: 'modules-scan');
 
+  /// 默认仓库一键钮与载入后目录首动作焦点（310）：busy
+  /// 保焦、成功整段拆除后落目录「安装全部站源」，无目录
+  /// 动作（空仓/全需登录）落分组列当前签，不悬空。
+  final _defaultRepoOfficialFocus = FocusNode(
+    debugLabel: 'modules-default-repo-official',
+  );
+  final _defaultRepoPersonalFocus = FocusNode(
+    debugLabel: 'modules-default-repo-personal',
+  );
+  final _catalogFocus = FocusNode(debugLabel: 'modules-catalog-install-all');
+
   @override
   void initState() {
     super.initState();
@@ -364,6 +381,9 @@ class _ModulesPageState extends State<ModulesPage>
     _archiveFocus.dispose();
     _exportFocus.dispose();
     _scanFocus.dispose();
+    _defaultRepoOfficialFocus.dispose();
+    _defaultRepoPersonalFocus.dispose();
+    _catalogFocus.dispose();
     super.dispose();
   }
 
@@ -1546,16 +1566,51 @@ class _ModulesPageState extends State<ModulesPage>
   /// 地址是死路；这里直接点选载入（走 _setIndexAddress
   /// 同一条校验/回滚链），扫码/手填自定义地址仍保留。
   /// 本页签本身变身后才出现，门控语义不变。
+  /// 默认仓库载入：busy 保焦（_guard noop 不禁用正聚焦
+  /// 钮，此前 onPressed:null 掉焦，310 审计）；成功后
+  /// 本段被目录整段替换、钮节点拆除，焦点落目录首动作，
+  /// 失败回滚本段保留、焦点仍在钮上可重试。
+  Future<void> _loadDefaultRepository(String url) async {
+    setState(() => _loadingDefaultRepo = true);
+    try {
+      await _run(() async {
+        await _setIndexAddress(url);
+        _show(tr('在线仓库已切换'));
+      });
+    } finally {
+      if (mounted) setState(() => _loadingDefaultRepo = false);
+    }
+    if (mounted && _indexUrl != null) _landAfterDefaultRepo();
+  }
+
+  void _landAfterDefaultRepo({int attempt = 0}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !focusIsLost()) return;
+      if (focusNodeAttached(_catalogFocus) && _catalogFocus.canRequestFocus) {
+        _catalogFocus.requestFocus();
+        return;
+      }
+      if (attempt < 10) {
+        _landAfterDefaultRepo(attempt: attempt + 1);
+        return;
+      }
+      final group = _groupFocus[_tabs.index];
+      if (focusNodeAttached(group) && group.canRequestFocus) {
+        group.requestFocus();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   List<Widget> _defaultRepositorySections() {
-    Widget button(String label, String url) => FocusRing(
+    Widget button(String label, String url, FocusNode node) => FocusRing(
       radius: 20,
       child: OutlinedButton.icon(
-        onPressed: _busy || !_canInstall
-            ? null
-            : () => _run(() async {
-                await _setIndexAddress(url);
-                _show(tr('在线仓库已切换'));
-              }),
+        focusNode: node,
+        onPressed: _guard(
+          () => unawaited(_loadDefaultRepository(url)),
+          allowed: _canInstall,
+        ),
         icon: const Icon(Icons.cloud_download_rounded, size: 18),
         label: Text(label),
       ),
@@ -1572,8 +1627,12 @@ class _ModulesPageState extends State<ModulesPage>
         spacing: 9,
         runSpacing: 9,
         children: [
-          button(tr('官方仓库'), officialModuleIndexUrl),
-          button(tr('xg-modules 个人仓库'), personalModuleIndexUrl),
+          button(tr('官方仓库'), officialModuleIndexUrl, _defaultRepoOfficialFocus),
+          button(
+            tr('xg-modules 个人仓库'),
+            personalModuleIndexUrl,
+            _defaultRepoPersonalFocus,
+          ),
         ],
       ),
     ];
@@ -1587,7 +1646,7 @@ class _ModulesPageState extends State<ModulesPage>
     onIndexAddress: _setIndexAddress,
     onClear: _clearIndex,
     indexLoaded: _indexUrl != null,
-    middleSections: _indexUrl == null
+    middleSections: _indexUrl == null || _loadingDefaultRepo
         ? _defaultRepositorySections()
         : [
             Text(tr('模块'), style: Theme.of(context).textTheme.titleSmall),
@@ -1656,6 +1715,7 @@ class _ModulesPageState extends State<ModulesPage>
         SettingsCard(
           children: [
             SettingsTile(
+              focusNode: _catalogFocus,
               busy: _busy,
               icon: Icons.download_rounded,
               title: tr('安装全部站源'),
@@ -2360,7 +2420,10 @@ class _ModulesPageState extends State<ModulesPage>
               canRequestFocus: false,
               skipTraversal: true,
               onKeyEvent: (_, event) => _onDetailKey(event),
-              child: FocusScope(node: _detailScope, child: _detail()),
+              // 段表标记：扫码字段上下/左边缘交本段表（310）。
+              child: FocusSectionMarker(
+                child: FocusScope(node: _detailScope, child: _detail()),
+              ),
             ),
           ),
         ],

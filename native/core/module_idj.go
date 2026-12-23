@@ -220,11 +220,15 @@ func cmsSubscriptionSite(raw json.RawMessage) (catvodSite, bool) {
 		key = "cms:" + address
 	}
 	adult, _ := entry.boolean("adult", "isAdult", "nsfw")
-	return catvodSite{
+	site := catvodSite{
 		Key: key, Name: name, Type: 4, API: address,
 		Adult: adult, Subscription: true,
 		Version: entry.string("version", "ver"),
-	}, true
+	}
+	if headerRaw, ok := entry.get("header", "headers"); ok {
+		site.Header = append(json.RawMessage{}, headerRaw...)
+	}
+	return site, true
 }
 
 func singleIdjSite(fields flexFields) (catvodSite, bool) {

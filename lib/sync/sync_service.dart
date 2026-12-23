@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../app_language.dart';
 import '../diary_service.dart';
 import '../local_store.dart';
+import 'record_merge.dart';
 import 'sync_envelope.dart';
 import 'webdav_client.dart';
 
@@ -41,13 +42,24 @@ class SecureSyncPasswordStore implements SyncPasswordStore {
   Future<void> delete() => _storage.delete(key: _key).timeout(_timeout);
 }
 
-enum SyncOutcome { uploaded, downloaded, upToDate, conflict, skipped, failed }
+enum SyncOutcome {
+  uploaded,
+  downloaded,
+
+  /// 两边都改过：已自动按剧合并并回传云端，不用用户选边。
+  merged,
+  upToDate,
+  conflict,
+  skipped,
+  failed,
+}
 
 /// WebDAV 自动同步服务（Jordan 拍板口径）：
 /// - 启动拉取、退出/切后台上传，失败不阻塞、状态可见；
 /// - 云端与本机都带时间戳+设备标识，裁决见 [decideSync]：
-///   本地较新不被旧云端覆盖，云端较新且本机未改才合并恢复，
-///   两边都改保留本机并提示冲突（云端副本落盘留底）；
+///   本地较新不被旧云端覆盖，云端较新且本机未改才恢复，
+///   两边都改自动按剧合并（历史取新/收藏并集/墓碑删）
+///   并回传云端；合并或回传再失败才保留冲突入口；
 /// - 手动上传/下载兜底；全端同步码/借力引擎不加回。
 class SyncService extends ChangeNotifier {
   SyncService({
@@ -424,18 +436,15 @@ class SyncService extends ChangeNotifier {
           );
         } on SyncPreconditionFailed {
           // 拉取后、写入前云端被别的设备改了（ETag 条件写
-          // 拦下覆盖）：重新拉一份按冲突处理，保留本机。
+          // 拦下覆盖）：重新拉一份自动合并再回传，不覆盖。
           final latest = await _fetchRemote();
           if (latest == null) rethrow;
-          _pendingConflict = latest.envelope;
-          await _saveConflictCopy(store, latest.envelope);
-          _setStatus(
-            tr('同步冲突：本机与云端（{0}）都改过，已保留本机，请在设置里选择', [
-              latest.envelope.deviceName,
-            ]),
+          DiaryService.add('[同步] 条件写被拒（云端已更新），自动合并');
+          return _mergeRemoteAndUpload(
+            store,
+            latest.envelope,
+            etag: latest.etag,
           );
-          DiaryService.add('[同步] 条件写被拒（云端已更新），按冲突保留本机');
-          return SyncOutcome.conflict;
         }
         _pendingConflict = null;
         _setStatus(tr('已上传到云端'));
@@ -451,11 +460,10 @@ class SyncService extends ChangeNotifier {
         _setStatus(tr('已从云端恢复（{0}）', [remote.deviceName]));
         return SyncOutcome.downloaded;
       case SyncDecision.conflict:
-        _pendingConflict = remote;
-        await _saveConflictCopy(store, remote!);
-        _setStatus(tr('同步冲突：本机与云端（{0}）都改过，已保留本机，请在设置里选择', [remote.deviceName]));
-        DiaryService.add('[同步] 冲突：保留本机，云端副本已落盘');
-        return SyncOutcome.conflict;
+        // 两边都改过：自动按剧合并管理员记录并回传，
+        // 不再让用户选边丢一份。合并/回传失败才留冲突入口。
+        DiaryService.add('[同步] 两边都改过，自动合并');
+        return _mergeRemoteAndUpload(store, remote!, etag: fetched?.etag);
     }
   }
 
@@ -465,9 +473,7 @@ class SyncService extends ChangeNotifier {
     } catch (error) {
       // 模块清单读不到就明确报错停同步：静默空清单会让其他
       // 设备恢复后以为没有模块要补装，清单被空覆盖丢失。
-      throw StateError(
-        tr('无法读取已安装模块清单，已停止同步（避免空清单覆盖云端）：{0}', [error]),
-      );
+      throw StateError(tr('无法读取已安装模块清单，已停止同步（避免空清单覆盖云端）：{0}', [error]));
     }
   }
 
@@ -533,6 +539,37 @@ class SyncService extends ChangeNotifier {
     );
     final hash = syncPayloadHash(content);
     await _rememberBase(store, updatedAt, localHash: hash, remoteHash: hash);
+  }
+
+  /// 冲突自动合并：云端管理员记录与本机按剧合并后回传。
+  /// 回传仍带 ETag 条件写；回传瞬间云端又被改（412）或
+  /// 合并失败时，退回旧冲突入口（云端副本落盘、用户选边），
+  /// 不盲目覆盖、也不丢数据。
+  Future<SyncOutcome> _mergeRemoteAndUpload(
+    LocalStore store,
+    SyncEnvelope remote, {
+    String? etag,
+  }) async {
+    try {
+      store.validateBackup(remote.payload);
+      await store.importBackup(
+        remote.payload,
+        preserveDisplayMode: true,
+        mode: RecordImportMode.merge,
+      );
+      await _upload(store, remote: remote, etag: etag, remoteKnown: true);
+    } catch (error) {
+      _pendingConflict = remote;
+      await _saveConflictCopy(store, remote);
+      _setStatus(
+        tr('同步冲突：本机与云端（{0}）都改过，自动合并未完成，已保留本机，请在设置里选择', [remote.deviceName]),
+      );
+      DiaryService.add('[同步] 自动合并未完成，保留冲突入口：$error');
+      return SyncOutcome.conflict;
+    }
+    _pendingConflict = null;
+    _setStatus(tr('已自动合并本机与云端（{0}）记录并上传', [remote.deviceName]));
+    return SyncOutcome.merged;
   }
 
   Future<void> _applyRemote(LocalStore store, SyncEnvelope remote) async {

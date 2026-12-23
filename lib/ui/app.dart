@@ -26,7 +26,9 @@ import '../local_resources.dart'
 import '../local_store.dart';
 import '../remote/remote_protocol.dart'
     show ScriptAlreadyExists, preserveDisplayModeInBackup, scriptPushIsPython;
+import '../remote/lan_merge.dart' show LanMergeOutcome;
 import '../remote/remote_server.dart';
+import '../sync/record_merge.dart';
 import '../theme_color.dart';
 import '../window_title_bar.dart';
 import 'app_scope.dart';
@@ -483,6 +485,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final focus = FocusManager.instance.primaryFocus;
     if (focus == null ||
         focusedTextField() == null ||
+        // 扫码字段显式键处理+页面段表接管方向键（310），
+        // 全局几何离开让位，不抢站源弹窗头部下键落错签。
+        isScanFieldFocus(focus) ||
         textFieldKeepsKey(event.logicalKey)) {
       return KeyEventResult.ignored;
     }
@@ -833,11 +838,16 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                   }
                   return message;
                 },
-          // 手机扫码一键同步：记录/设置备份（保留电视形态）
-          // + 接口配置，手机快速设置电视免打字。
+          // 手机扫码一键同步：默认合并管理员记录（保留电视
+          // 形态与本机设置），整包覆盖显式选；接口配置本机
+          // 为空才载入对方的，不同保留本机。
           onSync: store == null
               ? null
-              : ({String? vodConfig, String? backup}) async {
+              : ({
+                  String? vodConfig,
+                  String? backup,
+                  RecordImportMode mode = RecordImportMode.merge,
+                }) async {
                   if (store.locked || !store.profile.admin) {
                     throw AppFailure(tr('本机当前不能同步（需管理员未锁定）'));
                   }
@@ -848,13 +858,25 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                   if (backup != null) store.validateBackup(backup);
                   final parts = <String>[];
                   if (vodConfig != null) {
-                    parts.add(
-                      await loadVodConfigUrl(
-                        widget.repository,
-                        store,
-                        vodConfig,
-                      ),
-                    );
+                    // 合并模式配置地址规则：本机已有不同接口
+                    // 保留本机不载入；本机为空（或整包覆盖/
+                    // 只推接口）才载入对方的。
+                    final keepLocalConfig =
+                        mode == RecordImportMode.merge &&
+                        backup != null &&
+                        mergeConfigAddress(store.vodConfigAddress, vodConfig) !=
+                            vodConfig.trim();
+                    if (keepLocalConfig) {
+                      parts.add(tr('本机已有接口，已保留本机接口'));
+                    } else {
+                      parts.add(
+                        await loadVodConfigUrl(
+                          widget.repository,
+                          store,
+                          vodConfig,
+                        ),
+                      );
+                    }
                   }
                   if (backup != null) {
                     try {
@@ -868,12 +890,17 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                           // auto，不把自动钉死成 phone/pad）。
                           television ? 'television' : store.displayMode,
                         ),
+                        mode: mode,
                       );
                     } catch (failure) {
                       if (parts.isEmpty) rethrow;
-                      throw AppFailure(tr('接口已载入，但播放记录与设置同步失败：{0}', [failure]));
+                      throw AppFailure(tr('接口已载入，但播放记录同步失败：{0}', [failure]));
                     }
-                    parts.add(tr('播放记录与设置已同步'));
+                    parts.add(
+                      mode == RecordImportMode.merge
+                          ? tr('播放记录与收藏已合并')
+                          : tr('播放记录与设置已同步'),
+                    );
                   }
                   final message = parts.join(tr('；'));
                   final context = _navigator.currentContext;
@@ -883,6 +910,109 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                     )?.showSnackBar(SnackBar(content: Text(message)));
                   }
                   return message;
+                },
+          // 智能互联双向合并（310 路 G）：合并对方管理员
+          // 记录后现导出回传，对方再合并即两端收敛。接口
+          // 地址本机为空才载入对方的，不同保留本机；本机
+          // 用户/设置/形态保留。模块清单读不到先报错，
+          // 不回传缺模块清单的备份让对方以为没模块要装。
+          onLanMerge: store == null
+              ? null
+              : ({required String backup, required String vodConfig}) async {
+                  if (store.locked || !store.profile.admin) {
+                    throw AppFailure(tr('本机当前不能合并（需管理员未锁定）'));
+                  }
+                  store.validateBackup(backup);
+                  final modules = [
+                    for (final module in await widget.repository.modules())
+                      module.id,
+                  ];
+                  final parts = <String>[];
+                  if (vodConfig.trim().isNotEmpty &&
+                      store.vodConfigAddress.isEmpty) {
+                    try {
+                      parts.add(
+                        await loadVodConfigUrl(
+                          widget.repository,
+                          store,
+                          vodConfig.trim(),
+                        ),
+                      );
+                    } catch (failure) {
+                      // 接口载入失败不挡记录合并：地址随合并
+                      // 记下，之后可在影视配置页重试载入。
+                      parts.add(tr('对方接口载入失败，已保留本机现状：{0}', [failure]));
+                    }
+                  }
+                  final summary = await store.importBackup(
+                    preserveDisplayModeInBackup(
+                      backup,
+                      television ? 'television' : store.displayMode,
+                    ),
+                    mode: RecordImportMode.merge,
+                    remoteConfigAddress: vodConfig.trim(),
+                  );
+                  parts.add(
+                    tr('双向合并完成：观看记录 {0} 条、收藏 {1} 部', [
+                      summary?.history ?? 0,
+                      summary?.favorites ?? 0,
+                    ]),
+                  );
+                  final message = parts.join(tr('；'));
+                  final context = _navigator.currentContext;
+                  if (context != null && context.mounted) {
+                    ScaffoldMessenger.maybeOf(
+                      context,
+                    )?.showSnackBar(SnackBar(content: Text(message)));
+                  }
+                  return LanMergeOutcome(
+                    backup: await store.exportBackup(modules: modules),
+                    vodConfig: store.vodConfigAddress,
+                    message: message,
+                  );
+                },
+          // 智能互联首次确认：陌生设备弹窗明示来源与后果，
+          // 确认后记住免确认；无界面上下文直接拒绝不放行。
+          onLanMergeConfirm: store == null
+              ? null
+              : ({required String deviceName, required String host}) async {
+                  final context = _navigator.currentContext;
+                  if (context == null || !context.mounted) return false;
+                  final accepted = await showDialog<bool>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      title: Text(tr('智能互联')),
+                      content: Text(
+                        tr(
+                          '「{0}」（{1}）想与本机双向合并观看记录与收藏：'
+                          '两边记录按剧合并（同剧取较新、收藏取并集、已删的不带回），'
+                          '本机用户、设置和管理员密码不变。'
+                          '允许后会记住这台设备，以后同 Wi-Fi 点选直接合并、不再弹窗；'
+                          '可在「设置 › 数据中心」忘记已记住的设备。'
+                          '只允许自己的设备。',
+                          [deviceName, host],
+                        ),
+                      ),
+                      actions: [
+                        FocusRing(
+                          radius: 20,
+                          child: TextButton(
+                            autofocus: true,
+                            onPressed: () => Navigator.pop(context, false),
+                            child: Text(tr('拒绝')),
+                          ),
+                        ),
+                        FocusRing(
+                          radius: 20,
+                          child: FilledButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: Text(tr('允许并记住')),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                  return accepted ?? false;
                 },
           // 手机扫码推脚本：落 Candy/py|js 后刷新本地资源。
           // 同名未确认先抛 ScriptAlreadyExists 让手机明示

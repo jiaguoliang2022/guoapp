@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -43,12 +45,41 @@ type managedModuleRelease struct {
 	Path    string `json:"path"`
 }
 
+// managedModuleUpdateResult 一次检查的完整结论。310 前只有
+// updated/version，手动检查把「已最新」与「检查失败」混成
+// 一句，失败原因只进诊断日志用户看不到。Status 区分：
+// updated 已更新 / latest 已最新 / failed 检查或安装失败 /
+// rolled_back 新版探活失败已保留（回滚）上一版 / skipped
+// 未检查（无内置模块/已移除等）。Version 为检查后实际在用
+// 版本，LatestVersion 为通道版本，Message 为失败原因。
 type managedModuleUpdateResult struct {
-	Updated bool               `json:"updated"`
-	ID      string             `json:"id,omitempty"`
-	Version string             `json:"version,omitempty"`
-	Sources []nativeSourceInfo `json:"sources,omitempty"`
+	Updated        bool               `json:"updated"`
+	Status         string             `json:"status,omitempty"`
+	ID             string             `json:"id,omitempty"`
+	Version        string             `json:"version,omitempty"`
+	CurrentVersion string             `json:"currentVersion,omitempty"`
+	LatestVersion  string             `json:"latestVersion,omitempty"`
+	Message        string             `json:"message,omitempty"`
+	CheckedAt      string             `json:"checkedAt,omitempty"`
+	Sources        []nativeSourceInfo `json:"sources,omitempty"`
 }
+
+const (
+	managedModuleStatusUpdated    = "updated"
+	managedModuleStatusLatest     = "latest"
+	managedModuleStatusFailed     = "failed"
+	managedModuleStatusRolledBack = "rolled_back"
+	managedModuleStatusSkipped    = "skipped"
+
+	// 上次检查结论落盘：设置页回显「当前版本 · 上次检查
+	// 时间/结果」，重启不丢；自动检查同样刷新。
+	managedModuleUpdateStateFile = "managed-module-update.json"
+)
+
+// managedModuleProbeTimeout 新版探活上限。红果 categories
+// 本地分类立即可返，标签分类联网失败也只标 incomplete；
+// 25 秒足够区分「模块坏了」与「网络慢」，不拖手动检查。
+var managedModuleProbeTimeout = 25 * time.Second
 
 // 未配置更新服务器时默认从本仓库 docs 拉取内置模块清单：
 // raw 直连优先、Pages 次之，gh-proxy 镜像只作包传输加速。
@@ -211,50 +242,174 @@ func (engine *nativeEngine) fetchManagedModuleResource(ctx context.Context, addr
 	return readLimitedBody(response.Body, limit)
 }
 
+// finishManagedModuleUpdate 给结论打检查时间并落盘（设置页
+// 回显上次检查），所有出口统一走这里，失败不再静默。
+func (engine *nativeEngine) finishManagedModuleUpdate(result managedModuleUpdateResult) managedModuleUpdateResult {
+	result.CheckedAt = time.Now().Format(time.RFC3339)
+	if result.Version == "" {
+		result.Version = result.CurrentVersion
+	}
+	if engine.downloader != nil && engine.downloader.cfg.dataDir != "" {
+		state := result
+		state.Sources = nil
+		if raw, err := json.Marshal(state); err == nil {
+			_ = os.MkdirAll(engine.downloader.cfg.dataDir, 0o700)
+			_ = writeFileAtomic(
+				filepath.Join(engine.downloader.cfg.dataDir, managedModuleUpdateStateFile),
+				raw, 0o600,
+			)
+		}
+	}
+	return result
+}
+
+// bundledModuleUpdateStatus 读上次检查结论 + 当前实际版本，
+// 供设置页显示「当前版本 · 上次检查」，不触发网络检查。
+func (engine *nativeEngine) bundledModuleUpdateStatus() managedModuleUpdateResult {
+	var result managedModuleUpdateResult
+	if engine.downloader != nil && engine.downloader.cfg.dataDir != "" {
+		if raw, err := os.ReadFile(filepath.Join(
+			engine.downloader.cfg.dataDir, managedModuleUpdateStateFile,
+		)); err == nil {
+			_ = json.Unmarshal(raw, &result)
+		}
+	}
+	result.Sources = nil
+	result.Updated = false
+	if id, version := engine.currentBundledModuleVersion(); id != "" {
+		if result.ID == "" {
+			result.ID = id
+		}
+		if version != "" {
+			result.CurrentVersion = version
+			result.Version = version
+		}
+	}
+	return result
+}
+
+// currentBundledModuleVersion 第一个内置模块（红果）的标识与
+// 磁盘上实际版本，读不到版本时版本为空。
+func (engine *nativeEngine) currentBundledModuleVersion() (string, string) {
+	bundled, _ := readBundledModules()
+	if len(bundled) == 0 || engine.downloader == nil {
+		return "", ""
+	}
+	ids := make([]string, 0, len(bundled))
+	for id := range bundled {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	installed, err := readModuleManifest(filepath.Join(engine.downloader.moduleRoot(), ids[0]))
+	if err != nil {
+		return ids[0], ""
+	}
+	return ids[0], installed.manifest.Version
+}
+
 func (engine *nativeEngine) updateBundledModules(ctx context.Context) (managedModuleUpdateResult, error) {
+	id, currentVersion := engine.currentBundledModuleVersion()
+	base := managedModuleUpdateResult{ID: id, CurrentVersion: currentVersion, Version: currentVersion}
 	servers := nativeModuleUpdateServers()
 	if len(servers) == 0 {
-		return managedModuleUpdateResult{}, nil
+		base.Status = managedModuleStatusSkipped
+		base.Message = "没有可用的模块更新服务器"
+		return engine.finishManagedModuleUpdate(base), nil
 	}
 	publicKey, err := managedModulePublicKey()
 	if err != nil {
 		engine.recordManagedModuleUpdate("warn", "", err.Error())
-		return managedModuleUpdateResult{}, nil
+		base.Status = managedModuleStatusFailed
+		base.Message = err.Error()
+		return engine.finishManagedModuleUpdate(base), nil
 	}
 	manifestServers := servers
 	if publicKey == nil {
 		manifestServers = trustedManifestServers(servers)
 		if len(manifestServers) == 0 {
-			engine.recordManagedModuleUpdate("warn", "", "模块更新服务器非官方直连源且未配置签名公钥，拒绝无签名更新")
-			return managedModuleUpdateResult{}, nil
+			message := "模块更新服务器非官方直连源且未配置签名公钥，拒绝无签名更新"
+			engine.recordManagedModuleUpdate("warn", "", message)
+			base.Status = managedModuleStatusFailed
+			base.Message = message
+			return engine.finishManagedModuleUpdate(base), nil
 		}
 	}
 	bundled, _ := readBundledModules()
 	if len(bundled) == 0 {
-		return managedModuleUpdateResult{}, nil
+		base.Status = managedModuleStatusSkipped
+		base.Message = "没有内置模块"
+		return engine.finishManagedModuleUpdate(base), nil
 	}
 	d := engine.downloader
 	removed := d.removedBundledModules()
-	var updated managedModuleUpdateResult
-	for id := range bundled {
-		if removed[id] {
+	ids := make([]string, 0, len(bundled))
+	for moduleID := range bundled {
+		ids = append(ids, moduleID)
+	}
+	sort.Strings(ids)
+	var outcomes []managedModuleUpdateResult
+	for _, moduleID := range ids {
+		installed, err := readModuleManifest(filepath.Join(d.moduleRoot(), moduleID))
+		installedVersion := ""
+		if err == nil {
+			installedVersion = installed.manifest.Version
+		}
+		if removed[moduleID] {
+			outcomes = append(outcomes, managedModuleUpdateResult{
+				Status:         managedModuleStatusSkipped,
+				ID:             moduleID,
+				CurrentVersion: installedVersion,
+				Version:        installedVersion,
+				Message:        "内置模块已移除，未检查更新",
+			})
 			continue
 		}
-		installed, err := readModuleManifest(filepath.Join(d.moduleRoot(), id))
 		if err != nil {
+			message := fmt.Sprintf("读取当前模块版本失败：%v", err)
+			engine.recordManagedModuleUpdate("error", moduleID, message)
+			outcomes = append(outcomes, managedModuleUpdateResult{
+				Status:  managedModuleStatusFailed,
+				ID:      moduleID,
+				Message: message,
+			})
 			continue
 		}
-		version, changed := engine.updateManagedModule(ctx, servers, manifestServers, publicKey, id, installed.manifest.Version)
-		if changed {
-			updated = managedModuleUpdateResult{
-				Updated: true,
-				ID:      id,
-				Version: version,
-				Sources: engine.sourceList(),
-			}
+		outcomes = append(outcomes, engine.updateManagedModule(
+			ctx, servers, manifestServers, publicKey, moduleID, installedVersion,
+		))
+	}
+	// 聚合：回滚/失败优先于已更新优先于已最新，手动检查
+	// 一眼分清结论；任一真更新则带新站源列表给界面刷新。
+	priority := map[string]int{
+		managedModuleStatusSkipped:    0,
+		managedModuleStatusLatest:     1,
+		managedModuleStatusUpdated:    2,
+		managedModuleStatusFailed:     3,
+		managedModuleStatusRolledBack: 4,
+	}
+	primary := outcomes[0]
+	anyUpdated := false
+	var failures []string
+	for _, outcome := range outcomes {
+		if priority[outcome.Status] > priority[primary.Status] {
+			primary = outcome
+		}
+		if outcome.Updated {
+			anyUpdated = true
+		}
+		if (outcome.Status == managedModuleStatusFailed ||
+			outcome.Status == managedModuleStatusRolledBack) && outcome.Message != "" {
+			failures = append(failures, outcome.Message)
 		}
 	}
-	return updated, nil
+	primary.Updated = anyUpdated
+	if len(failures) > 0 {
+		primary.Message = strings.Join(failures, "；")
+	}
+	if anyUpdated {
+		primary.Sources = engine.sourceList()
+	}
+	return engine.finishManagedModuleUpdate(primary), nil
 }
 
 func (engine *nativeEngine) updateManagedModule(
@@ -263,68 +418,273 @@ func (engine *nativeEngine) updateManagedModule(
 	manifestServers []string,
 	publicKey ed25519.PublicKey,
 	id, installedVersion string,
-) (string, bool) {
+) managedModuleUpdateResult {
+	result := managedModuleUpdateResult{
+		ID:             id,
+		CurrentVersion: installedVersion,
+		Version:        installedVersion,
+	}
+	fail := func(status, message string) managedModuleUpdateResult {
+		level := "error"
+		if status == managedModuleStatusFailed {
+			level = "warn"
+		}
+		engine.recordManagedModuleUpdate(level, id, message)
+		result.Status = status
+		result.Message = message
+		return result
+	}
 	release, selectedAPI, found, mirror, err := engine.fetchManagedModuleRelease(ctx, manifestServers, id)
 	if err != nil {
-		engine.recordManagedModuleUpdate("warn", id, err.Error())
-		return "", false
+		return fail(managedModuleStatusFailed, err.Error())
 	}
-	if !found || !newerModuleVersion(release.Version, installedVersion) {
-		return "", false
+	if !found {
+		return fail(managedModuleStatusFailed,
+			fmt.Sprintf("更新通道没有适用于当前版本的模块包，已保留当前版本 %s", installedVersion))
+	}
+	result.LatestVersion = release.Version
+	if !newerModuleVersion(release.Version, installedVersion) {
+		result.Status = managedModuleStatusLatest
+		return result
 	}
 	raw, err := engine.fetchManagedModulePackage(ctx, servers, mirror, id, release, publicKey)
 	if err != nil {
-		engine.recordManagedModuleUpdate("error", id, err.Error())
-		return "", false
+		return fail(managedModuleStatusFailed, err.Error())
 	}
 	manifest, code, err := modulePackageFiles(raw)
 	if err != nil {
-		engine.recordManagedModuleUpdate("error", id, err.Error())
-		return "", false
+		return fail(managedModuleStatusFailed, err.Error())
 	}
 	module, err := parseModule(manifest, code)
 	if err != nil {
-		engine.recordManagedModuleUpdate("error", id, err.Error())
-		return "", false
+		return fail(managedModuleStatusFailed, err.Error())
 	}
 	if module.manifest.ID != id {
-		engine.recordManagedModuleUpdate("error", id, fmt.Sprintf("云更新包标识不符：%s", module.manifest.ID))
-		return "", false
+		return fail(managedModuleStatusFailed, fmt.Sprintf("云更新包标识不符：%s", module.manifest.ID))
 	}
 	if module.manifest.API != selectedAPI {
-		engine.recordManagedModuleUpdate("error", id, fmt.Sprintf("云更新包接口版本与槽位不一致：%d != %d", module.manifest.API, selectedAPI))
-		return "", false
+		return fail(managedModuleStatusFailed,
+			fmt.Sprintf("云更新包接口版本与槽位不一致：%d != %d", module.manifest.API, selectedAPI))
 	}
 	if module.manifest.API > moduleAPIVersion {
 		// 清单选槽已封顶，这里再兜底：超限包拒绝安装保留旧版。
-		engine.recordManagedModuleUpdate("error", id, fmt.Sprintf("云更新包接口版本超限：%d > %d，保留旧版", module.manifest.API, moduleAPIVersion))
-		return "", false
+		return fail(managedModuleStatusFailed,
+			fmt.Sprintf("云更新包接口版本超限：%d > %d，保留旧版", module.manifest.API, moduleAPIVersion))
 	}
 	if module.manifest.Version != release.Version {
-		engine.recordManagedModuleUpdate("error", id, fmt.Sprintf("云更新包版本与清单不一致：%s != %s", module.manifest.Version, release.Version))
-		return "", false
+		return fail(managedModuleStatusFailed,
+			fmt.Sprintf("云更新包版本与清单不一致：%s != %s", module.manifest.Version, release.Version))
+	}
+	d := engine.downloader
+	module.directory = filepath.Join(d.moduleRoot(), id)
+	// 探活门禁（310）：此前只验解析（编译）不验能用，顶层
+	// 抛错/导出缺失的新版照样装上顶掉能用的旧版。落盘前
+	// 先用独立实例真跑 categories：红果本地分类立即可返，
+	// 标签联网失败只标 incomplete 不算坏；探活不过不落盘，
+	// 上一版原样保留。独立实例的熔断/代理不污染现行版。
+	if err := engine.probeManagedModule(ctx, module); err != nil {
+		return fail(managedModuleStatusRolledBack, fmt.Sprintf(
+			"新版 %s 探活失败，已保留当前版本 %s：%v",
+			module.manifest.Version, installedVersion, err,
+		))
+	}
+	previousManifest, previousCode, previousVersion, decided := engine.installManagedModule(
+		id, module, manifest, code, &result,
+	)
+	if decided != nil {
+		return *decided
+	}
+	// 更新后探活：装上并热替换后再真跑一次（状态恢复等
+	// 落盘后才暴露的问题），失败自动回滚上一版。探活不
+	// 持 loadedModules 锁（联网标签分类可能慢），回滚时
+	// 复核在用版本仍是本次新版才动手，不踩并发更新。
+	if err := engine.probeInstalledModule(ctx, id); err != nil {
+		if rollbackErr := engine.rollbackManagedModule(
+			id, module.manifest.Version, previousManifest, previousCode,
+		); rollbackErr != nil {
+			result.CurrentVersion = module.manifest.Version
+			result.Version = module.manifest.Version
+			return fail(managedModuleStatusFailed, fmt.Sprintf(
+				"新版 %s 更新后探活失败且回滚失败：%v（探活：%v）",
+				module.manifest.Version, rollbackErr, err,
+			))
+		}
+		result.CurrentVersion = previousVersion
+		result.Version = previousVersion
+		return fail(managedModuleStatusRolledBack, fmt.Sprintf(
+			"新版 %s 更新后探活失败，已自动回滚到上一版 %s：%v",
+			module.manifest.Version, previousVersion, err,
+		))
+	}
+	engine.recordManagedModuleUpdate("info", id, fmt.Sprintf(
+		"云更新成功：%s -> %s", previousVersion, module.manifest.Version,
+	))
+	result.Status = managedModuleStatusUpdated
+	result.Updated = true
+	result.CurrentVersion = module.manifest.Version
+	result.Version = module.manifest.Version
+	return result
+}
+
+// installManagedModule 持锁落盘+热替换。返回上一版字节供
+// 更新后探活失败回滚；decided 非 nil 表示已有结论（跳过/
+// 已最新/失败）直接返回。上一版先备份到 .<id>.previous
+// 再覆盖，备份不了就取消更新——不拿能用的旧版冒险。
+func (engine *nativeEngine) installManagedModule(
+	id string,
+	module *jsModule,
+	manifest, code []byte,
+	result *managedModuleUpdateResult,
+) (previousManifest, previousCode []byte, previousVersion string, decided *managedModuleUpdateResult) {
+	d := engine.downloader
+	loadedModules.Lock()
+	defer loadedModules.Unlock()
+	decide := func(status, message string) *managedModuleUpdateResult {
+		if message != "" {
+			engine.recordManagedModuleUpdate("error", id, message)
+		}
+		outcome := *result
+		outcome.Status = status
+		outcome.Message = message
+		return &outcome
+	}
+	if d.removedBundledModules()[id] {
+		return nil, nil, "", decide(managedModuleStatusSkipped, "内置模块已移除，未安装更新")
+	}
+	current, err := readModuleManifest(filepath.Join(d.moduleRoot(), id))
+	if err != nil {
+		return nil, nil, "", decide(managedModuleStatusFailed,
+			fmt.Sprintf("读取当前模块版本失败：%v", err))
+	}
+	previousVersion = current.manifest.Version
+	result.CurrentVersion = previousVersion
+	result.Version = previousVersion
+	if !newerModuleVersion(module.manifest.Version, previousVersion) {
+		// 并发检查已先装上同版/更新版：按已最新报，不重复装。
+		return nil, nil, "", decide(managedModuleStatusLatest, "")
+	}
+	if err := moduleConflict(module.manifest); err != nil {
+		return nil, nil, "", decide(managedModuleStatusFailed, err.Error())
+	}
+	previousManifest, err = readLimitedFile(
+		filepath.Join(d.moduleRoot(), id, moduleManifest), moduleManifestBytes,
+	)
+	if err == nil {
+		previousCode, err = readLimitedFile(
+			filepath.Join(d.moduleRoot(), id, moduleEntry), moduleEntryBytes,
+		)
+	}
+	if err != nil {
+		return nil, nil, "", decide(managedModuleStatusFailed,
+			fmt.Sprintf("无法备份当前版本 %s，已取消更新：%v", previousVersion, err))
+	}
+	if err := d.backupPreviousModuleLocked(id, previousManifest, previousCode); err != nil {
+		return nil, nil, "", decide(managedModuleStatusFailed,
+			fmt.Sprintf("无法保留上一版 %s，已取消更新：%v", previousVersion, err))
+	}
+	if err := d.writeModuleLocked(id, manifest, code); err != nil {
+		return nil, nil, "", decide(managedModuleStatusFailed, err.Error())
+	}
+	d.replaceModuleLocked(module)
+	return previousManifest, previousCode, previousVersion, nil
+}
+
+// backupPreviousModuleLocked 把上一版保留到 .<id>.previous
+// （点目录不被模块扫描当站源加载），下次更新覆盖为再上一
+// 版，始终只留一版。暂存+rename，崩溃不留半截备份。
+func (d *Downloader) backupPreviousModuleLocked(id string, manifest, code []byte) error {
+	root := d.moduleRoot()
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return err
+	}
+	temporary := filepath.Join(root, "."+id+".previous.installing")
+	if err := os.RemoveAll(temporary); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(temporary, 0o700); err != nil {
+		return err
+	}
+	defer os.RemoveAll(temporary)
+	if err := writeFileSync(filepath.Join(temporary, moduleManifest), manifest, 0o600); err != nil {
+		return err
+	}
+	if err := writeFileSync(filepath.Join(temporary, moduleEntry), code, 0o600); err != nil {
+		return err
+	}
+	syncDirBestEffort(temporary)
+	previous := filepath.Join(root, "."+id+".previous")
+	if err := os.RemoveAll(previous); err != nil {
+		return err
+	}
+	if err := os.Rename(temporary, previous); err != nil {
+		return err
+	}
+	syncDirBestEffort(root)
+	return nil
+}
+
+// rollbackManagedModule 更新后探活失败时把上一版写回并
+// 热替换。在用版本已不是本次新版（并发更新/卸载）则不
+// 动手，报明原因交上层按失败处理。
+func (engine *nativeEngine) rollbackManagedModule(
+	id, badVersion string,
+	previousManifest, previousCode []byte,
+) error {
+	module, err := parseModule(previousManifest, previousCode)
+	if err != nil {
+		return err
 	}
 	d := engine.downloader
 	loadedModules.Lock()
 	defer loadedModules.Unlock()
-	if d.removedBundledModules()[id] {
-		return "", false
-	}
 	current, err := readModuleManifest(filepath.Join(d.moduleRoot(), id))
-	if err != nil || !newerModuleVersion(module.manifest.Version, current.manifest.Version) {
-		return "", false
+	if err != nil {
+		return err
 	}
-	if err := moduleConflict(module.manifest); err != nil {
-		engine.recordManagedModuleUpdate("error", id, err.Error())
-		return "", false
+	if current.manifest.Version != badVersion {
+		return fmt.Errorf("当前已是 %s，不是待回滚的 %s", current.manifest.Version, badVersion)
 	}
-	if err := d.writeModuleLocked(id, manifest, code); err != nil {
-		engine.recordManagedModuleUpdate("error", id, err.Error())
-		return "", false
+	if err := d.writeModuleLocked(id, previousManifest, previousCode); err != nil {
+		return err
 	}
 	d.replaceModuleLocked(module)
-	engine.recordManagedModuleUpdate("info", id, fmt.Sprintf("云更新成功：%s -> %s", current.manifest.Version, module.manifest.Version))
-	return module.manifest.Version, true
+	return nil
+}
+
+// probeManagedModule 落盘前探活：独立 provider 真跑一遍
+// categories（顶层执行+导出+返回形状），跑完关掉实例。
+func (engine *nativeEngine) probeManagedModule(ctx context.Context, module *jsModule) error {
+	provider, ok := module.provider(engine.downloader).(*jsProvider)
+	if !ok {
+		return errors.New("模块无法实例化")
+	}
+	defer provider.shutdown()
+	return probeModuleCategories(ctx, provider)
+}
+
+// probeInstalledModule 更新后探活：对热替换后的在用
+// provider 再跑 categories。
+func (engine *nativeEngine) probeInstalledModule(ctx context.Context, id string) error {
+	provider, ok := engine.downloader.provider(id)
+	if !ok {
+		return errors.New("更新后模块未能加载")
+	}
+	return probeModuleCategories(ctx, provider)
+}
+
+func probeModuleCategories(ctx context.Context, provider Provider) error {
+	probeCtx, cancel := context.WithTimeout(ctx, managedModuleProbeTimeout)
+	defer cancel()
+	categories, err := provider.Categories(probeCtx, false)
+	if err != nil && !errors.Is(err, ErrCategoriesIncomplete) {
+		return err
+	}
+	for _, category := range categories {
+		if strings.TrimSpace(category.ID) != "" && strings.TrimSpace(category.Name) != "" {
+			return nil
+		}
+	}
+	return errors.New("探活未返回任何可用分类")
 }
 
 func (engine *nativeEngine) fetchManagedModuleRelease(

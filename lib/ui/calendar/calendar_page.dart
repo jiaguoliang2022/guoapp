@@ -630,7 +630,9 @@ class _CalendarPageState extends State<CalendarPage> {
         }
         closed = true;
         for (final item in subscribeItems) {
+          // 预约榜只收剧集行；角色/null 行不进日历。
           final drama = item.drama;
+          if (drama == null) continue;
           final key = '${drama.source}/${drama.id}';
           final kind =
               _kindOf(drama.category) ??

@@ -191,8 +191,9 @@ class SourceModule {
   bool get isCatvod => runtime == 'catvod-js' || runtime == 'catvod-python';
   bool get isAndroidSpider => runtime == 'catvod-python';
 
-  /// type4 在线接口：不是模块也不是 JS 爬虫，单独分类。
-  bool get isOnlineType4 => runtime == 'catvod-js' && siteType == 4;
+  /// type1/type4 在线接口：不是模块也不是 JS 爬虫，单独分类。
+  bool get isOnlineType4 =>
+      runtime == 'catvod-js' && (siteType == 1 || siteType == 4);
 }
 
 /// 接口站点（影视配置载入的 Python/JS/type4 站）统一成站源：
@@ -505,6 +506,9 @@ class CatvodSite {
   /// Python 爬虫（.py，安卓/PC 内置引擎可装，iOS 不支持；
   /// /py/ 下缺点号的 ...py 同样认，与 Go/Dart 分类对齐）。
   bool get isPython {
+    // 显式 type 优先：type1/type4/type0 即使 api 以 .py 结尾
+    // 也不是 Python 爬虫（type 缺省时 raw 无 type 键）。
+    if (raw.containsKey('type') && type != 3) return false;
     // 与 Go catvodSiteKind / Dart androidSpiderKindOf 同口径：
     // 反斜杠归一、查询串与锚点不算路径、/py/ 下 .txt 与
     // 缺点号的 ...py 同样是 Python 爬虫。

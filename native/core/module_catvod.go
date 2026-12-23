@@ -60,10 +60,16 @@ var catvodShim string
 var catvodType4Adapter string
 
 type ModuleCatvod struct {
-	SiteKey     string          `json:"siteKey"`
-	Type        int             `json:"type,omitempty"`
-	PlayURL     string          `json:"playUrl,omitempty"`
-	Categories  []string        `json:"categories,omitempty"`
+	SiteKey    string   `json:"siteKey"`
+	Type       int      `json:"type,omitempty"`
+	PlayURL    string   `json:"playUrl,omitempty"`
+	Categories []string `json:"categories,omitempty"`
+	// Header 站点 header（对象或 JSON 文本原样）：type1/type4
+	// 接口请求与播放头透传，见适配器 init。
+	Header json.RawMessage `json:"header,omitempty"`
+	// Flags 配置顶层 flags（vip 解析线路名）：播放时作为
+	// vipFlags 传给 playerContent，不再拿详情线路名冒充。
+	Flags       []string        `json:"flags,omitempty"`
 	Ext         json.RawMessage `json:"ext,omitempty"`
 	Searchable  int             `json:"searchable,omitempty"`
 	QuickSearch int             `json:"quickSearch,omitempty"`
@@ -219,12 +225,22 @@ func catvodProgram(manifest ModuleManifest, code []byte) (*goja.Program, error) 
 	}
 	// FongMi 的 init(extend) 永远收到字符串：配置里 ext 是对象时序列化为 JSON 文本。
 	extend := `""`
-	if manifest.Catvod != nil && manifest.Catvod.Type == 4 {
-		// type4：接口地址与站点配置一并注入适配器 init。
+	if manifest.Catvod != nil && isCatvodJSONInterfaceType(manifest.Catvod.Type) {
+		// type1/type4 同路：接口地址与站点配置一并注入适配器 init。
 		payload := map[string]any{
 			"api": manifest.Catvod.APIURL, "playUrl": manifest.Catvod.PlayURL,
 			"categories": manifest.Catvod.Categories,
 			"filterable": manifest.Catvod.Filterable,
+			"type":       manifest.Catvod.Type,
+		}
+		if len(manifest.Catvod.Flags) > 0 {
+			payload["flags"] = manifest.Catvod.Flags
+		}
+		if len(manifest.Catvod.Header) > 0 {
+			var header any
+			if json.Unmarshal(manifest.Catvod.Header, &header) == nil {
+				payload["header"] = header
+			}
 		}
 		if len(manifest.Catvod.Ext) > 0 {
 			var ext any
@@ -250,6 +266,13 @@ func catvodProgram(manifest ModuleManifest, code []byte) (*goja.Program, error) 
 		siteKey = manifest.Catvod.SiteKey
 	}
 	siteKeyJSON, _ := json.Marshal(siteKey)
+	// 配置顶层 flags 注入 shim：playerContent 的 vipFlags
+	// 以它为准（FongMi 口径），详情线路名只作播放线路保留。
+	vipFlags := []string{}
+	if manifest.Catvod != nil && len(manifest.Catvod.Flags) > 0 {
+		vipFlags = manifest.Catvod.Flags
+	}
+	vipFlagsJSON, _ := json.Marshal(vipFlags)
 	if manifest.Catvod != nil && manifest.Catvod.Idj {
 		// idj 插件：插件代码在内层函数里拿到 idj 宿主面
 		// （host.http/codec/url/crypto/storage/settings），
@@ -265,7 +288,8 @@ func catvodProgram(manifest ModuleManifest, code []byte) (*goja.Program, error) 
 			}
 		}
 		wrapped := "(function(module, exports, host) {\nvar __cvSiteKey = " +
-			string(siteKeyJSON) + ";\n" + catvodShim +
+			string(siteKeyJSON) + ";\nvar __cvVipFlags = " +
+			string(vipFlagsJSON) + ";\n" + catvodShim +
 			"\nvar __catvodExports = {};\n(function(host) {\n" + transformed +
 			"\n})(__idjMakeHost(" + settings + "));\n" +
 			"var __cvDefault = __catvodExports.default || module.exports;\n" +
@@ -273,7 +297,8 @@ func catvodProgram(manifest ModuleManifest, code []byte) (*goja.Program, error) 
 		return goja.Compile(manifest.ID+"/"+moduleEntry, wrapped, true)
 	}
 	wrapped := "(function(module, exports, host) {\nvar __cvSiteKey = " +
-		string(siteKeyJSON) + ";\n" + catvodShim +
+		string(siteKeyJSON) + ";\nvar __cvVipFlags = " +
+		string(vipFlagsJSON) + ";\n" + catvodShim +
 		"\nvar __catvodExports = {};\n(function() {\n" + transformed +
 		"\n})();\nvar __cvDefault = __catvodExports.default;\n" +
 		// CommonJS 形态：爬虫直接写 module.exports/exports 五入口。
@@ -708,9 +733,14 @@ type catvodSite struct {
 	Filterable  *int            `json:"filterable,omitempty"`
 	PlayURL     string          `json:"playUrl,omitempty"`
 	Categories  []string        `json:"categories,omitempty"`
-	Supported   bool            `json:"supported"`
-	Reason      string          `json:"reason,omitempty"`
-	ConfigURL   string          `json:"configUrl,omitempty"`
+	// Header 站点 header 原样（对象/JSON 文本）：接口与播放透传。
+	Header json.RawMessage `json:"header,omitempty"`
+	// Flags 配置顶层 flags 附着到每站（选择列表回传 prepare
+	// 时不丢）；站点自带 flags 时以站点为准。
+	Flags     []string `json:"flags,omitempty"`
+	Supported bool     `json:"supported"`
+	Reason    string   `json:"reason,omitempty"`
+	ConfigURL string   `json:"configUrl,omitempty"`
 	// Adult/Idj/Subscription 供 Dart 选择对话框：订阅条目
 	// 可选装、限制级默认不预选，不一次性全装。
 	Adult        bool   `json:"adult,omitempty"`
@@ -722,12 +752,29 @@ type catvodSite struct {
 	// malformed 标记字段形态完全不对的站点（占位条目）：
 	// 分类时保留跳过原因，不被 type0 等推断覆盖。
 	malformed bool
+	// typeSet 区分显式 type 与缺省：显式 type 优先判定种类，
+	// 缺省才按 api 后缀推断（老配置省略 type 的 JS/py 不误伤）。
+	typeSet bool
 }
 
 type catvodConfig struct {
 	// 顶层 spider（jar 地址）/wallpaper/danmaku/lives/parses
-	// 等字段不读取，未知字段忽略；只认 sites。
+	// 等字段不读取，未知字段忽略；sites 与 flags（vip 解析
+	// 线路名，播放 vipFlags 来源）读取。
 	Sites []catvodSite `json:"sites"`
+	Flags []string     `json:"flags,omitempty"`
+}
+
+// applyConfigFlags 把顶层 flags 附着到未自带 flags 的站点。
+func (config *catvodConfig) applyConfigFlags() {
+	if len(config.Flags) == 0 {
+		return
+	}
+	for index := range config.Sites {
+		if len(config.Sites[index].Flags) == 0 {
+			config.Sites[index].Flags = config.Flags
+		}
+	}
 }
 
 // UnmarshalJSON 宽松解析整份配置：顶层数组即站点列表、
@@ -747,18 +794,22 @@ func (config *catvodConfig) UnmarshalJSON(raw []byte) error {
 		if err != nil {
 			return err
 		}
+		config.Flags = fields.stringList("flags", "vipFlags")
 		sitesRaw, ok := fields.get("sites", "site", "data")
 		if !ok {
 			// 无 sites 不等于无站点：idj 订阅（plugins/cms）、
 			// 多仓（urls）、只有直播、单个插件包都在这里
 			// 合成站点或明确标注，不再静默吞掉。
 			config.Sites = synthesizeSubscriptionSites(fields)
+			config.applyConfigFlags()
 			return nil
 		}
 		// sites 与 plugins/cms 并存的混合配置：两边都认，
-		// 订阅条目追加在后（选择对话框口径一致）。
+		// 订阅条目追加在后（选择对话框口径一致）；顶层 flags
+		// 在追加完成后统一附着，合成站同样带上。
 		defer func() {
 			config.Sites = append(config.Sites, synthesizeSubscriptionSitesMode(fields, false)...)
+			config.applyConfigFlags()
 		}()
 		if json.Unmarshal(sitesRaw, &items) != nil &&
 			json.Unmarshal(sitesRaw, &keyed) != nil {
@@ -814,7 +865,7 @@ func (site *catvodSite) UnmarshalJSON(raw []byte) error {
 	}
 	site.Key = fields.string("key", "siteKey", "id")
 	site.Name = fields.string("name", "title")
-	site.Type, _ = fields.integer("type")
+	site.Type, site.typeSet = fields.integer("type")
 	site.API = fields.string("api", "url")
 	if extRaw, ok := fields.get("ext"); ok {
 		site.Ext = append(json.RawMessage{}, extRaw...)
@@ -830,6 +881,10 @@ func (site *catvodSite) UnmarshalJSON(raw []byte) error {
 	}
 	site.PlayURL = fields.string("playUrl", "playURL", "play_url", "playerUrl")
 	site.Categories = fields.stringList("categories", "category", "classes")
+	if headerRaw, ok := fields.get("header", "headers"); ok {
+		site.Header = append(json.RawMessage{}, headerRaw...)
+	}
+	site.Flags = fields.stringList("flags", "vipFlags")
 	site.Supported, _ = fields.boolean("supported")
 	site.Reason = fields.string("reason")
 	site.ConfigURL = fields.string("configUrl", "configURL", "config_url")
@@ -881,24 +936,42 @@ func catvodFlexibleIntPointer(raw json.RawMessage) *int {
 	return nil
 }
 
+// isCatvodJSONInterfaceType：type1（CMS JSON）与 type4（远程
+// JSON 接口）同走内置适配器，协议面一致。
+func isCatvodJSONInterfaceType(siteType int) bool {
+	return siteType == 1 || siteType == 4
+}
+
 // searchableValue 归一化 searchable：JS 爬虫缺省不可搜（与旧行为一致），
-// type4 JSON 接口缺省可搜（CMS wd 搜索为标准协议面）。
+// type1/type4 JSON 接口缺省可搜（CMS wd 搜索为标准协议面）。
 func (site catvodSite) searchableValue() int {
 	if site.Searchable != nil {
 		return *site.Searchable
 	}
-	if site.Type == 4 {
+	if isCatvodJSONInterfaceType(site.Type) {
 		return 1
 	}
 	return 0
 }
 
-// filterableValue 同理：type4 缺省可筛选，显式 0 才关闭。
+// filterableValue 同理：type1/type4 缺省可筛选，显式 0 才关闭。
 func (site catvodSite) filterableValue() int {
 	if site.Filterable != nil {
 		return *site.Filterable
 	}
-	if site.Type == 4 {
+	if isCatvodJSONInterfaceType(site.Type) {
+		return 1
+	}
+	return 0
+}
+
+// quickSearchValue 同理：type1/type4 缺省 1（聚搜优先参与），
+// 显式 0 才关闭；JS/py 缺省仍 0（旧行为）。
+func (site catvodSite) quickSearchValue() int {
+	if site.QuickSearch != nil {
+		return *site.QuickSearch
+	}
+	if isCatvodJSONInterfaceType(site.Type) {
 		return 1
 	}
 	return 0
@@ -915,11 +988,22 @@ func intPointer(value int) *int { return &value }
 
 // catvodSiteKind 判定站点爬虫种类，与平台无关：java（csp_*，
 // 已不支持，仅分类标注）、python（.py）、js（type3 + .js）、
-// type4，其余为空串。
+// type4（type1/type4 JSON 接口同路），其余为空串。
+// 显式 type 优先：type1/type4 的 api 以 .js/.py 结尾仍是接口站
+// （接口路径可任意命名），显式 type0 即使 .js 也是 XML 站；
+// 只有 type 缺省时才按 api 形态推断（老配置省略 type 不误伤）。
 func catvodSiteKind(site catvodSite) string {
-	// 反斜杠相对路径（py\甲.py）与正斜杠同口径判定种类。
+	// 反斜杠相对路径与正斜杠同口径判定种类。
 	api := strings.ReplaceAll(strings.TrimSpace(site.API), "\\", "/")
 	lowerPath := strings.ToLower(strings.Split(api, "?")[0])
+	if isCatvodJSONInterfaceType(site.Type) {
+		return "type4"
+	}
+	if site.typeSet && site.Type != 3 {
+		// 显式 type0 XML / 未知 type：不按后缀冒充爬虫。
+		return ""
+	}
+	// type3 或 type 缺省：再按 api 形态分 java/python/js。
 	switch {
 	case strings.HasPrefix(strings.ToLower(api), "csp_"):
 		return "java"
@@ -932,11 +1016,7 @@ func catvodSiteKind(site catvodSite) string {
 		// /py/ 下缺点号的 ...py（实测 py.json）同样认，下载侧补点。
 		return "python"
 	case strings.HasSuffix(lowerPath, ".js"), strings.HasSuffix(lowerPath, ".mjs"):
-		// api 明确是 JS 脚本即 JS 爬虫：type 缺省（0）或写错
-		// （4）都不该把脚本当 XML/CMS 接口拒绝。
 		return "js"
-	case site.Type == 4:
-		return "type4"
 	default:
 		return ""
 	}
@@ -1362,10 +1442,11 @@ func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
 		// api 是 .js/.mjs 脚本：type 缺省或写错时归一为 3。
 		site.Type = 3
 	}
-	// JS 爬虫（type 3 + .js）与 type4 JSON 接口站全端可装，其余跳过并说明。
+	// JS 爬虫（type 3 + .js）与 type1/type4 JSON 接口站全端可装，
+	// 其余跳过并说明。
 	switch {
-	case site.Type == 4:
-		// type4：api 为 CMS JSON 接口地址，相对地址按配置地址补全。
+	case isCatvodJSONInterfaceType(site.Type):
+		// type1/type4：api 为 CMS JSON 接口地址，相对地址按配置补全。
 	case site.Type == 3:
 		apiLower := strings.ToLower(strings.Split(site.API, "?")[0])
 		if !strings.HasSuffix(apiLower, ".js") && !strings.HasSuffix(apiLower, ".mjs") {
@@ -1374,9 +1455,6 @@ func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
 		}
 	case site.Type == 0:
 		site.Reason = "type0 XML 接口站，暂不支持"
-		return
-	case site.Type == 1:
-		site.Reason = "type1 CMS 站，暂不支持"
 		return
 	default:
 		site.Reason = fmt.Sprintf("type%d 站点，暂不支持", site.Type)
@@ -1389,14 +1467,15 @@ func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
 		}
 	}
 	extHard, extSoft := resolveCatvodExt(site, base)
-	if site.Type == 4 {
-		// type4 是远程 JSON 接口，本地文件地址无意义。
+	if isCatvodJSONInterfaceType(site.Type) {
+		// type1/type4 是远程 JSON 接口，本地文件地址无意义。
 		if !strings.HasPrefix(site.API, "https://") &&
 			!strings.HasPrefix(site.API, "http://") {
 			if base != nil && base.Scheme == "file" {
-				site.Reason = "type4 接口不能用本地相对路径，请填写 http(s) 接口地址"
+				site.Reason = fmt.Sprintf(
+					"type%d 接口不能用本地相对路径，请填写 http(s) 接口地址", site.Type)
 			} else {
-				site.Reason = "type4 接口地址不是 http(s) 链接"
+				site.Reason = fmt.Sprintf("type%d 接口地址不是 http(s) 链接", site.Type)
 			}
 			return
 		}
@@ -1404,7 +1483,7 @@ func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
 		site.Reason = "爬虫地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）"
 		return
 	}
-	if site.Type != 4 {
+	if !isCatvodJSONInterfaceType(site.Type) {
 		if hard, _ := validateCatvodLocalRef(base, originalAPI, true); hard != "" {
 			site.Reason = hard
 			return
@@ -2000,9 +2079,11 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 		}
 	} else {
 		description := "FongMi JS 爬虫（catvod 兼容层）。该模块可访问任意公网网站，请只安装你信任的来源。"
-		if site.Type == 4 {
+		if isCatvodJSONInterfaceType(site.Type) {
 			code = []byte(catvodType4Adapter)
-			description = "type4 JSON 接口站（CMS JSON 协议，内置适配器）。该模块会访问该接口及播放地址，请只安装你信任的来源。"
+			description = fmt.Sprintf(
+				"type%d JSON 接口站（CMS JSON 协议，内置适配器）。该模块会访问该接口及播放地址，请只安装你信任的来源。",
+				site.Type)
 		} else {
 			// 脚本缓存（FongMi 级别）：同站同 api 已装时复用本地代码，
 			// 重载接口不重下载 JS（更新走 catvodRefresh 哈希比对链）。
@@ -2046,7 +2127,8 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 			Catvod: &ModuleCatvod{
 				SiteKey: site.Key, Type: site.Type, Ext: site.Ext,
 				PlayURL: site.PlayURL, Categories: site.Categories,
-				Searchable: site.searchableValue(), QuickSearch: intValue(site.QuickSearch),
+				Header: site.Header, Flags: site.Flags,
+				Searchable: site.searchableValue(), QuickSearch: site.quickSearchValue(),
 				Filterable: site.filterableValue(),
 				// 回环地址落盘去掉令牌（重启即过期，刷新时改写补当前）。
 				ConfigURL: stripCatvodLocalToken(site.ConfigURL),
@@ -2176,6 +2258,8 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 		Filterable:  intPointer(manifest.Catvod.Filterable),
 		PlayURL:     manifest.Catvod.PlayURL,
 		Categories:  manifest.Catvod.Categories,
+		Header:      manifest.Catvod.Header,
+		Flags:       manifest.Catvod.Flags,
 		// manifest 里的回环地址带旧进程令牌：改写成当前
 		// 端口+令牌再拉订阅配置/脚本，否则重启后刷新恒 403。
 		ConfigURL: freshCatvodLocalURL(manifest.Catvod.ConfigURL, freshLocalConfig),
@@ -2232,8 +2316,8 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 		return result, errors.New("站点没有记录来源地址，无法检查更新")
 	}
 	var code []byte
-	if site.Type == 4 {
-		// type4 无第三方代码：适配器随应用内置，刷新只同步接口配置。
+	if isCatvodJSONInterfaceType(site.Type) {
+		// type1/type4 无第三方代码：适配器随应用内置，刷新只同步接口配置。
 		code = []byte(catvodType4Adapter)
 	} else {
 		var err error
@@ -2249,6 +2333,11 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 			stripCatvodLocalToken(manifest.Catvod.APIURL) &&
 		site.Type == siteType &&
 		site.PlayURL == manifest.Catvod.PlayURL &&
+		string(site.Header) == string(manifest.Catvod.Header) &&
+		strings.Join(site.Flags, "\x00") == strings.Join(manifest.Catvod.Flags, "\x00") &&
+		site.searchableValue() == manifest.Catvod.Searchable &&
+		site.quickSearchValue() == manifest.Catvod.QuickSearch &&
+		site.filterableValue() == manifest.Catvod.Filterable &&
 		strings.Join(site.Categories, "\x00") == strings.Join(manifest.Catvod.Categories, "\x00") {
 		// 检查成功（无变化）才写节流戳；失败不写，坏一次不锁一天。
 		_ = writeFileAtomic(stamp, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
@@ -2261,8 +2350,10 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 	manifest.Catvod.ConfigURL = stripCatvodLocalToken(site.ConfigURL)
 	manifest.Catvod.PlayURL = site.PlayURL
 	manifest.Catvod.Categories = site.Categories
+	manifest.Catvod.Header = site.Header
+	manifest.Catvod.Flags = site.Flags
 	manifest.Catvod.Searchable = site.searchableValue()
-	manifest.Catvod.QuickSearch = intValue(site.QuickSearch)
+	manifest.Catvod.QuickSearch = site.quickSearchValue()
 	manifest.Catvod.Filterable = site.filterableValue()
 	manifest.Catvod.CodeHash = hash
 	manifest.Catvod.UpdatedAt = time.Now().UTC().Format(time.RFC3339)

@@ -13,8 +13,16 @@ import 'source_catalog.dart';
 
 const recommendTab = CatalogCategory('app:recommend', '推荐');
 
-CatalogCategory rankingTab(RankingBoard board) =>
-    CatalogCategory('app:rank:${board.id}', board.name);
+/// 榜单 tab：id 恒为 `app:rank:<board.id>`（改名不换 id，
+/// 已选 tab/预取 feed/首页热门剧对接都不受影响）；全部组
+/// （主组）裸榜名、其他组「组名·榜名」去重同名榜（如热播榜
+/// 与真人剧·热播榜），与排行榜页单行胶囊同口径；无组名
+/// （无分组/legacy 兜底）只显榜名。
+CatalogCategory rankingTab(RankingBoard board, {String groupName = ''}) =>
+    CatalogCategory(
+      'app:rank:${board.id}',
+      groupName.isEmpty ? board.name : '$groupName·${board.name}',
+    );
 
 class _ExploreSignal extends ChangeNotifier {
   void emit() => notifyListeners();
@@ -89,12 +97,50 @@ class ExploreFeed extends ChangeNotifier {
     final cached = _tabsCache;
     if (cached != null && _tabsRevision == catalog.revision) return cached;
     final [all, ...genres] = catalog.categories;
+    // 分类行按官方层级分三段（段内保站源声明序，不删入口）：
+    // 大类（全部/系列/漫剧/真人/AI/角色等非题材分类）在前，
+    // 榜单居中，题材（tag:）与本地分类后置；分类自带的
+    // 筛选（综合/时代/主题）仍在选中后走筛选行，不占 tab。
+    bool isTopic(CatalogCategory category) =>
+        category.local || category.id.startsWith(SourceCatalog.topicPrefix);
+    final majors = [
+      for (final category in genres)
+        if (!isTopic(category)) category,
+    ];
+    final topics = [
+      for (final category in genres)
+        if (isTopic(category)) category,
+    ];
+    // 榜单与排行榜页同口径走 groupRankingBoards：有真实
+    // 分组榜时 legacy 兼容榜隐藏（不再与分组榜重复占位），
+    // 全部组（无全部组时第一组）裸榜名在前、其他组按
+    // 「组名·榜名」去重；只有 legacy/无分组榜时退回单组
+    // 原样显示，不丢入口。
+    final groups = groupRankingBoards(catalog.boards);
+    var primary = groups.indexWhere(
+      (group) => group.id == 'all' || group.name.trim() == '全部',
+    );
+    if (primary < 0) primary = 0;
+    final groupOrder = [
+      if (groups.isNotEmpty) primary,
+      for (var i = 0; i < groups.length; i++)
+        if (i != primary) i,
+    ];
     _tabsRevision = catalog.revision;
     return _tabsCache = [
       if (catalog.recommends) recommendTab,
       all,
-      for (final board in catalog.boards) rankingTab(board),
-      ...genres,
+      ...majors,
+      for (final index in groupOrder)
+        for (final board in groups[index].boards)
+          // 角色榜行是角色不是剧集，发现页 tab 无剧可播，
+          // 排除（只在排行榜页展示）；其余榜单照常进 tab。
+          if (!board.isCharacterBoard)
+            rankingTab(
+              board,
+              groupName: index == primary ? '' : groups[index].name,
+            ),
+      ...topics,
     ];
   }
 
@@ -328,11 +374,17 @@ class ExploreFeed extends ChangeNotifier {
     bool force,
   ) async {
     final result = await catalog.ranking(board, page: page, force: force);
+    // 发现页榜单 feed 只收剧集行；角色行无剧可播不进
+    // （角色榜 tab 已在 tabs 排除，这里再兜底过滤）。
+    final dramas = <Drama>[];
     for (final item in result.items) {
-      ranks[item.drama.id] = item.rank;
+      final drama = item.drama;
+      if (drama == null) continue;
+      ranks[drama.id] = item.rank;
+      dramas.add(drama);
     }
     return CatalogPage(
-      [for (final item in result.items) item.drama],
+      dramas,
       hasMore: result.hasMore,
       warning: result.warning,
       page: result.page,

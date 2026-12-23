@@ -11,6 +11,7 @@ import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
+import '../widgets/paste_suffix_button.dart';
 import '../widgets/scan_input_dialog.dart';
 import '../../remote/remote_protocol.dart' show isValidConfigPushUrl;
 import 'settings_rows.dart';
@@ -628,7 +629,14 @@ class _TextDialogState extends State<_TextDialog> {
         scanValidate: isValidConfigPushUrl,
         scanInvalidMessage: tr('地址不对，填 http 或 https 开头的地址'),
         onSubmitted: widget.multiline ? null : (_) => _submit(),
-        decoration: InputDecoration(hintText: widget.hint),
+        decoration: InputDecoration(
+          hintText: widget.hint,
+          // 本地 YAML 长文本 PC/手机可见粘贴钮（310）；订阅
+          // 地址 url 字段 FormTextField 已自动加，不重复。
+          suffixIcon: widget.multiline && !AppScope.of(context).television
+              ? PasteSuffixButton(controller: _controller, multiline: true)
+              : null,
+        ),
       ),
     ),
     actions: [

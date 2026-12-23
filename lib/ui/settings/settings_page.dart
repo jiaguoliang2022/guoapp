@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../app_update.dart';
 import '../../local_store.dart';
+import '../../playback_preferences.dart';
 import '../../resource_settings_editor.dart';
 import '../app_scope.dart';
 import '../shell/app_shell.dart';
@@ -530,6 +531,12 @@ class _SettingsPageState extends State<SettingsPage> {
               entry,
               television: television,
               pcTvLayout: AppScope.pcTvLayoutOf(context),
+              androidExoEngine:
+                  widget.store.playbackPreferences.androidEngine ==
+                  AndroidPlayerEngine.exoplayer,
+              proxyMode: _editor?.settings?.proxyMode,
+              canDownload: widget.store.canDownload,
+              profileProtected: widget.store.profile.protected,
             ) &&
             terms.every(
               (term) =>
@@ -1200,6 +1207,9 @@ class _SettingsPageState extends State<SettingsPage> {
     if (matches('下载目录')) return [tr('更改并迁移目录'), tr('当前下载目录')];
     if (matches('快捷键')) return [tr('播放 / 暂停')];
     if (matches('崩溃记录')) return [tr('诊断')];
+    // 索引名「模块管理」与组内行名「打开模块管理」不一致，
+    // 不映射定位恒落空（310 幽灵定位）。
+    if (matches('模块管理')) return [tr('打开模块管理')];
     return [title];
   }
 
@@ -1737,9 +1747,12 @@ class _SettingsPageState extends State<SettingsPage> {
                       }
                     },
                     onKeyEvent: (_, event) => _onDetailKey(event),
-                    child: FocusScope(
-                      node: _detailScope,
-                      child: _detail(tvLayout),
+                    // 段表标记：扫码字段上下/左边缘交本段表（310）。
+                    child: FocusSectionMarker(
+                      child: FocusScope(
+                        node: _detailScope,
+                        child: _detail(tvLayout),
+                      ),
                     ),
                   ),
                 ),

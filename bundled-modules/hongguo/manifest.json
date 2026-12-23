@@ -113,6 +113,13 @@
       "groupName": "真人剧"
     },
     {
+      "id": "hongguo-rank:human:human_prestige",
+      "name": "臻果榜",
+      "description": "根据红果已开分真人剧评分排序",
+      "group": "human",
+      "groupName": "真人剧"
+    },
+    {
       "id": "hongguo-rank:human:human_new_rank",
       "name": "新剧榜",
       "description": "红果上架5天内的剧集热度排名",
@@ -162,6 +169,13 @@
       "groupName": "漫剧"
     },
     {
+      "id": "hongguo-rank:comic_series_rank:comic_series_prestige",
+      "name": "臻果榜",
+      "description": "根据红果已开分漫剧评分排序",
+      "group": "comic_series_rank",
+      "groupName": "漫剧"
+    },
+    {
       "id": "hongguo-rank:comic_series_rank:comic_series_new_rank",
       "name": "新剧榜",
       "description": "红果上架5天内的剧集热度排名",
@@ -193,6 +207,13 @@
       "id": "hongguo-rank:ai_playlet:ai_playlet_hot_play",
       "name": "热播榜",
       "description": "基于红果内观看/互动等综合热度排序",
+      "group": "ai_playlet",
+      "groupName": "AI剧"
+    },
+    {
+      "id": "hongguo-rank:ai_playlet:ai_playlet_prestige",
+      "name": "臻果榜",
+      "description": "根据红果已开分AI剧评分排序",
       "group": "ai_playlet",
       "groupName": "AI剧"
     },
@@ -230,6 +251,27 @@
       "description": "基于红果累计收藏人数进行排序",
       "group": "ai_playlet",
       "groupName": "AI剧"
+    },
+    {
+      "id": "hongguo-rank:series_album:series_album_hot_sc",
+      "name": "推荐榜",
+      "description": "基于红果观看/互动以及个人兴趣排序",
+      "group": "series_album",
+      "groupName": "系列剧"
+    },
+    {
+      "id": "hongguo-rank:series_album:series_album_new_rank",
+      "name": "新季榜",
+      "description": "基于系列剧新季热度值排序",
+      "group": "series_album",
+      "groupName": "系列剧"
+    },
+    {
+      "id": "hongguo-rank:character:starlight",
+      "name": "星光榜",
+      "description": "基于红果角色星光值排序",
+      "group": "character",
+      "groupName": "角色"
     },
     {
       "id": "hongguo-hot",

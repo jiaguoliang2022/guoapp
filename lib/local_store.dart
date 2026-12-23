@@ -21,14 +21,16 @@ import 'mini_edge_snap.dart';
 import 'models.dart';
 import 'playback_preferences.dart';
 import 'stats/watch_log.dart';
+import 'sync/record_merge.dart';
 import 'theme_color.dart';
 
 const _usersFile = LocalFiles.marker;
 const _maxRecentSearches = 100;
 
 /// 历史上限：每模块 300 条（切模块不互相挤掉），总量 900 条防爆。
-const _maxHistoryPerModule = 300;
-const _maxHistoryTotal = 900;
+/// 与合并引擎共用同一份常量，合并结果不超备份校验上限。
+const _maxHistoryPerModule = recordMergeMaxHistoryPerModule;
+const _maxHistoryTotal = recordMergeMaxHistoryTotal;
 const _maxSearchRunes = 80;
 
 String _recentSearchKey(String query) {
@@ -165,6 +167,11 @@ class LocalStore extends ChangeNotifier {
   final Map<String, WatchEntry> _history = {};
   Map<String, Drama> _favorites = {};
   Map<String, FollowState> _followStates = {};
+  // 收藏时刻（毫秒）：合并时与取消收藏墓碑比新旧判复活。
+  Map<String, int> _favoriteAt = {};
+  // 删除墓碑（当前用户）：删历史/取消收藏写，保留 90 天，
+  // 合并时防已删记录被其他设备带回来。
+  Map<String, RecordTombstone> _tombstones = {};
   Map<String, FollowCheck> _followChecks = {};
   Map<String, Object?> _settings = {};
   Map<String, Object?> _userSettings = {};
@@ -439,25 +446,43 @@ class LocalStore extends ChangeNotifier {
   Future<Map<String, Object?>> _readMap(String name) async =>
       _map(await _readFile(name));
 
-  Future<({List<Object?> favorites, Map<String, Object?> states})>
+  Future<
+    ({
+      List<Object?> favorites,
+      Map<String, Object?> states,
+      Map<String, Object?> favoriteAt,
+    })
+  >
   _readFavorites(String id) async {
     final data = await _readFile(_userFile(id, 'favorites'));
     if (data is Map) {
       return (
         favorites: _list(data['favorites']),
         states: _map(data['followStates']),
+        favoriteAt: _map(data['favoriteAt']),
       );
     }
     return (
       favorites: _list(data),
       states: await _readMap(_userFile(id, 'followStates')),
+      favoriteAt: const <String, Object?>{},
     );
+  }
+
+  static RecordTombstone? _tryTombstone(Map<String, dynamic> row) {
+    try {
+      return RecordTombstone.fromJson(row);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _loadUser() async {
     _history.clear();
     _favorites.clear();
     _followStates.clear();
+    _favoriteAt = {};
+    _tombstones = {};
     _followChecks = {};
     _userSettings = {};
     _incognitoSource = null;
@@ -470,12 +495,19 @@ class LocalStore extends ChangeNotifier {
       _readFile(_userFile(id, 'history')),
       _readFavorites(id),
       _readFile(_userFile(id, 'followChecks')),
+      _readFile(_userFile(id, 'tombstones')),
     ]);
     final userSettings = loaded[0] as Map<String, Object?>;
     final rawHistory = loaded[1];
     final collection =
-        loaded[2] as ({List<Object?> favorites, Map<String, Object?> states});
+        loaded[2]
+            as ({
+              List<Object?> favorites,
+              Map<String, Object?> states,
+              Map<String, Object?> favoriteAt,
+            });
     final rawChecks = loaded[3];
+    final rawTombstones = loaded[4];
     _userSettings = userSettings..remove('syncCode');
     final savedSource = _userSettings['source'];
     if (savedSource is String &&
@@ -516,6 +548,20 @@ class LocalStore extends ChangeNotifier {
         _followStates[drama.id] = FollowState.initial(drama);
       }
     }
+    _favoriteAt = {
+      for (final entry in collection.favoriteAt.entries)
+        if (_favorites.containsKey(entry.key) &&
+            entry.value is int &&
+            (entry.value as int) > 0)
+          entry.key: entry.value as int,
+    };
+    // 墓碑损坏行跳过不挡启动；过期（90 天）的载入即清。
+    _tombstones = {
+      for (final tombstone in pruneTombstones([
+        for (final row in _rows(rawTombstones)) ?_tryTombstone(row),
+      ], now: DateTime.now()))
+        tombstone.key: tombstone,
+    };
     final checks = _map(rawChecks);
     for (final entry in checks.entries) {
       try {
@@ -562,6 +608,8 @@ class LocalStore extends ChangeNotifier {
     _history.clear();
     _favorites.clear();
     _followStates.clear();
+    _favoriteAt = {};
+    _tombstones = {};
     _followChecks = {};
     _userSettings = {};
     _incognitoSource = null;
@@ -1631,18 +1679,67 @@ class LocalStore extends ChangeNotifier {
 
   Future<void> _saveFavorites(
     Map<String, Drama> favorites,
-    Map<String, FollowState> states,
-  ) async {
+    Map<String, FollowState> states, {
+    Map<String, int>? favoriteAt,
+  }) async {
+    // 未传 favoriteAt 的调用（追剧状态更新等）保留现有
+    // 收藏时刻，只过滤已不在收藏里的。
+    final keptAt = {
+      for (final entry in (favoriteAt ?? _favoriteAt).entries)
+        if (favorites.containsKey(entry.key) && entry.value > 0)
+          entry.key: entry.value,
+    };
     await _write(_userFile(_current, 'favorites'), {
       'favorites': [for (final drama in favorites.values) drama.toJson()],
       'followStates': {
         for (final entry in states.entries) entry.key: entry.value.toJson(),
       },
+      'favoriteAt': keptAt,
     });
     _favorites = favorites;
     _followStates = states;
+    _favoriteAt = keptAt;
     _cachedFavorites = null;
     _libraryRevision++;
+  }
+
+  /// 删除墓碑落盘（当前用户轻量表，90 天过期自动清）。
+  Future<void> _saveTombstones(Map<String, RecordTombstone> tombstones) async {
+    final kept = pruneTombstones(tombstones.values, now: DateTime.now());
+    await _write(_userFile(_current, 'tombstones'), [
+      for (final tombstone in kept) tombstone.toJson(),
+    ]);
+    _tombstones = {for (final tombstone in kept) tombstone.key: tombstone};
+  }
+
+  /// 给 [ids] 写删除墓碑后的新表（不落盘，调用方决定顺序）。
+  Map<String, RecordTombstone> _tombstoned(
+    TombstoneKind kind,
+    Iterable<String> ids,
+  ) {
+    final now = DateTime.now();
+    return {
+      ..._tombstones,
+      for (final id in ids)
+        '${kind.name}:$id': RecordTombstone(
+          kind: kind,
+          dramaId: id,
+          deletedAt: now,
+        ),
+    };
+  }
+
+  /// 清掉 [ids] 的墓碑（删后重看/重新收藏/撤销删除=复活）；
+  /// 无墓碑时不写文件，普通播放不增加落盘。
+  Future<void> _clearTombstones(
+    TombstoneKind kind,
+    Iterable<String> ids,
+  ) async {
+    final keys = {for (final id in ids) '${kind.name}:$id'};
+    if (!keys.any(_tombstones.containsKey)) return;
+    await _saveTombstones(
+      Map.of(_tombstones)..removeWhere((key, _) => keys.contains(key)),
+    );
   }
 
   Future<void> _saveHistory(
@@ -1671,12 +1768,15 @@ class LocalStore extends ChangeNotifier {
       }
       final entries = Map.of(_favorites);
       final states = Map.of(_followStates);
+      final favoriteAt = Map.of(_favoriteAt);
       if (entries.containsKey(drama.id)) {
         entries.remove(drama.id);
         states.remove(drama.id);
+        favoriteAt.remove(drama.id);
       } else {
         if (entries.length >= 20000) throw StateError(tr('追剧数量已达上限，请先整理追剧'));
         entries[drama.id] = drama;
+        favoriteAt[drama.id] = DateTime.now().millisecondsSinceEpoch;
         states[drama.id] = FollowState.initial(drama);
         for (final entry in states.entries.toList()) {
           if (entry.key == drama.id) continue;
@@ -1686,7 +1786,15 @@ class LocalStore extends ChangeNotifier {
       }
       final added =
           entries.containsKey(drama.id) && !_favorites.containsKey(drama.id);
-      await _saveFavorites(entries, states);
+      // 取消收藏先写墓碑再删收藏：合并时墓碑防其他设备
+      // 把已取消的收藏带回来；重新收藏清墓碑（复活）。
+      if (!added) {
+        await _saveTombstones(_tombstoned(TombstoneKind.favorite, [drama.id]));
+      }
+      await _saveFavorites(entries, states, favoriteAt: favoriteAt);
+      if (added) {
+        await _clearTombstones(TombstoneKind.favorite, [drama.id]);
+      }
       _notify();
       // 首次追剧才申请通知权限（只弹一次，见 requestWhenNeeded）：
       // 首启不弹，用户明确表达想追更新时弹最合理。取消追剧、
@@ -1742,6 +1850,11 @@ class LocalStore extends ChangeNotifier {
       } catch (_) {}
     }
     final rawStates = collection.states;
+    final favoriteAt = <String, int>{
+      for (final entry in collection.favoriteAt.entries)
+        if (entry.value is int && (entry.value as int) > 0)
+          entry.key: entry.value as int,
+    };
     final states = <String, FollowState>{};
     for (final item in entries.values) {
       try {
@@ -1757,6 +1870,10 @@ class LocalStore extends ChangeNotifier {
         throw StateError(tr('追剧数量已达上限，请先整理追剧'));
       }
       entries[drama.id] = drama;
+      favoriteAt.putIfAbsent(
+        drama.id,
+        () => DateTime.now().millisecondsSinceEpoch,
+      );
       states.putIfAbsent(drama.id, () => FollowState.initial(drama));
       for (final entry in states.entries.toList()) {
         if (entry.key == drama.id) continue;
@@ -1766,13 +1883,46 @@ class LocalStore extends ChangeNotifier {
     } else {
       entries.remove(drama.id);
       states.remove(drama.id);
+      favoriteAt.remove(drama.id);
     }
     await _write(_userFile(target.id, 'favorites'), {
       'favorites': [for (final item in entries.values) item.toJson()],
       'followStates': {
         for (final entry in states.entries) entry.key: entry.value.toJson(),
       },
+      'favoriteAt': {
+        for (final entry in favoriteAt.entries)
+          if (entries.containsKey(entry.key)) entry.key: entry.value,
+      },
     });
+    // 非管理员库不进合并（只合管理员），墓碑仍按同口径记，
+    // 将来口径放宽不用补数据。
+    final rawTombstones = await _readFile(
+      _userFile(target.id, 'tombstones'),
+    ).catchError((Object _) => null);
+    final tombstones = <String, RecordTombstone>{
+      for (final tombstone in [
+        for (final row in _rows(rawTombstones)) ?_tryTombstone(row),
+      ])
+        tombstone.key: tombstone,
+    };
+    final key = '${TombstoneKind.favorite.name}:${drama.id}';
+    if (following) {
+      tombstones.remove(key);
+    } else {
+      tombstones[key] = RecordTombstone(
+        kind: TombstoneKind.favorite,
+        dramaId: drama.id,
+        deletedAt: DateTime.now(),
+      );
+    }
+    await _write(_userFile(target.id, 'tombstones'), [
+      for (final tombstone in pruneTombstones(
+        tombstones.values,
+        now: DateTime.now(),
+      ))
+        tombstone.toJson(),
+    ]);
   });
 
   /// 撤销取消追剧：把删除前的剧与追剧状态原样放回（已重新
@@ -1786,6 +1936,8 @@ class LocalStore extends ChangeNotifier {
       if (epoch != _epoch) return;
       final favorites = Map.of(_favorites);
       final states = Map.of(_followStates);
+      final favoriteAt = Map.of(_favoriteAt);
+      final restored = <String>[];
       var changed = false;
       for (final entry in snapshot) {
         final drama = entry.drama;
@@ -1793,11 +1945,15 @@ class LocalStore extends ChangeNotifier {
           continue;
         }
         favorites[drama.id] = drama;
+        favoriteAt[drama.id] = DateTime.now().millisecondsSinceEpoch;
         states[drama.id] = entry.state ?? FollowState.initial(drama);
+        restored.add(drama.id);
         changed = true;
       }
       if (!changed) return;
-      await _saveFavorites(favorites, states);
+      await _saveFavorites(favorites, states, favoriteAt: favoriteAt);
+      // 撤销取消=复活：清墓碑，合并时不再被删。
+      await _clearTombstones(TombstoneKind.favorite, restored);
       _notify();
     });
   }
@@ -1812,9 +1968,12 @@ class LocalStore extends ChangeNotifier {
             id,
       };
       if (removed.isEmpty) return;
+      await _saveTombstones(_tombstoned(TombstoneKind.favorite, removed));
       await _saveFavorites(
         Map.of(_favorites)..removeWhere((id, _) => removed.contains(id)),
         Map.of(_followStates)..removeWhere((id, _) => removed.contains(id)),
+        favoriteAt: Map.of(_favoriteAt)
+          ..removeWhere((id, _) => removed.contains(id)),
       );
       _notify();
     });
@@ -1945,6 +2104,8 @@ class LocalStore extends ChangeNotifier {
         kept.add(item);
       }
       await _saveHistory(kept, flush: !quiet);
+      // 删后重看=复活：清历史墓碑（无墓碑不写文件）。
+      await _clearTombstones(TombstoneKind.history, [id]);
       // 观看统计每日日志：只记刚刚真实推进的播放（旧时间戳的
       // 补记也不计，避免日历被污染）。
       final delta = WatchLog.deltaSeconds(previousEntry, current);
@@ -2007,6 +2168,9 @@ class LocalStore extends ChangeNotifier {
       if (locked || epoch != _epoch) return;
       // 只清当前展示模块的记录，不误删其他模块。
       final listed = history.map((entry) => entry.drama.id).toSet();
+      if (listed.isNotEmpty) {
+        await _saveTombstones(_tombstoned(TombstoneKind.history, listed));
+      }
       await _saveHistory(
         _history.values.where((entry) => !listed.contains(entry.drama.id)),
       );
@@ -2026,6 +2190,7 @@ class LocalStore extends ChangeNotifier {
             id,
       };
       if (removed.isEmpty) return;
+      await _saveTombstones(_tombstoned(TombstoneKind.history, removed));
       await _saveHistory(
         _history.values.where((entry) => !removed.contains(entry.drama.id)),
       );
@@ -2048,6 +2213,11 @@ class LocalStore extends ChangeNotifier {
       ];
       if (restored.isEmpty) return;
       await _saveHistory([..._history.values, ...restored]);
+      // 撤销删历史=复活：清墓碑。记录 updatedAt 是删除前
+      // 的旧时间，不清墓碑合并时会被墓碑再删掉。
+      await _clearTombstones(TombstoneKind.history, [
+        for (final entry in restored) entry.drama.id,
+      ]);
       _notify();
     });
   }
@@ -2293,16 +2463,20 @@ class LocalStore extends ChangeNotifier {
       final rawFavorites = await read('favorites');
       final List<Object?> favorites;
       final Map<String, Object?> followStates;
+      final Map<String, Object?> favoriteAt;
       if (rawFavorites is Map) {
         if (rawFavorites['favorites'] is! List ||
             (rawFavorites.containsKey('followStates') &&
-                rawFavorites['followStates'] is! Map)) {
+                rawFavorites['followStates'] is! Map) ||
+            (rawFavorites.containsKey('favoriteAt') &&
+                rawFavorites['favoriteAt'] is! Map)) {
           throw StateError(
             tr('本地记录已损坏（users/{0}/favorites.json），已停止导出，避免生成空备份', [profile.id]),
           );
         }
         favorites = _list(rawFavorites['favorites']);
         followStates = _map(rawFavorites['followStates']);
+        favoriteAt = _map(rawFavorites['favoriteAt']);
       } else if (rawFavorites is List || rawFavorites == null) {
         favorites = _list(rawFavorites);
         final rawStates = await read('followStates');
@@ -2312,6 +2486,7 @@ class LocalStore extends ChangeNotifier {
           );
         }
         followStates = _map(rawStates);
+        favoriteAt = const {};
       } else {
         throw StateError(
           tr('本地记录已损坏（users/{0}/favorites.json），已停止导出，避免生成空备份', [profile.id]),
@@ -2329,10 +2504,36 @@ class LocalStore extends ChangeNotifier {
           tr('本地听歌记录已损坏（users/{0}/music.json），已停止导出，避免备份丢听歌数据', [profile.id]),
         );
       }
+      // 删除墓碑随备份走（合并防已删记录复活）；损坏明确
+      // 报错，不静默丢墓碑生成会复活已删记录的备份。
+      final rawTombstones = await read('tombstones');
+      if (rawTombstones != null && rawTombstones is! List) {
+        throw StateError(
+          tr('本地记录已损坏（users/{0}/tombstones.json），已停止导出，避免生成空备份', [profile.id]),
+        );
+      }
+      final List<RecordTombstone> tombstones;
+      try {
+        tombstones = pruneTombstones([
+          for (final row in _rows(rawTombstones)) RecordTombstone.fromJson(row),
+        ], now: DateTime.now());
+      } on FormatException {
+        throw StateError(
+          tr('本地记录已损坏（users/{0}/tombstones.json），已停止导出，避免生成空备份', [profile.id]),
+        );
+      }
       libraries[profile.id] = {
         'history': _list(rawHistory),
         'favorites': favorites,
         'followStates': followStates..removeWhere((id, _) => !ids.contains(id)),
+        'favoriteAt': {
+          for (final entry in favoriteAt.entries)
+            if (ids.contains(entry.key) &&
+                entry.value is int &&
+                (entry.value as int) > 0)
+              entry.key: entry.value,
+        },
+        'tombstones': [for (final tombstone in tombstones) tombstone.toJson()],
         'source': settings['source'] is String ? settings['source'] : '',
         if (settings['incognitoBrowse'] case final String mode
             when incognitoBrowseModes.containsKey(mode))
@@ -2487,6 +2688,32 @@ class LocalStore extends ChangeNotifier {
       for (final row in states.values) {
         FollowState.fromJson(Map<String, dynamic>.from(row as Map));
       }
+      // 收藏时刻/删除墓碑（310 合并用，旧备份没有也合法）。
+      if (library.containsKey('favoriteAt')) {
+        final favoriteAt = library['favoriteAt'];
+        if (favoriteAt is! Map ||
+            favoriteAt.length > 20000 ||
+            // favoriteAt 是合并辅助字段：指向已不在收藏里的
+            // id 忽略即可（载入/导出时过滤），不拒整份备份。
+            favoriteAt.entries.any(
+              (entry) =>
+                  entry.key is! String ||
+                  entry.value is! int ||
+                  (entry.value as int) <= 0,
+            )) {
+          throw FormatException(tr('备份收藏记录无效'));
+        }
+      }
+      if (library.containsKey('tombstones')) {
+        final tombstones = library['tombstones'];
+        if (tombstones is! List ||
+            tombstones.length > recordTombstoneMaxEntries) {
+          throw FormatException(tr('备份删除记录无效'));
+        }
+        for (final row in tombstones) {
+          RecordTombstone.fromJson(Map<String, dynamic>.from(row as Map));
+        }
+      }
       if (library['source'] is! String) {
         throw FormatException(tr('备份设置无效'));
       }
@@ -2628,7 +2855,11 @@ class LocalStore extends ChangeNotifier {
         _userFile(profile.id, 'favorites'): {
           'favorites': library['favorites'],
           'followStates': library['followStates'] ?? {},
+          'favoriteAt': library['favoriteAt'] ?? {},
         },
+        // 整包覆盖墓碑也以备份为准：旧备份没有墓碑就清空
+        // 本机墓碑，不让旧墓碑把刚恢复的记录在合并时删掉。
+        _userFile(profile.id, 'tombstones'): library['tombstones'] ?? [],
         _userFile(profile.id, 'followChecks'): localChecks is Map
             ? localChecks
             : const {},
@@ -2698,15 +2929,27 @@ class LocalStore extends ChangeNotifier {
     _notify();
   }
 
-  /// 恢复备份：先给当前记录拍快照，安装中途失败自动回滚到快照，
-  /// 原有记录不丢。快照拍不出来（如超上限）时仍尝试恢复，
-  /// replaceAll 的暂存区机制保证落盘失败时原目录不动。
-  Future<void> importBackup(
+  /// 恢复/合并备份：先给当前记录拍快照，安装中途失败自动
+  /// 回滚到快照，原有记录不丢。快照拍不出来（如超上限）
+  /// 时仍尝试，整包覆盖靠 replaceAll 暂存区保证落盘失败
+  /// 时原目录不动。
+  ///
+  /// [mode] 默认整包覆盖（文件恢复/强制下载等显式路径）；
+  /// 合并模式只合管理员的历史/收藏/墓碑（见
+  /// mergeAdminRecords），本机用户、设置、听歌、其他用户
+  /// 记录全部保留。[remoteConfigAddress] 是对方配置地址
+  /// （扫码推送单独传）：本机为空才记下，不同保留本机；
+  /// 这里只记地址不载入站点，载入由调用方走配置载入路径。
+  /// 合并返回摘要，整包覆盖返回 null。
+  Future<RecordMergeSummary?> importBackup(
     String content, {
     bool preserveDisplayMode = false,
-  }) => _queue(() async {
+    RecordImportMode mode = RecordImportMode.overwrite,
+    String remoteConfigAddress = '',
+  }) => _queueValue(() async {
     _requireAdmin();
     final data = validateBackup(content);
+    final previousConfigAddress = vodConfigAddress;
     String? snapshot;
     try {
       // 快照带上当前待补装清单：回滚时清单一并还原，不被清掉。
@@ -2715,8 +2958,22 @@ class LocalStore extends ChangeNotifier {
       DiaryService.add('[存储] 恢复前快照失败，无回滚副本继续：$error');
     }
     try {
+      if (mode == RecordImportMode.merge) {
+        return await _mergeBackup(
+          data,
+          remoteConfigAddress: remoteConfigAddress,
+        );
+      }
       await _installBackup(data, preserveDisplayMode: preserveDisplayMode);
+      return null;
     } catch (error) {
+      // 合并可能已记下对方配置地址：回滚时一并还原。
+      if (mode == RecordImportMode.merge &&
+          vodConfigAddress != previousConfigAddress) {
+        await setVodConfigAddress(
+          previousConfigAddress,
+        ).catchError((Object _) {});
+      }
       if (snapshot != null) {
         try {
           await _installBackup(
@@ -2731,6 +2988,104 @@ class LocalStore extends ChangeNotifier {
       rethrow;
     }
   });
+
+  /// 合并导入：只合管理员库。当前用户必须是管理员
+  /// （_requireAdmin 已保证），内存里的记录就是管理员的。
+  Future<RecordMergeSummary> _mergeBackup(
+    Map<String, dynamic> data, {
+    required String remoteConfigAddress,
+  }) async {
+    final remoteAdmin = _readProfiles(
+      data['profiles'],
+    ).firstWhere((profile) => profile.admin);
+    final library = (data['libraries'] as Map)[remoteAdmin.id] as Map;
+    final remoteFavorites = [
+      for (final row in _rows(library['favorites'])) Drama.fromJson(row),
+    ];
+    final remoteStates = _map(library['followStates']);
+    final remote = AdminRecords(
+      history: [
+        for (final row in _rows(library['history'])) WatchEntry.fromJson(row),
+      ],
+      favorites: remoteFavorites,
+      followStates: {
+        for (final drama in remoteFavorites)
+          if (remoteStates[drama.id] is Map)
+            drama.id: FollowState.fromJson(
+              Map<String, dynamic>.from(remoteStates[drama.id] as Map),
+            ),
+      },
+      favoriteAt: {
+        for (final entry in _map(library['favoriteAt']).entries)
+          if (entry.value is int) entry.key: entry.value as int,
+      },
+      tombstones: [
+        for (final row in _rows(library['tombstones']))
+          RecordTombstone.fromJson(row),
+      ],
+      vodConfigAddress: remoteConfigAddress,
+    );
+    final localAddress = vodConfigAddress;
+    final merged = mergeAdminRecords(
+      local: AdminRecords(
+        history: _history.values.toList(),
+        favorites: _favorites.values.toList(),
+        followStates: Map.of(_followStates),
+        favoriteAt: Map.of(_favoriteAt),
+        tombstones: _tombstones.values.toList(),
+        vodConfigAddress: localAddress,
+      ),
+      remote: remote,
+      now: DateTime.now(),
+    );
+    // 落盘顺序：墓碑、历史、收藏。任一步失败由 importBackup
+    // 快照回滚整包，不留半合并状态。
+    await _saveTombstones({
+      for (final tombstone in merged.tombstones) tombstone.key: tombstone,
+    });
+    await _saveHistory(merged.history);
+    await _saveFavorites(
+      {for (final drama in merged.favorites) drama.id: drama},
+      merged.followStates,
+      favoriteAt: merged.favoriteAt,
+    );
+    final configFromRemote =
+        localAddress.isEmpty && merged.vodConfigAddress.isNotEmpty;
+    if (configFromRemote) {
+      await setVodConfigAddress(merged.vodConfigAddress);
+    }
+    // 对方模块清单并入待补装（不覆盖本机已有清单）：
+    // 合并来的记录可能来自本机没装的模块，补装入口要露。
+    final remoteModules = [
+      if (data['modules'] case final List modules) ...modules.cast<String>(),
+    ];
+    if (remoteModules.isNotEmpty) {
+      _restoredModules = {
+        ..._restoredModules,
+        ...remoteModules,
+      }.take(1000).toList();
+      await _persistRestoredModules().catchError(
+        (Object error) => DiaryService.addThrottled(
+          'restored-modules-persist',
+          '[存储] 待补装模块清单持久化失败：$error',
+        ),
+      );
+      await preferences.setBool('transformed', true);
+      await preferences.setBool('configLoaded', true);
+      _cachedSources = null;
+    }
+    await _clearDetailCache([_current]);
+    // 合并不切用户、不递增 epoch：自动合并（WebDAV 冲突）
+    // 时排队中的播放保存不被误杀。
+    _notify();
+    return RecordMergeSummary(
+      history: merged.history.length,
+      favorites: merged.favorites.length,
+      tombstones: merged.tombstones.length,
+      vodConfigAddress: merged.vodConfigAddress,
+      configFromRemote: configFromRemote,
+    );
+  }
 
   Future<LocalProfile?> _originalAdmin() async {
     Object? records;
@@ -2933,11 +3288,16 @@ class LocalStore extends ChangeNotifier {
     _notify();
   });
 
-  Future<void> _queue(Future<void> Function() action) {
-    _writes = _writes
-        .catchError((Object _) {})
-        .then((_) => _erased ? null : action());
-    return _writes;
+  Future<void> _queue(Future<void> Function() action) =>
+      _queueValue<void>(action);
+
+  Future<T> _queueValue<T>(Future<T> Function() action) {
+    final result = _writes.catchError((Object _) {}).then<T>((_) {
+      if (_erased) return null as T;
+      return action();
+    });
+    _writes = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
   }
 
   @override
