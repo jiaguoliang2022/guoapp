@@ -520,7 +520,8 @@ void main() {
         ),
         isTrue,
       );
-      // 非 .py 一律保留：原子落盘 .tmp、备份与其它文件。
+      // .tmp 超龄回收防累积、新近保留防误删正在落盘；
+      // 其余非 .py（备份等）一律保留。
       for (final name in [
         'catvod-demo-abc.py.123.tmp',
         'catvod-demo-abc.tmp',
@@ -537,6 +538,27 @@ void main() {
           reason: name,
         );
       }
+      final now = DateTime(2026, 12, 23);
+      expect(
+        shouldPruneAndroidSpiderScriptFile(
+          r'C:\Users\Jordan\support\android-spiders\catvod-x.py.1.tmp',
+          const [],
+          modified: now.subtract(const Duration(days: 8)),
+          now: now,
+        ),
+        isTrue,
+        reason: '超龄 tmp 回收',
+      );
+      expect(
+        shouldPruneAndroidSpiderScriptFile(
+          r'C:\Users\Jordan\support\android-spiders\catvod-x.py.1.tmp',
+          const [],
+          modified: now.subtract(const Duration(hours: 1)),
+          now: now,
+        ),
+        isFalse,
+        reason: '新近 tmp 保留',
+      );
     });
   });
 

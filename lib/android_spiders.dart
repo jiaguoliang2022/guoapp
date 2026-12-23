@@ -880,16 +880,28 @@ String normalizeAndroidSpiderScriptPath(String path) {
       : p.posix.normalize(trimmed);
 }
 
-/// prune 是否应删该文件：只删无人引用的 .py。引用比对用
-/// 文件名（同目录内文件名含站点 id+摘要、唯一）且大小写
-/// 不敏感——此前全路径字符串全等比对，Windows 上记录的
-/// 混合分隔符路径与 list() 的反斜杠路径对不上，已装脚本
-/// 被整批误删。非 .py（原子落盘 .tmp、备份等）一律保留。
+/// 原子落盘 .tmp 超龄回收阈值：崩溃残留 .tmp 不再永久
+/// 累积；7 天内保留（可能是正在写的落盘，不误删）。
+const androidSpiderTmpMaxAge = Duration(days: 7);
+
+/// prune 是否应删该文件：删无人引用的 .py 与超龄 .tmp。
+/// 引用比对用文件名（同目录内文件名含站点 id+摘要、唯一）
+/// 且大小写不敏感——此前全路径字符串全等比对，Windows 上
+/// 记录的混合分隔符路径与 list() 的反斜杠路径对不上，
+/// 已装脚本被整批误删。其余非 .py（备份等）一律保留；
+/// .tmp 无修改时间信息时保留不误删。
 bool shouldPruneAndroidSpiderScriptFile(
   String entryPath,
-  Iterable<String> referencedScriptPaths,
-) {
+  Iterable<String> referencedScriptPaths, {
+  DateTime? modified,
+  DateTime? now,
+}) {
   final baseName = androidSpiderScriptBaseName(entryPath).toLowerCase();
+  if (baseName.endsWith('.tmp')) {
+    if (modified == null) return false;
+    return (now ?? DateTime.now()).difference(modified) >
+        androidSpiderTmpMaxAge;
+  }
   if (!baseName.endsWith('.py')) return false;
   final referenced = {
     for (final path in referencedScriptPaths)
@@ -1306,7 +1318,8 @@ class AndroidSpiderService {
 
   /// 删除不再被任何已装/暂存站点引用的 .py 脚本文件。
   /// 判定见 shouldPruneAndroidSpiderScriptFile（文件名比对、
-  /// 大小写不敏感、只删 .py），勿改回全路径字符串全等。
+  /// 大小写不敏感、删无人引用 .py 与超龄 .tmp），勿改回
+  /// 全路径字符串全等。
   Future<void> _pruneFiles() async {
     final directory = _directory;
     if (directory == null || !await directory.exists()) return;
@@ -1316,8 +1329,18 @@ class AndroidSpiderService {
     ];
     try {
       await for (final entry in directory.list()) {
-        if (entry is File &&
-            shouldPruneAndroidSpiderScriptFile(entry.path, referenced)) {
+        if (entry is! File) continue;
+        DateTime? modified;
+        if (entry.path.toLowerCase().endsWith('.tmp')) {
+          try {
+            modified = (await entry.stat()).modified;
+          } catch (_) {}
+        }
+        if (shouldPruneAndroidSpiderScriptFile(
+          entry.path,
+          referenced,
+          modified: modified,
+        )) {
           await entry.delete();
         }
       }
