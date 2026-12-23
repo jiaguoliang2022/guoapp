@@ -127,7 +127,34 @@ class FormTextField extends StatelessWidget {
           ],
           onSubmitted: onSubmitted,
           onChanged: onChanged,
-          decoration: _styled(context),
+          decoration: _styled(context).copyWith(
+            // PC/手机长地址字段给可见粘贴钮（309 Jordan 报
+            // PC 没地方粘）：Ctrl+V/右键原生可用，但无可见
+            // 入口用户找不到；点钮读剪贴板清洗后填入。
+            suffixIcon:
+                url && enabled && !readOnly && decoration.suffixIcon == null
+                ? IconButton(
+                    tooltip: tr('粘贴'),
+                    icon: const Icon(Icons.content_paste_rounded, size: 20),
+                    onPressed: () async {
+                      final data = await Clipboard.getData(
+                        Clipboard.kTextPlain,
+                      );
+                      final raw = data?.text ?? '';
+                      final text = multiline
+                          ? raw.trim()
+                          : cleanPastedText(raw);
+                      if (text.isEmpty) return;
+                      controller.value = TextEditingValue(
+                        text: text,
+                        selection: TextSelection.collapsed(offset: text.length),
+                      );
+                      onChanged?.call(text);
+                      focusNode?.requestFocus();
+                    },
+                  )
+                : decoration.suffixIcon,
+          ),
         );
 }
 

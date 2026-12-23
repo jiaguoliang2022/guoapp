@@ -311,26 +311,30 @@ class _ConfigAddressInputState extends State<_ConfigAddressInput> {
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          FocusRing(
-            radius: 20,
-            child: IconButton.outlined(
-              tooltip: tr('粘贴'),
-              icon: const Icon(Icons.content_paste_rounded, size: 18),
-              onPressed: () async {
-                final television = AppScope.of(context).television;
-                final data = await Clipboard.getData(Clipboard.kTextPlain);
-                final raw = data?.text?.trim() ?? '';
-                final text = television ? normalizeTvUrlInput(raw) : raw;
-                if (text.isEmpty || !mounted) return;
-                _controller.value = TextEditingValue(
-                  text: text,
-                  selection: TextSelection.collapsed(offset: text.length),
-                );
-                setState(() {});
-              },
+          // PC/手机粘贴钮在字段内（FormTextField suffix），
+          // 外置钮只留 TV（遥控可达、字段内是扫码角标）。
+          if (AppScope.of(context).television) ...[
+            const SizedBox(width: 8),
+            FocusRing(
+              radius: 20,
+              child: IconButton.outlined(
+                tooltip: tr('粘贴'),
+                icon: const Icon(Icons.content_paste_rounded, size: 18),
+                onPressed: () async {
+                  final television = AppScope.of(context).television;
+                  final data = await Clipboard.getData(Clipboard.kTextPlain);
+                  final raw = data?.text?.trim() ?? '';
+                  final text = television ? normalizeTvUrlInput(raw) : raw;
+                  if (text.isEmpty || !mounted) return;
+                  _controller.value = TextEditingValue(
+                    text: text,
+                    selection: TextSelection.collapsed(offset: text.length),
+                  );
+                  setState(() {});
+                },
+              ),
             ),
-          ),
+          ],
           const SizedBox(width: 8),
           FocusRing(
             radius: 20,
