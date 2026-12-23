@@ -22,6 +22,22 @@ Future<void> _key(WidgetTester tester, LogicalKeyboardKey key) async {
   await _pump(tester);
 }
 
+/// 顺序无关地逐格下键到高级展开行（组序调整不脆断）：
+/// 每键焦点必须移动、至多 15 键到达。
+Future<void> _downToAdvancedToggle(WidgetTester tester) async {
+  for (var i = 0; i < 15; i++) {
+    if (_focusedWithinKey('settings-advanced-toggle')) return;
+    final before = FocusManager.instance.primaryFocus;
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+      FocusManager.instance.primaryFocus,
+      isNot(same(before)),
+      reason: '下键逐格移动不吞键',
+    );
+  }
+  expect(_focusedWithinKey('settings-advanced-toggle'), isTrue);
+}
+
 bool _focusedWithinKey(String name) {
   final context = FocusManager.instance.primaryFocus?.context;
   if (context == null) return false;
@@ -112,10 +128,7 @@ void main() {
       find.byKey(const ValueKey('settings-advanced-toggle')),
       findsOneWidget,
     );
-    // 下 7 格：外观/模块/数据中心/下载/弹幕/用户/展开行。
-    for (var i = 0; i < 7; i++) {
-      await _key(tester, LogicalKeyboardKey.arrowDown);
-    }
+    await _downToAdvancedToggle(tester);
     expect(
       _focusedWithinKey('settings-advanced-toggle'),
       isTrue,
