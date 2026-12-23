@@ -160,7 +160,7 @@ const input=document.getElementById('text'),go=document.getElementById('go'),msg
 go.onclick=async()=>{const v=input.value.trim();if(!v){msg.textContent='先填地址';return;}
 go.disabled=true;msg.textContent='正在发送，电视处理中…';
 try{const r=await fetch('/input?t='+encodeURIComponent(t),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:v})});
-const d=await r.json().catch(()=>({}));msg.textContent=d.message||(r.ok?'发送成功':'发送失败，请重试');if(r.ok){go.textContent='已发送';return;}
+const d=await r.json().catch(()=>({}));msg.textContent=d.message||(r.ok?'发送成功':'发送失败，请重试');if(r.ok){go.textContent='已发送';return;}}
 catch(e){msg.textContent='连不上：确认手机和电视同一 Wi-Fi，再扫一次电视上的二维码。';}
 go.disabled=false;};
 </script></body></html>''';
