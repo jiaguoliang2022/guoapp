@@ -62,8 +62,8 @@ class FormTextField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
 
   /// TV 长地址扫码首选（309）：url 字段传了 [scanStore] 后，
-  /// 点输入框只出扫码弹窗（令牌 5 分钟、无键盘入口，
-  /// 309 定版）；手机提交回填走原确定
+  /// 输入框手动输入（物理键盘/粘贴）+扫码钮手机扫码
+  /// 载入，不走遥控逐格键盘（309 定版）；手机提交回填走原确定
   /// 逻辑（补协议+onChanged+onSubmitted），取消不改原内容。
   /// 不传 = 原键盘直达（扫码推送页自身/账号类等不递归）。
   final LocalStore? scanStore;
@@ -234,7 +234,7 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
     _restoreFocus();
   }
 
-  /// 扫码捕获（309）：开扫码弹窗（只扫码、无键盘入口），
+  /// 扫码捕获（309）：开扫码弹窗，
   /// 手机提交只捕获文本不直接改字段，成功返回原文、
   /// 取消返回 null。
   /// 校验看补协议/清洗后的文本，手机粘 example.com/…
@@ -266,11 +266,11 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
       ? normalizeTvUrlInput(text, multiline: _field.multiline)
       : cleanPastedText(text, multiline: _field.multiline);
 
-  /// TV 长地址只扫码（309 定版删键盘兜底）：点输入框只
-  /// 出扫码弹窗，手机提交回填走原确定逻辑自动载入，
-  /// 取消/返回不改原内容、还焦输入框；失败在手机页改了
-  /// 重试、过期点刷新二维码。
-  Future<void> _scanFirst() async {
+  /// TV 长地址扫码载入（309 定版）：点扫码钮出弹窗，手机
+  /// 提交回填走原确定逻辑自动载入，取消/返回不改原内容、
+  /// 还焦输入框；失败在手机页改了重试、过期刷新二维码。
+  /// 手动输入走输入框本身（物理键盘/粘贴+回车载入）。
+  Future<void> _scan() async {
     final scanned = await _scanCapture();
     if (!mounted) return;
     if (scanned == null) {
@@ -286,11 +286,8 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
 
   Future<void> _edit() async {
     if (_editing || _opening || !_field.enabled || _field.readOnly) return;
-    // TV 长地址只扫码（309 定版），不进键盘。
-    if (_field.scanFirst) {
-      await _scanFirst();
-      return;
-    }
+    if (_field.scanFirst) return; // 手动输入框自身处理，不进逐格键盘。
+
     // 地址/密码/账号类：TV 统一走内置遥控键盘，不探系统
     // 输入法——盒子没装输入法或输入法不认遥控时也不困住。
     if (_field.url || _field.obscure || _field.ascii) {
@@ -391,63 +388,120 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
     _restoreFocus(force: true);
   }
 
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_field.controller, _focusNode]),
-    builder: (context, _) {
-      final text = _field.controller.text;
-      return InkWell(
-        focusNode: _focusNode,
-        autofocus: _field.autofocus,
-        canRequestFocus: _field.enabled,
-        focusColor: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
-        onTap: _field.enabled ? () => unawaited(_edit()) : null,
-        // readOnly 时 onTap 仍非空保焦，_edit 内拦编辑。
-        child: InputDecorator(
+  /// TV 长地址手动+扫码（309 定版）：真输入框物理键盘直输/
+  /// Ctrl+V 粘贴、回车补协议自动载入，右侧扫码钮手机扫码
+  /// 载入；不弹遥控逐格键盘。遥控方向键在输入框与扫码钮
+  /// 间按焦点序移动，OK 点扫码钮开弹窗。
+  Widget _manualWithScan(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(
+        child: TextField(
+          controller: _field.controller,
+          focusNode: _focusNode,
+          enabled: _field.enabled,
+          readOnly: _field.readOnly,
+          autofocus: _field.autofocus,
+          minLines: _field.multiline ? 2 : 1,
+          maxLines: _field.multiline ? 4 : 1,
+          keyboardType: _field.multiline
+              ? TextInputType.multiline
+              : TextInputType.url,
+          enableSuggestions: false,
+          autocorrect: false,
+          inputFormatters: [
+            if (_field.maxLength != null)
+              LengthLimitingTextInputFormatter(_field.maxLength),
+          ],
+          onChanged: _field.onChanged,
+          onSubmitted: (value) {
+            final result = _normalized(value);
+            _field.controller.text = result;
+            _field.onChanged?.call(result);
+            _field.onSubmitted?.call(result);
+          },
           decoration: _field
               ._styled(context)
               .copyWith(
-                enabled: _field.enabled,
-                // 只扫码字段带二维码角标，一眼知道点开扫码。
-                suffixIcon:
-                    _field.scanFirst && _field.decoration.suffixIcon == null
-                    ? const Icon(Icons.qr_code_2_rounded, size: 20)
-                    : _field.decoration.suffixIcon,
+                suffixIcon: _field.decoration.suffixIcon,
                 suffixIconConstraints: const BoxConstraints(
                   minWidth: 36,
                   minHeight: 36,
                 ),
               ),
-          isFocused: _focusNode.hasFocus,
-          isEmpty: text.isEmpty,
-          child: Text.rich(
-            TextSpan(
-              // 长地址显示尾部：省略号截头看不见刚输入的尾巴。
-              text: _field.obscure
-                  ? '•' * text.length
-                  : !_field.multiline && text.length > 42
-                  ? '…${text.substring(text.length - 41)}'
-                  : text,
-              children: [
-                if (_editing)
-                  WidgetSpan(
-                    alignment: PlaceholderAlignment.middle,
-                    child: Container(
-                      width: 2,
-                      height: 18,
-                      margin: const EdgeInsets.only(left: 1),
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
-                  ),
-              ],
-            ),
-            maxLines: !_field.obscure && _field.multiline ? 4 : 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
         ),
-      );
-    },
+      ),
+      const SizedBox(width: 8),
+      IconButton.outlined(
+        tooltip: tr('扫码输入'),
+        icon: const Icon(Icons.qr_code_2_rounded, size: 20),
+        onPressed: _field.enabled && !_field.readOnly
+            ? () => unawaited(_scan())
+            : null,
+      ),
+    ],
   );
+
+  @override
+  Widget build(BuildContext context) => _field.scanFirst
+      ? _manualWithScan(context)
+      : ListenableBuilder(
+          listenable: Listenable.merge([_field.controller, _focusNode]),
+          builder: (context, _) {
+            final text = _field.controller.text;
+            return InkWell(
+              focusNode: _focusNode,
+              autofocus: _field.autofocus,
+              canRequestFocus: _field.enabled,
+              focusColor: Colors.transparent,
+              borderRadius: BorderRadius.circular(16),
+              onTap: _field.enabled ? () => unawaited(_edit()) : null,
+              // readOnly 时 onTap 仍非空保焦，_edit 内拦编辑。
+              child: InputDecorator(
+                decoration: _field
+                    ._styled(context)
+                    .copyWith(
+                      enabled: _field.enabled,
+                      // 长地址字段带二维码角标（手动输入+扫码）。
+                      suffixIcon:
+                          _field.scanFirst &&
+                              _field.decoration.suffixIcon == null
+                          ? const Icon(Icons.qr_code_2_rounded, size: 20)
+                          : _field.decoration.suffixIcon,
+                      suffixIconConstraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
+                      ),
+                    ),
+                isFocused: _focusNode.hasFocus,
+                isEmpty: text.isEmpty,
+                child: Text.rich(
+                  TextSpan(
+                    // 长地址显示尾部：省略号截头看不见刚输入的尾巴。
+                    text: _field.obscure
+                        ? '•' * text.length
+                        : !_field.multiline && text.length > 42
+                        ? '…${text.substring(text.length - 41)}'
+                        : text,
+                    children: [
+                      if (_editing)
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: Container(
+                            width: 2,
+                            height: 18,
+                            margin: const EdgeInsets.only(left: 1),
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
+                    ],
+                  ),
+                  maxLines: !_field.obscure && _field.multiline ? 4 : 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+              ),
+            );
+          },
+        );
 }

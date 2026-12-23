@@ -619,7 +619,7 @@ class _TextDialogState extends State<_TextDialog> {
         autofocus: true,
         url: widget.url,
         multiline: widget.multiline,
-        // 309 TV 订阅地址点字段只扫码（下方扫码钮保留）；
+        // 309 TV 订阅地址手动输入+扫码钮；
         // 本地配置多行文本不扫码。
         scanStore: widget.url ? widget.store : null,
         scanTitle: tr('发送订阅地址到糖果'),

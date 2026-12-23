@@ -295,7 +295,7 @@ class _ConfigAddressInputState extends State<_ConfigAddressInput> {
             child: FormTextField(
               controller: _controller,
               url: true,
-              // 309 TV 点字段只扫码（上方扫码钮保留），无键盘入口。
+              // 309 TV 手动输入+扫码钮载入，不走逐格键盘。
               scanStore: widget.store,
               scanTitle: tr('推送影视配置到糖果'),
               scanHint: tr('粘贴影视 json 接口地址，点发送后电视自动载入。仅载入信任的接口，换接口后旧接口站点消失。'),

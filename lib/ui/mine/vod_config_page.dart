@@ -1068,8 +1068,8 @@ class _VodConfigPageState extends State<VodConfigPage> {
                     controller: _controller,
                     multiline: true,
                     // 手机/PC 多行键盘粘贴相对路径/JSON 不变；
-                    // TV 只扫码（309 定版删键盘，本地相对路径
-                    // 走热加载扫描），扫码回填直接自动载入。
+                    // TV 手动输入+扫码钮载入（309 定版，不走逐格
+                    // 键盘），扫码回填直接自动载入。
                     url: true,
                     onSubmitted: (_) {
                       if (_canManage && !_busy) unawaited(_apply());
