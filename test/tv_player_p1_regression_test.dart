@@ -620,8 +620,8 @@ void main() {
     _expectFocusNear(tester, next, '死焦右1键→下一集');
     expect(find.text('选集'), findsOneWidget, reason: '控制条仍显着');
 
-    // BACK（301 糖葫芦对照定版）：面板开先关面板；
-    // 无浮层控制条显着直接退页，不再先藏条两段返回。
+    // BACK（312定版取代301）：面板开先关面板；
+    // 无浮层全菜单显着只关菜单不退页，藏着再返回才退。
     await _walk(tester, [_d], 1, find.text('选集'), '下一集下1键→选集');
     await _key(tester, LogicalKeyboardKey.enter);
     await _settle(tester);
@@ -633,15 +633,18 @@ void main() {
     await _settle(tester);
     expect(find.text('3'), findsNothing, reason: 'BACK 先关面板不退页');
     expect(find.text('选集'), findsOneWidget, reason: '关面板后控制条仍在');
-    // 本用例播放页是根路由，maybePop 无处可退；直接退的
-    // 判据是控制条不被藏掉（旧两段口径会先藏条）。
+    // 本用例播放页是根路由；312判据是BACK先藏全菜单。
     await navigator.maybePop();
     await _settle(tester);
-    expect(find.text('选集'), findsOneWidget, reason: 'BACK 不先藏控制条');
+    expect(
+      find.bySemanticsLabel('播放设置').hitTestable(),
+      findsNothing,
+      reason: 'BACK 只关菜单',
+    );
     await _finish(tester, session);
   });
 
-  testWidgets('301 BACK 直接退：控制条显着退页，面板开先关面板', (tester) async {
+  testWidgets('312 BACK 分层：菜单显着只关菜单，藏着退页，面板开先关面板', (tester) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -686,8 +689,17 @@ void main() {
     await _settle(tester);
     expect(find.text('3'), findsNothing, reason: 'BACK 先关面板');
     expect(find.byType(TelevisionPlayerPage), findsOneWidget, reason: '关面板不退页');
-    // 无浮层、控制条显着：BACK 一次直接退页。
+    // 无浮层、全菜单显着：BACK 只关菜单不退页。
     expect(find.text('选集'), findsOneWidget, reason: '控制条仍显着');
+    await tester.binding.handlePopRoute();
+    await _settle(tester);
+    expect(
+      find.bySemanticsLabel('播放设置').hitTestable(),
+      findsNothing,
+      reason: 'BACK 只关菜单',
+    );
+    expect(find.byType(TelevisionPlayerPage), findsOneWidget, reason: '关菜单不退页');
+    // 菜单藏着再 BACK：退页。
     await tester.binding.handlePopRoute();
     // 退页转场动画走完页面才卸载，多泵几帧。
     for (var i = 0; i < 20; i++) {
@@ -696,7 +708,7 @@ void main() {
     expect(
       find.byType(TelevisionPlayerPage),
       findsNothing,
-      reason: 'BACK 直接退页',
+      reason: '菜单藏着 BACK 退页',
     );
     expect(find.text('打开播放'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
