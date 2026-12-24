@@ -229,6 +229,14 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
               onTap: () =>
                   open(tr('WebDAV 云同步'), (_) => WebDavConfigView(store: store)),
             ),
+            if (service.busy)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: LinearProgressIndicator(
+                  key: ValueKey('webdav-sync-progress'),
+                  semanticsLabel: '同步中',
+                ),
+              ),
             if (service.configured) ...[
               SwitchTile(
                 key: const ValueKey('sync-auto'),

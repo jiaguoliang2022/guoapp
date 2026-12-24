@@ -298,6 +298,14 @@ class _LanMergeCardState extends State<LanMergeCard> {
           // 点卡头立即重发现一轮（循环本身也在自动刷新）。
           onTap: _restartDiscovery,
         ),
+        if (_merging)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: LinearProgressIndicator(
+              key: ValueKey('lan-sync-progress'),
+              semanticsLabel: '同步中',
+            ),
+          ),
         if (_devices.isEmpty)
           SettingsTile(
             key: const ValueKey('lan-merge-empty'),
