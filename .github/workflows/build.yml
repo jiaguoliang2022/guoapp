@@ -1097,7 +1097,9 @@ jobs:
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             # supplement：补资产到已有 Release（安卓先行后补全端）。
+            # 说明同步刷新：安卓先行版说明写着桌面端后补，补齐后必须改掉，否则误导下载。
             gh release upload "$TAG" release/* --clobber
+            gh release edit "$TAG" --notes-file notes.md
           else
             gh release create "$TAG" release/* --target "$SHA" --title "糖果 ${VERSION%%+*}" --notes-file notes.md
           fi
