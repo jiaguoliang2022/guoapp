@@ -28,6 +28,7 @@ import '../remote/remote_protocol.dart'
     show ScriptAlreadyExists, preserveDisplayModeInBackup, scriptPushIsPython;
 import '../remote/lan_merge.dart' show LanMergeOutcome;
 import '../remote/remote_server.dart';
+import '../sync/full_sync.dart';
 import '../sync/record_merge.dart';
 import '../theme_color.dart';
 import '../window_title_bar.dart';
@@ -847,6 +848,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                   String? vodConfig,
                   String? backup,
                   RecordImportMode mode = RecordImportMode.merge,
+                  FullSyncPayload? fullSync,
                 }) async {
                   if (store.locked || !store.profile.admin) {
                     throw AppFailure(tr('本机当前不能同步（需管理员未锁定）'));
@@ -862,6 +864,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                     // 保留本机不载入；本机为空（或整包覆盖/
                     // 只推接口）才载入对方的。
                     final keepLocalConfig =
+                        fullSync == null &&
                         mode == RecordImportMode.merge &&
                         backup != null &&
                         mergeConfigAddress(store.vodConfigAddress, vodConfig) !=
@@ -902,6 +905,14 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                           : tr('播放记录与设置已同步'),
                     );
                   }
+                  if (fullSync != null) {
+                    // 312完全同步扫码镜像最后应用: 先载接口合
+                    // 记录, 成功才镜像脚本/mihomo(独有脚本删除
+                    // 前自动备份), 失败不半套删脚本。
+                    parts.add(
+                      await applyFullSync(store, widget.repository, fullSync),
+                    );
+                  }
                   final message = parts.join(tr('；'));
                   final context = _navigator.currentContext;
                   if (context != null && context.mounted) {
@@ -918,7 +929,11 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           // 不回传缺模块清单的备份让对方以为没模块要装。
           onLanMerge: store == null
               ? null
-              : ({required String backup, required String vodConfig}) async {
+              : ({
+                  required String backup,
+                  required String vodConfig,
+                  FullSyncPayload? fullSync,
+                }) async {
                   if (store.locked || !store.profile.admin) {
                     throw AppFailure(tr('本机当前不能合并（需管理员未锁定）'));
                   }
@@ -928,21 +943,40 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                       module.id,
                   ];
                   final parts = <String>[];
-                  if (vodConfig.trim().isNotEmpty &&
-                      store.vodConfigAddress.isEmpty) {
+                  // 312完全同步: 本机与对方载荷合并(配置/mihomo
+                  // 新者胜, 脚本三方合并含删除传播), 应用合并
+                  // 结果并回传, 发起端再应用即两端一模一样。
+                  FullSyncPayload? mergedFull;
+                  if (fullSync != null) {
+                    final localFull = await collectFullSync(
+                      store,
+                      widget.repository,
+                    );
+                    mergedFull = mergeFullSync(localFull, fullSync);
+                  }
+                  final targetConfig =
+                      mergedFull?.vodConfig ?? vodConfig.trim();
+                  if (targetConfig.isNotEmpty &&
+                      targetConfig != store.vodConfigAddress) {
                     try {
                       parts.add(
                         await loadVodConfigUrl(
                           widget.repository,
                           store,
-                          vodConfig.trim(),
+                          targetConfig,
                         ),
                       );
+                      await store.setVodConfigAddress(
+                        targetConfig,
+                        updatedAt: mergedFull?.vodConfigUpdatedAt,
+                      );
                     } catch (failure) {
-                      // 接口载入失败不挡记录合并：地址随合并
-                      // 记下，之后可在影视配置页重试载入。
-                      parts.add(tr('对方接口载入失败，已保留本机现状：{0}', [failure]));
+                      parts.add(tr('接口载入失败，已保留本机现状：{0}', [failure]));
                     }
+                  } else if (targetConfig.isEmpty &&
+                      store.vodConfigAddress.isNotEmpty) {
+                    // 空不传播清空: 对方无接口保留本机接口。
+                    parts.add(tr('对方无影视配置，已保留本机接口'));
                   }
                   final summary = await store.importBackup(
                     preserveDisplayModeInBackup(
@@ -950,7 +984,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                       television ? 'television' : store.displayMode,
                     ),
                     mode: RecordImportMode.merge,
-                    remoteConfigAddress: vodConfig.trim(),
+                    remoteConfigAddress: targetConfig,
                   );
                   parts.add(
                     tr('双向合并完成：观看记录 {0} 条、收藏 {1} 部', [
@@ -958,6 +992,12 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                       summary?.favorites ?? 0,
                     ]),
                   );
+                  if (mergedFull != null) {
+                    // 最后镜像脚本/mihomo: 前面失败不删脚本。
+                    parts.add(
+                      await applyFullSync(store, widget.repository, mergedFull),
+                    );
+                  }
                   final message = parts.join(tr('；'));
                   final context = _navigator.currentContext;
                   if (context != null && context.mounted) {
@@ -969,6 +1009,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                     backup: await store.exportBackup(modules: modules),
                     vodConfig: store.vodConfigAddress,
                     message: message,
+                    fullSync: mergedFull,
                   );
                 },
           // 智能互联首次确认：陌生设备弹窗明示来源与后果，
@@ -984,9 +1025,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                       title: Text(tr('智能互联')),
                       content: Text(
                         tr(
-                          '「{0}」（{1}）想与本机双向合并观看记录与收藏：'
-                          '两边记录按剧合并（同剧取较新、收藏取并集、已删的不带回），'
-                          '本机用户、设置和管理员密码不变。'
+                          '「{0}」（{1}）想与本机完全同步：'
+                          '观看记录/收藏按剧合并，影视配置、mihomo订阅、Python/JS脚本两边同步成一模一样（单边删除的脚本会同步删除），'
+                          '本机用户、设置、显示形态和管理员密码不变（设置保留本机）；删除的脚本应用前自动备份。'
                           '允许后会记住这台设备，以后同 Wi-Fi 点选直接合并、不再弹窗；'
                           '可在「设置 › 数据中心」忘记已记住的设备。'
                           '只允许自己的设备。',

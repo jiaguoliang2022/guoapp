@@ -173,7 +173,7 @@ void main() {
     await key(tester, LogicalKeyboardKey.arrowRight);
     expect(focusedLabel(), 'choice-cell|在线|1');
     await key(tester, LogicalKeyboardKey.arrowDown);
-    expect(focusedLabel(), 'choice-cell|在线|3', reason: '下键同列下一行');
+    expect(focusedLabel(), 'choice-cell|在线|4', reason: '312抽屉3列下键同列下一行');
     await key(tester, LogicalKeyboardKey.arrowUp);
     expect(focusedLabel(), 'choice-cell|在线|1');
     await key(tester, LogicalKeyboardKey.arrowUp);

@@ -31,6 +31,7 @@ class ChoiceGrid {
     required this.television,
     required this.wideWidth,
     required this.televisionWidth,
+    this.televisionTwoLineColumns,
   });
   final int phone;
   final int wide;
@@ -38,12 +39,18 @@ class ChoiceGrid {
   final double wideWidth;
   final double televisionWidth;
 
+  /// TV双行格列数（站源带类型副行）：不设按 columns-1。
+  final int? televisionTwoLineColumns;
+
+  // 312站源抽屉加宽：TV 400宽2列可视区太小、焦点格
+  // 易被遮；640宽双行3列（twoLine减一），窄屏按屏宽钳。
   static const sources = ChoiceGrid(
     phone: 3,
     wide: 3,
-    television: 2,
+    television: 3,
     wideWidth: 420,
-    televisionWidth: 400,
+    televisionWidth: 640,
+    televisionTwoLineColumns: 3,
   );
   static const categories = ChoiceGrid(
     phone: 4,
@@ -85,7 +92,11 @@ Future<T?> showChoicePanel<T>({
     options: options,
     selected: selected,
     twoLine: twoLine,
-    columns: twoLine ? math.max(2, columns - 1) : columns,
+    columns: twoLine
+        ? (form == FormFactor.television
+              ? (grid.televisionTwoLineColumns ?? math.max(2, columns - 1))
+              : math.max(2, columns - 1))
+        : columns,
     action: action,
     actions: actions,
     fixedGroups: fixedGroups,
@@ -128,7 +139,10 @@ Future<T?> showChoicePanel<T>({
                 : appSkinOf(context).cardStrong,
             elevation: 8,
             child: SizedBox(
-              width: grid.televisionWidth,
+              width: math.min(
+                grid.televisionWidth,
+                MediaQuery.sizeOf(context).width * 0.58,
+              ),
               height: double.infinity,
               child: panel(context),
             ),
@@ -232,6 +246,28 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
     final node = _cellNode(_group, index);
     if (focusNodeAttached(node) && node.canRequestFocus) {
       node.requestFocus();
+      // 已构建但在可视区外（cache区）的格子 requestFocus
+      // 不自动滚入：显式滚到中部，焦点不被边缘遮挡。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final scroll = _gridScroll;
+        if (!mounted || scroll == null || !scroll.hasClients) return;
+        final spacing = widget.form == FormFactor.television
+            ? V3.chipGapTv
+            : V3.chipGap;
+        final row = index ~/ widget.columns;
+        final cellTop = 12 + row * (_extent + spacing);
+        final viewport = scroll.position.viewportDimension;
+        final current = scroll.offset;
+        // 只在焦点行贴边/出界时滚到中部，行内移动不晃。
+        if (cellTop - current < _extent ||
+            cellTop + _extent - current > viewport - _extent) {
+          final target = (cellTop - viewport / 2 + _extent / 2).clamp(
+            0.0,
+            scroll.position.maxScrollExtent,
+          );
+          scroll.jumpTo(target);
+        }
+      });
       return;
     }
     // 目标格屏外未构建：先按行预滚再下一帧落焦，有界重试。
@@ -464,6 +500,42 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
     super.dispose();
   }
 
+  Widget _grid(
+    BuildContext context,
+    List<ChoiceOption<T>> options,
+    T? selected,
+  ) {
+    final form = widget.form;
+    final television = form == FormFactor.television;
+    final spacing = television ? V3.chipGapTv : V3.chipGap;
+    return Padding(
+      padding: EdgeInsets.only(right: form == FormFactor.phone ? 12 : 0),
+      child: GridView.builder(
+        key: ValueKey(_group),
+        controller: _gridScroll,
+        // 焦点环不贴边裁切：四边留白大于环宽。
+        padding: EdgeInsets.all(television ? 12 : 6),
+        itemCount: options.length,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: widget.columns,
+          mainAxisSpacing: spacing,
+          crossAxisSpacing: spacing,
+          mainAxisExtent: _extent,
+        ),
+        itemBuilder: (context, index) => _ChoiceCell<T>(
+          option: options[index],
+          selected: options[index].value == selected,
+          focusNode: _cellNode(_group, index),
+          autofocus:
+              !_switchedGroup &&
+              (options[index].value == selected ||
+                  (index == 0 && !options.any((o) => o.value == selected))),
+          form: form,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final form = widget.form;
@@ -541,10 +613,12 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
             FormFactor.phone => const EdgeInsets.fromLTRB(16, 0, 4, 20),
             FormFactor.pad ||
             FormFactor.window => const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            FormFactor.television => const EdgeInsets.fromLTRB(32, 36, 48, 32),
+            FormFactor.television => const EdgeInsets.fromLTRB(32, 24, 32, 20),
           },
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            // TV抽屉全高：网格Expanded吃满剩余可视区，
+            // 动作行（打开模块）钉底，不挤占网格高度。
+            mainAxisSize: television ? MainAxisSize.max : MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               header,
@@ -606,70 +680,37 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
               ],
               SizedBox(height: television ? 20 : 12),
               // 定高滚动：不用 shrinkWrap 全量建格，站源多时只建可见格。
-              SizedBox(
-                height: () {
-                  final extent = switch ((form, twoLine)) {
-                    (FormFactor.phone, false) => 36.0,
-                    (FormFactor.phone, true) => 50.0,
-                    (FormFactor.pad || FormFactor.window, false) => 34.0,
-                    (FormFactor.pad || FormFactor.window, true) => 48.0,
-                    (FormFactor.television, false) => 42.0,
-                    (FormFactor.television, true) => 56.0,
-                  };
-                  final rows = (options.length + columns - 1) ~/ columns;
-                  final full =
-                      rows * extent +
-                      (rows > 0 ? (rows - 1) * spacing : 0) +
-                      (television ? 24 : 12);
-                  // TV 720p 弹窗全高：标题/输入行/分类签/动作行
-                  // 约占 360，网格定高须按屏高收（此前固定 560
-                  // 在 720p 溢出 162px，站源弹窗真机矮屏同病）。
-                  final cap = television
-                      ? (MediaQuery.sizeOf(context).height -
-                                (widget.header != null ? 500 : 360))
-                            .clamp(120.0, 560.0)
-                      : 420.0;
-                  return full.clamp(0.0, cap);
-                }(),
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: form == FormFactor.phone ? 12 : 0,
-                  ),
-                  child: GridView.builder(
-                    key: ValueKey(_group),
-                    controller: _gridScroll,
-                    padding: EdgeInsets.all(television ? 12 : 6),
-                    itemCount: options.length,
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: columns,
-                      mainAxisSpacing: spacing,
-                      crossAxisSpacing: spacing,
-                      mainAxisExtent: switch ((form, twoLine)) {
-                        (FormFactor.phone, false) => 36,
-                        (FormFactor.phone, true) => 50,
-                        (FormFactor.pad || FormFactor.window, false) => 34,
-                        (FormFactor.pad || FormFactor.window, true) => 48,
-                        (FormFactor.television, false) => 42,
-                        (FormFactor.television, true) => 56,
-                      },
-                    ),
-                    itemBuilder: (context, index) => _ChoiceCell<T>(
-                      option: options[index],
-                      selected: options[index].value == selected,
-                      focusNode: _cellNode(_group, index),
-                      // autofocus 只首开落选中/首格；OK 切组后
-                      // 焦点留在签上，下键才回网格（310，此前
-                      // 切组格子 autofocus 抢焦、签拉不回）。
-                      autofocus:
-                          !_switchedGroup &&
-                          (options[index].value == selected ||
-                              (index == 0 &&
-                                  !options.any((o) => o.value == selected))),
-                      form: form,
-                    ),
-                  ),
+              // TV全高抽屉网格Expanded吃满，手机/PC定高。
+              if (television)
+                Expanded(child: _grid(context, options, selected))
+              else
+                SizedBox(
+                  height: () {
+                    final extent = switch ((form, twoLine)) {
+                      (FormFactor.phone, false) => 36.0,
+                      (FormFactor.phone, true) => 50.0,
+                      (FormFactor.pad || FormFactor.window, false) => 34.0,
+                      (FormFactor.pad || FormFactor.window, true) => 48.0,
+                      (FormFactor.television, false) => 42.0,
+                      (FormFactor.television, true) => 56.0,
+                    };
+                    final rows = (options.length + columns - 1) ~/ columns;
+                    final full =
+                        rows * extent +
+                        (rows > 0 ? (rows - 1) * spacing : 0) +
+                        (television ? 24 : 12);
+                    // TV 720p 弹窗全高：标题/输入行/分类签/动作行
+                    // 约占 360，网格定高须按屏高收（此前固定 560
+                    // 在 720p 溢出 162px，站源弹窗真机矮屏同病）。
+                    final cap = television
+                        ? (MediaQuery.sizeOf(context).height -
+                                  (widget.header != null ? 500 : 360))
+                              .clamp(120.0, 560.0)
+                        : 420.0;
+                    return full.clamp(0.0, cap);
+                  }(),
+                  child: _grid(context, options, selected),
                 ),
-              ),
               if (options.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 18),
@@ -682,7 +723,9 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
                 ),
               if (action != null || widget.actions.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(top: 8),
+                  // 打开模块钉抽屉底部（312）：与网格分隔，
+                  // 焦点下到末行再下即达，不遮网格可视区。
+                  padding: EdgeInsets.only(top: television ? 14 : 8),
                   child: Wrap(
                     spacing: V3.chipGap,
                     runSpacing: V3.chipGap,

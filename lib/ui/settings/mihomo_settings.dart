@@ -7,6 +7,7 @@ import '../../local_store.dart';
 import '../../mihomo.dart';
 import '../../resource_settings.dart';
 import '../../resource_settings_editor.dart';
+import '../../sync/full_sync.dart' show stampFullSyncMihomo;
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
@@ -261,15 +262,16 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
             value: status.autoStart,
             busy: _busy != null,
             onChanged: _admin
-                ? (value) => _run(
-                    'autostart',
-                    () => _repository.mihomoAction(
+                ? (value) => _run('autostart', () async {
+                    final status = await _repository.mihomoAction(
                       'mihomoSaveSettings',
                       input: {
                         'mihomo': {'autoStart': value},
                       },
-                    ),
-                  )
+                    );
+                    await stampFullSyncMihomo(widget.store);
+                    return status;
+                  })
                 : null,
           ),
       ],
@@ -290,11 +292,11 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
         value: _busy == 'oneclick' ? tr('开启中…') : null,
         enabled: _admin,
         busy: _busy != null,
-        onTap: () => _run(
-          'oneclick',
-          () => _repository.mihomoAction('mihomoOneClick'),
-          done: tr('代理已开启，已自动选最快节点'),
-        ),
+        onTap: () => _run('oneclick', () async {
+          final status = await _repository.mihomoAction('mihomoOneClick');
+          await stampFullSyncMihomo(widget.store);
+          return status;
+        }, done: tr('代理已开启，已自动选最快节点')),
       ),
     ],
   );
@@ -531,16 +533,16 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
       ),
     );
     if (address == null || !mounted) return;
-    await _run(
-      'save-subscription',
-      () => _repository.mihomoAction(
+    await _run('save-subscription', () async {
+      final status = await _repository.mihomoAction(
         'mihomoSaveSettings',
         input: {
           'mihomo': {'subscriptionUrl': address},
         },
-      ),
-      done: tr('订阅地址已保存，点「更新订阅」拉取配置'),
-    );
+      );
+      await stampFullSyncMihomo(widget.store);
+      return status;
+    }, done: tr('订阅地址已保存，点「更新订阅」拉取配置'));
   }
 
   Future<void> _editLocalConfig() async {
@@ -567,14 +569,14 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
       ),
     );
     if (text == null || !mounted) return;
-    await _run(
-      'save-local',
-      () => _repository.mihomoAction(
+    await _run('save-local', () async {
+      final status = await _repository.mihomoAction(
         'mihomoSaveLocalConfig',
         input: {'message': text},
-      ),
-      done: tr('本地配置已保存'),
-    );
+      );
+      await stampFullSyncMihomo(widget.store);
+      return status;
+    }, done: tr('本地配置已保存'));
   }
 }
 

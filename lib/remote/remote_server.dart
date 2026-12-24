@@ -9,6 +9,7 @@ import '../app_language.dart';
 import '../lan_util.dart'
     show isPrivateIpv4, lanTokenMatches, localLanAddresses;
 import '../local_store.dart';
+import '../sync/full_sync.dart' show FullSyncPayload;
 import '../sync/migration.dart' show migrationBeaconPort;
 import '../sync/record_merge.dart';
 import 'lan_merge.dart';
@@ -98,6 +99,7 @@ class RemoteReceiver extends ChangeNotifier {
     String? vodConfig,
     String? backup,
     RecordImportMode mode,
+    FullSyncPayload? fullSync,
   })?
   _onSync;
   Future<String> Function({
@@ -112,6 +114,7 @@ class RemoteReceiver extends ChangeNotifier {
   Future<LanMergeOutcome> Function({
     required String backup,
     required String vodConfig,
+    FullSyncPayload? fullSync,
   })?
   _onLanMerge;
   Future<bool> Function({required String deviceName, required String host})?
@@ -266,6 +269,7 @@ class RemoteReceiver extends ChangeNotifier {
       String? vodConfig,
       String? backup,
       RecordImportMode mode,
+      FullSyncPayload? fullSync,
     })?
     onSync,
     Future<String> Function({
@@ -277,6 +281,7 @@ class RemoteReceiver extends ChangeNotifier {
     Future<LanMergeOutcome> Function({
       required String backup,
       required String vodConfig,
+      FullSyncPayload? fullSync,
     })?
     onLanMerge,
     Future<bool> Function({required String deviceName, required String host})?
@@ -748,7 +753,7 @@ class RemoteReceiver extends ChangeNotifier {
     try {
       // 备份上限 8MiB，嵌进 JSON 转义后还会变大：上限给足，
       // 否则大记录用户一键同步必失败。
-      final body = await _readJson(request, maxBytes: 20 * 1024 * 1024);
+      final body = await _readJson(request, maxBytes: 64 * 1024 * 1024);
       final vod = body?['vodConfig'];
       final backup = body?['backup'];
       // 旧版发送端不带 mode：按默认合并处理，不整包覆盖
@@ -761,7 +766,9 @@ class RemoteReceiver extends ChangeNotifier {
       if ((vod != null && (vod is! String || !isValidConfigPushUrl(vod))) ||
           (backup != null && backup is! String) ||
           mode == null ||
-          (vod == null && backup == null)) {
+          (body?['fullSync'] != null &&
+              FullSyncPayload.fromJson(body?['fullSync']) == null) ||
+          (vod == null && backup == null && body?['fullSync'] == null)) {
         await _respond(request, HttpStatus.badRequest, {
           'message': tr('同步内容不对'),
         });
@@ -786,6 +793,7 @@ class RemoteReceiver extends ChangeNotifier {
         vodConfig: vod as String?,
         backup: backup as String?,
         mode: mode,
+        fullSync: FullSyncPayload.fromJson(body?['fullSync']),
       );
       _rotatePushToken(generation);
       _configStatus = message;
@@ -817,7 +825,7 @@ class RemoteReceiver extends ChangeNotifier {
     final generation = _generation;
     try {
       // 备份上限 8MiB，嵌进 JSON 转义后还会变大：上限给足。
-      final body = await _readJson(request, maxBytes: 20 * 1024 * 1024);
+      final body = await _readJson(request, maxBytes: 64 * 1024 * 1024);
       final peerId = body?['deviceId'];
       final backup = body?['backup'];
       final vodConfig = body?['vodConfig'];
@@ -864,7 +872,21 @@ class RemoteReceiver extends ChangeNotifier {
         });
         return;
       }
-      final remembered = trust.isTrusted(peerId, token as String?);
+      var remembered = trust.isTrusted(peerId, token as String?);
+      // 312完全同步权限放大(删脚本/换订阅/换接口): 旧信任
+      // 关系首次完全同步重新确认一次, 之后免确认。
+      final fullSyncRaw = body?['fullSync'];
+      if (fullSyncRaw != null &&
+          FullSyncPayload.fromJson(fullSyncRaw) == null) {
+        await _respond(request, HttpStatus.badRequest, {
+          'message': tr('完全同步数据不对，本机未改动，请升级对方后重试'),
+        });
+        return;
+      }
+      final needFullSyncConfirm =
+          fullSyncRaw != null &&
+          store.preferences.getBool('fullSync.trustConfirmedV1') != true;
+      if (needFullSyncConfirm) remembered = false;
       String? issuedToken;
       if (!remembered) {
         final rejectedUntil = _lanMergeRejectedUntil;
@@ -904,6 +926,7 @@ class RemoteReceiver extends ChangeNotifier {
       final outcome = await merge(
         backup: backup,
         vodConfig: (vodConfig as String?) ?? '',
+        fullSync: FullSyncPayload.fromJson(body?['fullSync']),
       );
       // 合并成功才发/记令牌：失败不记住，下次仍走确认。
       if (!remembered) {
@@ -914,12 +937,16 @@ class RemoteReceiver extends ChangeNotifier {
         // 电视回推手机、手机推电视两个方向都通。
         await trust.rememberPeerToken(peerId, peerName, returnToken);
       }
+      if (fullSyncRaw != null) {
+        await store.preferences.setBool('fullSync.trustConfirmedV1', true);
+      }
       _configStatus = outcome.message;
       notifyListeners();
       await _respond(request, HttpStatus.ok, {
         'ok': true,
         'backup': outcome.backup,
         'vodConfig': outcome.vodConfig,
+        'fullSync': ?outcome.fullSync?.toJson(),
         'deviceId': trust.deviceId,
         'deviceName': lanMergeDeviceName(),
         'message': outcome.message,

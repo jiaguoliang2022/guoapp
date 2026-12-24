@@ -1109,13 +1109,21 @@ class LocalStore extends ChangeNotifier {
   String get vodConfigAddress =>
       preferences.getString('vodConfigAddress')?.trim() ?? '';
 
-  Future<void> setVodConfigAddress(String value) async {
+  /// 配置地址更新时刻（312完全同步新者胜；旧数据为0）。
+  int get vodConfigUpdatedAt => preferences.getInt('vodConfigUpdatedAt') ?? 0;
+
+  Future<void> setVodConfigAddress(String value, {int? updatedAt}) async {
     final address = value.trim();
+    if (address == vodConfigAddress && updatedAt == null) return;
     if (address.isEmpty) {
       await preferences.remove('vodConfigAddress');
     } else {
       await preferences.setString('vodConfigAddress', address);
     }
+    await preferences.setInt(
+      'vodConfigUpdatedAt',
+      updatedAt ?? DateTime.now().millisecondsSinceEpoch,
+    );
   }
 
   Future<void> removeCatvodImportHistory(String value) async {

@@ -6,6 +6,7 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../remote/lan_merge.dart';
 import '../../remote/remote_server.dart';
+import '../../sync/full_sync.dart';
 import '../../sync/record_merge.dart';
 import '../app_scope.dart';
 import '../mine/vod_config_loader.dart' show loadVodConfigUrl;
@@ -150,6 +151,7 @@ class _LanMergeCardState extends State<LanMergeCard> {
         for (final module in await repository.modules()) module.id,
       ];
       final backup = await widget.store.exportBackup(modules: modules);
+      final fullSync = await collectFullSync(widget.store, repository);
       // 回推令牌随请求带给对方，合并成功后才登记哈希：
       // 对方拒绝时它见过原文也进不来。
       final returnToken = newLanMergeToken();
@@ -158,27 +160,36 @@ class _LanMergeCardState extends State<LanMergeCard> {
         deviceName: lanMergeDeviceName(),
         backup: backup,
         vodConfig: widget.store.vodConfigAddress,
+        fullSync: fullSync,
         token: _trust.tokenFor(device.id),
         returnToken: returnToken,
       );
       if (!mounted) return;
       widget.store.validateBackup(reply.backup);
       final parts = <String>[];
-      if (reply.vodConfig.trim().isNotEmpty &&
-          widget.store.vodConfigAddress.isEmpty) {
+      final targetConfig = reply.fullSync?.vodConfig ?? reply.vodConfig.trim();
+      if (targetConfig.isNotEmpty &&
+          targetConfig != widget.store.vodConfigAddress) {
         try {
           parts.add(
-            await loadVodConfigUrl(repository, widget.store, reply.vodConfig),
+            await loadVodConfigUrl(repository, widget.store, targetConfig),
+          );
+          await widget.store.setVodConfigAddress(
+            targetConfig,
+            updatedAt: reply.fullSync?.vodConfigUpdatedAt,
           );
         } catch (failure) {
-          parts.add(tr('对方接口载入失败，已保留本机现状：{0}', [failure]));
+          parts.add(tr('接口载入失败，已保留本机现状：{0}', [failure]));
         }
+      } else if (targetConfig.isEmpty &&
+          widget.store.vodConfigAddress.isNotEmpty) {
+        parts.add(tr('对方无影视配置，已保留本机接口'));
       }
       final summary = await widget.store.importBackup(
         reply.backup,
         preserveDisplayMode: true,
         mode: RecordImportMode.merge,
-        remoteConfigAddress: reply.vodConfig.trim(),
+        remoteConfigAddress: targetConfig,
       );
       // 双向记住：对方新发的令牌记下（我下次免确认），
       // 我发给对方的令牌登记哈希（对方回推免确认）。
@@ -194,20 +205,37 @@ class _LanMergeCardState extends State<LanMergeCard> {
         reply.deviceName,
         returnToken,
       );
+      if (reply.fullSync != null) {
+        // 最后镜像脚本/mihomo，前面失败不删脚本。
+        parts.add(
+          await applyFullSync(widget.store, repository, reply.fullSync!),
+        );
+      }
       if (!mounted) return;
       setState(() {
         _status = [
-          tr('已与「{0}」双向合并：观看记录 {1} 条、收藏 {2} 部，两边已一致', [
-            device.name,
-            summary?.history ?? 0,
-            summary?.favorites ?? 0,
-          ]),
+          reply.fullSync == null
+              ? tr(
+                  '已与「{0}」合并记录：观看记录 {1} 条、收藏 {2} 部；对方版本旧，配置/订阅/脚本未同步，请升级对方到312',
+                  [device.name, summary?.history ?? 0, summary?.favorites ?? 0],
+                )
+              : tr('已与「{0}」完全同步：观看记录 {1} 条、收藏 {2} 部，配置/订阅/脚本两边一模一样（设置保留本机）', [
+                  device.name,
+                  summary?.history ?? 0,
+                  summary?.favorites ?? 0,
+                ]),
           ...parts,
         ].join(tr('；'));
       });
       unawaited(offerRestoredModules(context, widget.store));
     } catch (failure) {
-      if (mounted) setState(() => _status = '$failure');
+      if (mounted) {
+        setState(
+          () => _status = failure.toString().contains('Timeout')
+              ? tr('同步超时：对方可能已完成，请在对方确认后再点一次（重复同步不会丢数据）')
+              : '$failure',
+        );
+      }
     } finally {
       client.close();
       if (mounted) setState(() => _merging = false);
@@ -258,7 +286,10 @@ class _LanMergeCardState extends State<LanMergeCard> {
           title: tr('智能互联'),
           subtitle: !_admin
               ? tr('需要管理员未锁定才能合并')
-              : _status ?? tr('两台连同一 Wi-Fi 并打开糖果数据中心，点下方设备一次双向合并记录与收藏，无需同步码'),
+              : _status ??
+                    tr(
+                      '两台连同一 Wi-Fi 并打开糖果数据中心，点下方设备一次完全同步：记录、配置、mihomo订阅、Python/JS脚本两边一模一样，设置保留本机，无需同步码',
+                    ),
           icon: Icons.devices_rounded,
           busy: _merging,
           // 点卡头立即重发现一轮（循环本身也在自动刷新）。

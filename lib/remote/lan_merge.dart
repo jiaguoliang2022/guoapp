@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_language.dart';
 import '../lan_util.dart' show isPrivateIpv4, lanTokenMatches;
+import '../sync/full_sync.dart' show FullSyncPayload;
 import '../sync/migration.dart' show migrationBeaconPort;
 
 /// 智能互联（310 路 G）：同 Wi-Fi 自动发现、点设备一次
@@ -66,6 +67,7 @@ class LanMergeReply {
     required this.deviceName,
     required this.message,
     this.token,
+    this.fullSync,
   });
 
   final String backup;
@@ -74,6 +76,7 @@ class LanMergeReply {
   final String deviceName;
   final String message;
   final String? token;
+  final FullSyncPayload? fullSync;
 }
 
 /// 接收端执行合并的结果（app 层回调返回）：合并后现
@@ -83,11 +86,13 @@ class LanMergeOutcome {
     required this.backup,
     required this.vodConfig,
     required this.message,
+    this.fullSync,
   });
 
   final String backup;
   final String vodConfig;
   final String message;
+  final FullSyncPayload? fullSync;
 }
 
 String _randomHex(int length) {
@@ -338,6 +343,7 @@ class LanMergeClient {
     required String deviceName,
     required String backup,
     required String vodConfig,
+    FullSyncPayload? fullSync,
     String? token,
     required String returnToken,
   }) async {
@@ -353,6 +359,7 @@ class LanMergeClient {
         'deviceName': deviceName,
         'backup': backup,
         'vodConfig': vodConfig,
+        'fullSync': ?fullSync?.toJson(),
         'token': ?token,
         'returnToken': returnToken,
       }),
@@ -364,7 +371,7 @@ class LanMergeClient {
     final bytes = <int>[];
     await for (final chunk in response.timeout(const Duration(seconds: 60))) {
       bytes.addAll(chunk);
-      if (bytes.length > 24 * 1024 * 1024) {
+      if (bytes.length > 64 * 1024 * 1024) {
         throw StateError(tr('对方回传的数据过大，已拒绝'));
       }
     }
@@ -395,6 +402,7 @@ class LanMergeClient {
       deviceName: body['deviceName']?.toString() ?? device.name,
       message: body['message']?.toString() ?? tr('双向合并完成'),
       token: body['token']?.toString(),
+      fullSync: FullSyncPayload.fromJson(body['fullSync']),
     );
   }
 

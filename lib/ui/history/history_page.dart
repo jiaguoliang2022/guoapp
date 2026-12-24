@@ -249,8 +249,10 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
           // 跳到目标顶边距视口顶 80（时段标题露得出来、
           // 焦点卡不被钉住头行压住）；下行目标卡底超出
           // 视口的部分由 revealFocus 再补滚带入。
-          final next = (position.pixels + rect.top - viewport.top - 80)
-              .clamp(position.minScrollExtent, position.maxScrollExtent);
+          final next = (position.pixels + rect.top - viewport.top - 80).clamp(
+            position.minScrollExtent,
+            position.maxScrollExtent,
+          );
           if (next != position.pixels) _scrollController.jumpTo(next);
         }
       }
@@ -354,105 +356,50 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
     _selection = selection;
   });
 
+  /// 删除简化（312 Jordan定版）：单条/批量/清空都不弹
+  /// 确认框，点删即删 + 撤销条（TV遥控可达/手机SnackBar），
+  /// 误删点撤销原样恢复。单条入口是卡片删除钮/长按，
+  /// 不再先进编辑勾选再删。
   Future<void> _remove(Set<String> ids, {required bool clear}) async {
     if (ids.isEmpty) return;
-    // 单条删除傻瓜化：不弹确认，直接删 + SnackBar 撤销（进度
-    // 原样恢复）；批量与清空影响大，保留确认框。
-    if (!clear && ids.length == 1) {
-      final entry = widget.store.watched(ids.single);
-      final messenger = ScaffoldMessenger.of(context);
-      await saveSetting(context, () => widget.store.removeHistory(ids));
-      if (!mounted) return;
-      setState(() => _selection = null);
-      final message = entry == null
-          ? tr('已删除 1 条观看记录')
-          : tr('已删除「{0}」的观看记录', [entry.drama.title]);
-      // TV/pad 撤销走遥控可达的撤销条（SnackBar 撤销钮
-      // 六键够不着，假闭环）；关条还焦首项/搜索框。
-      // 手机/PC 原 SnackBar 不变。
-      if (entry != null && remoteUndoForm(context)) {
-        await showUndoBar(
-          context,
-          message: message,
-          // 空态时搜索框挂的也是 _firstPoster，同节点。
-          returnFocus: _firstPoster,
-          onUndo: () =>
-              widget.store.restoreHistory([entry]).catchError((Object failure) {
-                messenger.showSnackBar(SnackBar(content: Text('$failure')));
-              }),
-        );
-        if (mounted) {
-          _keepFocus(_firstPoster, fallback: _searchField);
-        }
-        return;
-      }
-      _keepFocus(_firstPoster, fallback: _searchField);
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            persist: false,
-            content: Text(message),
-            action: entry == null
-                ? null
-                : SnackBarAction(
-                    label: tr('撤销'),
-                    onPressed: () => widget.store
-                        .restoreHistory([entry])
-                        .catchError(
-                          (Object failure) => messenger.showSnackBar(
-                            SnackBar(content: Text('$failure')),
-                          ),
-                        ),
-                  ),
-          ),
-        );
-      return;
-    }
-    final colors = Theme.of(context).colorScheme;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(clear ? tr('清空观看记录？') : tr('删除 {0} 条观看记录？', [ids.length])),
-        content: Text(
-          clear
-              ? tr('将删除当前列出的 {0} 条观看记录，追剧不受影响。', [ids.length])
-              : tr('追剧不受影响。'),
-        ),
-        actions: [
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tr('取消')),
-            ),
-          ),
-          FocusRing(
-            radius: 20,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.error,
-                foregroundColor: colors.onError,
-              ),
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(clear ? tr('清空') : tr('删除')),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    if (confirmed != true) {
-      // 取消后还焦触发钮（清空/删除）：路由 scope 还焦
-      // 失效时不悬空，方向键仍够得着头行。
-      _keepFocus(clear ? _clearButton : _deleteFocus, fallback: _firstPoster);
-      return;
-    }
+    final entries = [for (final id in ids) ?widget.store.watched(id)];
+    final messenger = ScaffoldMessenger.of(context);
     await saveSetting(context, () => widget.store.removeHistory(ids));
     if (!mounted) return;
     setState(() => _selection = null);
+    final message = clear
+        ? tr('已清空 {0} 条观看记录', [entries.length])
+        : entries.length == 1
+        ? tr('已删除「{0}」的观看记录', [entries.single.drama.title])
+        : tr('已删除 {0} 条观看记录', [entries.length]);
+    Future<void> undo() => widget.store
+        .restoreHistory(entries)
+        .catchError(
+          (Object failure) =>
+              messenger.showSnackBar(SnackBar(content: Text('$failure'))),
+        );
+    if (entries.isNotEmpty && remoteUndoForm(context)) {
+      await showUndoBar(
+        context,
+        message: message,
+        returnFocus: _firstPoster,
+        onUndo: undo,
+      );
+      if (mounted) _keepFocus(_firstPoster, fallback: _searchField);
+      return;
+    }
     _keepFocus(_firstPoster, fallback: _searchField);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          persist: false,
+          content: Text(message),
+          action: entries.isEmpty
+              ? null
+              : SnackBarAction(label: tr('撤销'), onPressed: undo),
+        ),
+      );
   }
 
   @override
@@ -704,6 +651,11 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
           if (widget.store.historyAutoSwitchNote case final note?
               when view.history.isNotEmpty)
             chip(Icons.swap_horiz_rounded, note, null),
+          chip(
+            Icons.check_box_outlined,
+            tr('批量删除'),
+            view.shown.isEmpty ? null : _startEditing,
+          ),
           chip(
             Icons.delete_outline_rounded,
             tr('清空记录'),
@@ -1517,11 +1469,11 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
                     ),
                   ),
                   IconButton(
-                    tooltip: tr('编辑'),
+                    tooltip: tr('删除记录'),
                     visualDensity: VisualDensity.compact,
-                    onPressed: () => setState(() => _selection = {drama.id}),
+                    onPressed: () => _remove({drama.id}, clear: false),
                     icon: const Icon(
-                      Icons.more_horiz_rounded,
+                      Icons.delete_outline_rounded,
                       size: 22,
                       color: V3.textTertiary,
                     ),
@@ -1561,7 +1513,7 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
             )
           : () => _toggle(drama.id),
       onMore: selection == null
-          ? () => setState(() => _selection = {drama.id})
+          ? () => _remove({drama.id}, clear: false)
           : null,
       contextActions: selection == null
           ? dramaContextActions(

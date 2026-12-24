@@ -124,31 +124,73 @@ Future<void> _checkAppUpdateAtStartup(
       !context.mounted) {
     return;
   }
-  // 非阻塞横幅：不抢焦点、不挡操作，用户点「查看更新」才弹
-  // 完整更新窗（只有稍后/立即更新，忽略此版本在设置 › 关于）；点「忽略」只
-  // 收横幅，下次启动再提醒。横幅挂在壳层 ScaffoldMessenger，
-  // 切 tab 不丢，手动检查更新时先收掉避免叠两份。
+  // 非阻塞横幅：手机/PC不抢焦点；TV遥控此前焦点上不去
+  // 横幅（壳层显式段表吞上键），312 TV直接把焦点落
+  // 「查看更新」（左键忽略、下键回内容），忽略后还焦原处。
+  showAppUpdateBanner(
+    context,
+    version: update.version,
+    onView: () async {
+      if (!context.mounted) return;
+      await _handleStartupUpdateChoice(context, store, current, update);
+    },
+  );
+}
+
+/// 更新横幅（312焦点修复）：TV autofocus查看更新+FocusRing
+/// 白边可见，忽略/查看左右可达；手机/PC不抢焦点。
+void showAppUpdateBanner(
+  BuildContext context, {
+  required String version,
+  required Future<void> Function() onView,
+}) {
   final messenger = ScaffoldMessenger.of(context);
+  final television = AppScope.tvLayoutOf(context);
+  final previousFocus = FocusManager.instance.primaryFocus;
+  void restoreFocus() {
+    if (previousFocus != null && previousFocus.context != null) {
+      previousFocus.requestFocus();
+    }
+  }
+
+  final viewFocus = FocusNode(debugLabel: 'update-banner-view');
   messenger.hideCurrentMaterialBanner();
   messenger.showMaterialBanner(
     MaterialBanner(
-      content: Text(tr('发现新版本 {0}，可随时更新', [update.version])),
+      content: Text(tr('发现新版本 {0}，可随时更新', [version])),
       actions: [
-        TextButton(
-          onPressed: messenger.hideCurrentMaterialBanner,
-          child: Text(tr('忽略')),
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () {
+              messenger.hideCurrentMaterialBanner();
+              restoreFocus();
+            },
+            child: Text(tr('忽略')),
+          ),
         ),
-        TextButton(
-          onPressed: () async {
-            messenger.hideCurrentMaterialBanner();
-            if (!context.mounted) return;
-            await _handleStartupUpdateChoice(context, store, current, update);
-          },
-          child: Text(tr('查看更新')),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            focusNode: viewFocus,
+            autofocus: television,
+            onPressed: () async {
+              messenger.hideCurrentMaterialBanner();
+              await onView();
+            },
+            child: Text(tr('查看更新')),
+          ),
         ),
       ],
     ),
   );
+  if (television) {
+    // autofocus抢不过首页已有焦点：显式请求，遥控直接
+    // 落查看更新（左忽略/下回内容），不用上键够横幅。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (viewFocus.context != null) viewFocus.requestFocus();
+    });
+  }
 }
 
 Future<void> _handleStartupUpdateChoice(
@@ -184,11 +226,10 @@ Future<void> _showUpdateFailure(
         constraints: const BoxConstraints(maxWidth: 520, maxHeight: 420),
         child: SingleChildScrollView(
           child: Text(
-            tr('升级到 {0} 没有成功，当前仍是 {1}。原因：{2}\n\n同一版本不会再自动提示更新，可在设置 › 关于手动检查重试，或手动下载安装包覆盖安装（数据不丢）。', [
-              failure.targetVersion,
-              current,
-              failure.reason,
-            ]),
+            tr(
+              '升级到 {0} 没有成功，当前仍是 {1}。原因：{2}\n\n同一版本不会再自动提示更新，可在设置 › 关于手动检查重试，或手动下载安装包覆盖安装（数据不丢）。',
+              [failure.targetVersion, current, failure.reason],
+            ),
           ),
         ),
       ),
@@ -222,9 +263,9 @@ Future<void> _showUpdateFailure(
   if (choice == 'log') {
     await Clipboard.setData(ClipboardData(text: failure.logPath));
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('日志路径已复制'))),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('日志路径已复制'))));
     }
   } else if (choice == 'download' && failure.downloadUrl.isNotEmpty) {
     await _openRelease(context, failure.downloadUrl);
@@ -558,6 +599,7 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
     downloadDialogClosed = true;
     if (navigator.canPop()) navigator.pop();
   }
+
   unawaited(
     showDialog<void>(
       context: context,

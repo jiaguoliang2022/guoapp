@@ -8,6 +8,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../app_language.dart';
 import '../local_store.dart';
+import '../sync/full_sync.dart' show collectFullSync;
 import '../sync/record_merge.dart';
 import '../ui/app_scope.dart';
 import '../ui/settings/settings_rows.dart';
@@ -359,8 +360,9 @@ class _ScanPushPageState extends State<ScanPushPage> {
       [
         if (backup)
           tr(
-            '「合并同步」（默认）：只把本机管理员的观看记录与收藏按剧合并到接收设备'
-            '（同剧取较新记录、收藏取并集、已删的不带回），接收设备的用户、设置和其他记录保留。'
+            '「合并同步」（默认）：本机管理员的观看记录与收藏按剧合并到接收设备'
+            '（同剧取较新记录、收藏取并集、已删的不带回），接收设备的用户、设置和其他记录保留；'
+            'mihomo订阅与Python/JS脚本镜像推过去一模一样，接收设备独有的脚本会被删除。'
             '「整包覆盖」：接收设备上的用户、播放记录、收藏与设置将被本机的覆盖'
             '（接收设备显示形态保留）；若本机设了管理员密码，接收端恢复后用那个密码登录。',
           ),
@@ -390,6 +392,13 @@ class _ScanPushPageState extends State<ScanPushPage> {
             ? await widget.store.exportBackup(modules: modules)
             : null,
         mode: mode,
+        // 312完全同步: mihomo订阅+py/js脚本镜像推过去一模一样。
+        fullSync: backup
+            ? await collectFullSync(
+                widget.store,
+                AppScope.of(context).repository,
+              )
+            : null,
       );
     });
   }

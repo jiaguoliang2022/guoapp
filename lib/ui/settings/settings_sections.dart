@@ -1450,7 +1450,7 @@ class SettingsSection extends StatelessWidget {
       children: [
         SettingsTile(
           title: tr('扫码推送'),
-          subtitle: tr('收配置/记录/脚本 · 推配置/记录'),
+          subtitle: tr('收/推配置、记录、mihomo订阅、Python/JS脚本（镜像，独有脚本删除前备份）'),
           icon: Icons.qr_code_2_rounded,
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () =>

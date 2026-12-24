@@ -774,7 +774,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
   );
 
   /// 手机 V3 头部：返回圆钮 +「追剧 · N」+ 刷新圆钮（参考图）。
-  /// 编辑入口改为长按海报（_poster onMore），头部不再放文字按钮。
+  /// 批量入口在头部圆钮；长按海报直接取消追剧+撤销（312）。
   Widget _v3Header(_View view) {
     final updater = widget.updater;
     final refreshing = updater?.manualRefreshing ?? false;
@@ -812,6 +812,13 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
             ),
           ),
           const Spacer(),
+          // 312长按改直删后批量入口放头部，不让批量消失。
+          _circleButton(
+            icon: Icons.check_box_outlined,
+            tooltip: tr('批量取消追剧'),
+            onTap: view.shown.isEmpty ? null : _startEditing,
+          ),
+          const SizedBox(width: 8),
           if (updater != null && updater.supportsRefresh)
             _circleButton(
               icon: Icons.refresh_rounded,
@@ -1668,9 +1675,9 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
       cornerBadge: cornerBadge,
       selected: selection?.contains(entry.key),
       onTap: selection == null ? () => _open(entry) : () => _toggle(entry.key),
-      onMore: selection == null
-          ? () => setState(() => _selection = {entry.key})
-          : null,
+      // 312同历史简化：长按/更多直接取消追剧+撤销，
+      // 不先进编辑勾选再删（多季整系列仍弹确认）。
+      onMore: selection == null ? () => _unfollow([entry]) : null,
       // PC 右键菜单（编辑态不摆，右键走原编辑入口）。
       contextActions: selection == null
           ? dramaContextActions(

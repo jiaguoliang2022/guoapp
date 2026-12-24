@@ -62,10 +62,12 @@ void main() {
       expect(tester.getSize(tabBar).height, 0);
     }
 
-    // 追剧批量：长按海报进入选择。
+    // 追剧批量：头部批量钮进入选择再点选（312长按改直删）。
     await tester.tap(find.byKey(const ValueKey('nav-follow')));
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.longPress(
+    await tester.tap(find.byTooltip('批量取消追剧'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(
       find.descendant(
         of: find.byType(FollowPage),
         matching: find.text('追剧短剧0'),
@@ -107,7 +109,14 @@ void main() {
     // 历史批量同口径。
     await tester.tap(find.byKey(const ValueKey('nav-history')));
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.longPress(
+    await tester.tap(
+      find.descendant(
+        of: find.byType(HistoryPage),
+        matching: find.text('批量删除'),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(
       find.descendant(
         of: find.byType(HistoryPage),
         matching: find.text('历史短剧0'),

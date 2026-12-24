@@ -630,7 +630,16 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     if (focus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _visible && _menu == null && !_settings && !_panel) {
-          (landingNext && _enabled(_next) ? _next : _play).requestFocus();
+          final last = _lastFocus;
+          final target = landingNext && _enabled(_next)
+              ? _next
+              : (last != null &&
+                        _allControls.contains(last) &&
+                        _enabled(last) &&
+                        focusNodeAttached(last)
+                    ? last
+                    : _play);
+          target.requestFocus();
         }
       });
     }
@@ -704,6 +713,11 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       } else if (_visible) {
         _scheduleHide();
       }
+      return;
+    }
+    if (_session.paused && (_panel || _settings || _menu != null)) {
+      // 子菜单/选集/设置卡开着暂停保留层与焦点，不清上下文。
+      _hideTimer?.cancel();
       return;
     }
     if (_session.paused) {

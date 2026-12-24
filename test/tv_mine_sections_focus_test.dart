@@ -569,32 +569,39 @@ void main() {
       expect(_label, 'history-clear', reason: '右2下逐格到清空');
       await _key(tester, LogicalKeyboardKey.arrowRight);
       expect(_label, 'history-clear', reason: '清空右边缘停住');
-      // 弹窗取消：首焦取消，确认取消后还焦清空钮。
+      // 312删除简化：清空不弹确认，点即清+撤销条；
+      // 先撤销恢复，再清空关闭撤销条。
       await _key(tester, LogicalKeyboardKey.enter);
-      await _pump(tester);
-      expect(find.text('清空观看记录？'), findsOneWidget);
-      _expectOn(tester, '取消', '弹窗首焦取消');
-      await _key(tester, LogicalKeyboardKey.enter);
-      await _pump(tester);
-      expect(find.text('清空观看记录？'), findsNothing);
-      expect(_label, 'history-clear', reason: '取消后还焦清空钮');
-      expect(store.history.length, 36, reason: '取消未删记录');
-      // 弹窗确认：右到清空确认，删光后落空态搜索不悬空。
-      await _key(tester, LogicalKeyboardKey.enter);
-      await _pump(tester);
-      await _key(tester, LogicalKeyboardKey.arrowRight);
-      expect(
-        _primaryRect().contains(tester.getCenter(find.text('清空').last)),
-        isTrue,
-        reason: '弹窗右到清空确认钮',
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
       );
+      await _pump(tester);
+      expect(find.text('已清空 36 条观看记录'), findsOneWidget, reason: '清空即删出撤销条');
+      _expectOn(tester, '撤销', '撤销条首焦撤销');
       await _key(tester, LogicalKeyboardKey.enter);
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 250)),
       );
       await _pump(tester);
       await _pump(tester);
-      expect(store.history, isEmpty, reason: '确认后记录清空');
+      expect(store.history.length, 36, reason: '撤销恢复全部记录');
+      // 还焦首项后上到清空再清，右到关闭关撤销条。
+      entry.requestFocus();
+      await _pump(tester);
+      await _key(tester, LogicalKeyboardKey.arrowUp);
+      await _keys(tester, LogicalKeyboardKey.arrowRight, 2);
+      expect(_label, 'history-clear');
+      await _key(tester, LogicalKeyboardKey.enter);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      await _pump(tester);
+      await _key(tester, LogicalKeyboardKey.arrowRight);
+      _expectOn(tester, '关闭', '撤销条右到关闭');
+      await _key(tester, LogicalKeyboardKey.enter);
+      await _pump(tester);
+      await _pump(tester);
+      expect(store.history, isEmpty, reason: '清空后记录为空');
       expect(find.text('还没有观看记录'), findsOneWidget);
       expect(_primary, isNot(isA<FocusScopeNode>()), reason: '空态焦点不悬空');
       await _key(tester, LogicalKeyboardKey.arrowRight);
@@ -731,7 +738,7 @@ void main() {
           ),
       ]),
     );
-    // 手机：顶栏清空触摸打开弹窗，取消不删。
+    // 手机：清空即删+撤销恢复（312简化）。
     tester.view.physicalSize = const Size(420, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -747,12 +754,18 @@ void main() {
     );
     await _pump(tester);
     await tester.tap(find.textContaining('清空').first);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 250)),
+    );
     await _pump(tester);
-    expect(find.text('清空观看记录？'), findsOneWidget, reason: '手机清空可达');
-    await tester.tap(find.text('取消'));
+    expect(store.history, isEmpty, reason: '手机清空即删不弹确认');
+    await tester.tap(find.text('撤销'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 250)),
+    );
     await _pump(tester);
-    expect(store.history.length, 3);
-    // PC（window+TV 版式）：头行清空鼠标打开弹窗，取消不删。
+    expect(store.history.length, 3, reason: '手机撤销恢复');
+    // PC（window+TV 版式）：清空即删+撤销恢复。
     await tester.pumpWidget(const SizedBox());
     tester.view.physicalSize = const Size(1600, 900);
     await tester.pumpWidget(
@@ -774,11 +787,17 @@ void main() {
     );
     await _pump(tester);
     await tester.tap(find.text('清空').first);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 250)),
+    );
     await _pump(tester);
-    expect(find.text('清空观看记录？'), findsOneWidget, reason: 'PC 清空可达');
-    await tester.tap(find.text('取消'));
+    expect(store.history, isEmpty, reason: 'PC 清空即删不弹确认');
+    await tester.tap(find.text('撤销'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 250)),
+    );
     await _pump(tester);
-    expect(store.history.length, 3);
+    expect(store.history.length, 3, reason: 'PC 撤销恢复');
     expect(tester.takeException(), isNull);
   }, timeout: const Timeout(Duration(seconds: 90)));
 }

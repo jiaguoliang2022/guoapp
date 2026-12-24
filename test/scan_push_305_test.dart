@@ -59,6 +59,7 @@ void main() {
             String? vodConfig,
             String? backup,
             RecordImportMode mode = RecordImportMode.merge,
+            fullSync,
           }) async {
             syncedBackup = backup ?? '';
             return '播放记录与设置已同步';

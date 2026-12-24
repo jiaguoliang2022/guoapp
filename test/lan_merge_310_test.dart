@@ -124,7 +124,7 @@ void main() {
     await receiver.sync(
       store: tv,
       television: true,
-      onLanMerge: ({required backup, required vodConfig}) async {
+      onLanMerge: ({required backup, required vodConfig, fullSync}) async {
         tv.validateBackup(backup);
         final summary = await tv.importBackup(
           backup,
@@ -209,7 +209,7 @@ void main() {
     await receiver.sync(
       store: tv,
       television: true,
-      onLanMerge: ({required backup, required vodConfig}) async =>
+      onLanMerge: ({required backup, required vodConfig, fullSync}) async =>
           const LanMergeOutcome(backup: '{}', vodConfig: '', message: 'x'),
       onLanMergeConfirm: ({required deviceName, required host}) async {
         confirmCount++;
@@ -267,7 +267,7 @@ void main() {
     await receiver.sync(
       store: tv,
       television: true,
-      onLanMerge: ({required backup, required vodConfig}) async =>
+      onLanMerge: ({required backup, required vodConfig, fullSync}) async =>
           const LanMergeOutcome(backup: '{}', vodConfig: '', message: 'x'),
       onLanMergeConfirm: ({required deviceName, required host}) async => true,
     );

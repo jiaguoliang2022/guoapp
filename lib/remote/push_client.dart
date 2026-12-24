@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../app_language.dart';
+import '../sync/full_sync.dart' show FullSyncPayload;
 import '../sync/record_merge.dart';
 import 'remote_protocol.dart';
 
@@ -50,13 +51,20 @@ class ScanPushClient {
     String? vodConfig,
     String? backup,
     RecordImportMode mode = RecordImportMode.merge,
+    FullSyncPayload? fullSync,
   }) async {
     final body = await _post('/sync', {
       'vodConfig': ?vodConfig,
       'backup': ?backup,
       'mode': mode.name,
+      'fullSync': ?fullSync?.toJson(),
     }, timeout: const Duration(seconds: 180));
-    return body['message']?.toString() ?? tr('同步完成');
+    final message = body['message']?.toString() ?? tr('同步完成');
+    // 旧版接收端忽略完全同步载荷只合记录: 不许报一模一样。
+    if (fullSync != null && !message.contains('脚本')) {
+      return tr('{0}；对方版本旧，订阅/脚本未同步，请升级对方到312', [message]);
+    }
+    return message;
   }
 
   /// 推送 py/js 脚本文件到接收端 Candy/py|js。
