@@ -1241,7 +1241,7 @@ class SettingsSection extends StatelessWidget {
           actions: [
             FocusRing(
               radius: 20,
-              child: TextButton(
+              child: FilledButton(
                 autofocus: true,
                 onPressed: () => Navigator.pop(dialog, false),
                 child: Text(tr('取消')),
@@ -1249,7 +1249,10 @@ class SettingsSection extends StatelessWidget {
             ),
             FocusRing(
               radius: 20,
-              child: FilledButton(
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
                 onPressed: () => Navigator.pop(dialog, true),
                 child: Text(tr('切换并开启')),
               ),
@@ -1695,7 +1698,7 @@ class SettingsSection extends StatelessWidget {
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(dialogContext, false),
               child: Text(tr('取消')),
@@ -1703,7 +1706,10 @@ class SettingsSection extends StatelessWidget {
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(tr('重置')),
             ),
@@ -2245,7 +2251,7 @@ class _RenderingTileState extends State<_RenderingTile> {
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(dialogContext, false),
               child: Text(tr('取消')),
@@ -2253,7 +2259,10 @@ class _RenderingTileState extends State<_RenderingTile> {
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(tr('立即重启')),
             ),

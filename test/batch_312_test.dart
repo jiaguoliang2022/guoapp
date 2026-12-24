@@ -145,7 +145,13 @@ void main() {
     expect(menuHit(), isFalse, reason: '系统返回只关菜单');
     expect(find.text('详情页'), findsNothing, reason: '系统返回未退页');
 
-    // 菜单藏着再按系统返回: 退回详情。
+    // 313真机: 同一次遥控返回 goBack键+系统back双触发,
+    // 只关菜单不进详情(700ms防重)。
+    await tester.binding.handlePopRoute();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('详情页'), findsNothing, reason: '双触发不退页');
+    // 菜单藏着过防重窗再按系统返回: 退回详情。
+    await tester.pump(const Duration(milliseconds: 800));
     await tester.binding.handlePopRoute();
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 50));

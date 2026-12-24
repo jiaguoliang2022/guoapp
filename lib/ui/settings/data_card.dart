@@ -85,7 +85,7 @@ class _DataCardState extends State<DataCard> {
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(context, false),
               child: Text(tr('取消')),
@@ -93,7 +93,10 @@ class _DataCardState extends State<DataCard> {
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
               onPressed: () => Navigator.pop(context, true),
               child: Text(tr('清理')),
             ),
@@ -146,7 +149,7 @@ class _DataCardState extends State<DataCard> {
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(context, false),
               child: Text(tr('取消')),
@@ -154,10 +157,9 @@ class _DataCardState extends State<DataCard> {
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
-                foregroundColor: Theme.of(context).colorScheme.onError,
+            child: TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
               ),
               onPressed: () => Navigator.pop(context, true),
               child: Text(tr('删除')),

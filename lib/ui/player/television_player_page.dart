@@ -296,6 +296,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   FocusNode? _menuOrigin;
   FocusNode? _danmakuOrigin;
   bool _exiting = false;
+  bool _backGuard = false;
+  Timer? _backGuardTimer;
   // 换线路浮钮防抢焦：记上一个真实焦点，浮钮 autofocus 抢
   // 焦时还回；用户主动上键进浮钮时 _allowSwitchLine 放行。
   FocusNode? _lastFocus;
@@ -743,6 +745,15 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   /// 不回详情（暂停时回中心图标态）；菜单藏着再按返回
   /// 才退页。顶栏返回钮是明确退出入口，不走此两段。
   void _back() {
+    // 313真机路径：遥控返回=系统back(PopScope)且可能同帧
+    // 送goBack键，旧口径键先关菜单、系统back再pop进详情。
+    // 现goBack键不处理只走PopScope，并记关菜单时刻吞同帧
+    // 重复pop；700ms后真按返回正常退页。
+    _backGuard = true;
+    _backGuardTimer?.cancel();
+    _backGuardTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => _backGuard = false);
+    });
     if (_menu != null) {
       _closeMenu();
     } else if (_panel) {
@@ -1965,7 +1976,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     // 按键可能赶在集表变化后的重建之前：先归位再处理，
     // 确认/方向键都不能拿旧表下标。
     _reconcilePanel();
-    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+    if (key == LogicalKeyboardKey.escape) {
       if (down) _closePanel();
       return KeyEventResult.handled;
     }
@@ -2446,9 +2457,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     if (_settings) return _settingsKey(key, down);
     // TV返回键(模拟器Esc同口径)：全菜单显着只关菜单不退页；
     // 菜单藏着放行给PopScope退回详情。PC Esc已在_pcKey处理。
-    if (!_pc &&
-        (key == LogicalKeyboardKey.escape ||
-            key == LogicalKeyboardKey.goBack)) {
+    if (!_pc && key == LogicalKeyboardKey.escape) {
       if (!_visible) return KeyEventResult.ignored;
       if (down) _hide();
       return KeyEventResult.handled;
@@ -2514,7 +2523,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   /// （跳禁用），左右吞键防 seek；OK 在行上放行激活，焦点
   /// 丢失时吞掉不落暂停分支。Esc/返回关卡回底栏。
   KeyEventResult _settingsKey(LogicalKeyboardKey key, bool down) {
-    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+    if (key == LogicalKeyboardKey.escape) {
       if (down) _closeSettings();
       return KeyEventResult.handled;
     }
@@ -2565,7 +2574,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   KeyEventResult _menuKey(_Menu menu, LogicalKeyboardKey key, bool down) {
-    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+    if (key == LogicalKeyboardKey.escape) {
       if (down) _closeMenu();
       return KeyEventResult.handled;
     }
@@ -2748,14 +2757,31 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
             // PC 全屏时先退全屏再退页（Esc 同口径），PC不变。
             canPop:
                 _exiting ||
-                (failed ||
+                ((failed ||
                         (_menu == null &&
                             !_settings &&
                             !_panel &&
                             (_pc || !_visible))) &&
-                    !(_pc && _pcFullscreen),
+                    !(_pc && _pcFullscreen) &&
+                    !_backGuard),
             onPopInvokedWithResult: (didPop, _) {
               if (didPop) return;
+              if (_backGuard &&
+                  _menu == null &&
+                  !_panel &&
+                  !_settings &&
+                  !_visible) {
+                return;
+              }
+              if (!_pc &&
+                  _menu == null &&
+                  !_panel &&
+                  !_settings &&
+                  !_visible &&
+                  !failed) {
+                _exitPage();
+                return;
+              }
               if (_pc &&
                   _pcFullscreen &&
                   _menu == null &&

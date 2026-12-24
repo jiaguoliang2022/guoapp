@@ -130,7 +130,7 @@ Future<bool> _showDiscardConfirm(BuildContext context, String title) async {
       actions: [
         FocusRing(
           radius: 20,
-          child: TextButton(
+          child: FilledButton(
             autofocus: true,
             onPressed: () => Navigator.pop(dialog, false),
             child: Text(tr('取消')),
@@ -138,7 +138,10 @@ Future<bool> _showDiscardConfirm(BuildContext context, String title) async {
         ),
         FocusRing(
           radius: 20,
-          child: FilledButton(
+          child: TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
             onPressed: () => Navigator.pop(dialog, true),
             child: Text(tr('丢弃并离开')),
           ),

@@ -255,9 +255,7 @@ Future<String> importDroppedFiles({
           continue;
         }
         if (await file.length() > moduleArchiveMaxBytes) {
-          failures.add(
-            '$name：${tr('安装包过大，请拆成多个整包或逐个导入模块包')}',
-          );
+          failures.add('$name：${tr('安装包过大，请拆成多个整包或逐个导入模块包')}');
           continue;
         }
         modulesInstalled += await installModuleArchiveBytes(
@@ -442,12 +440,15 @@ class _DesktopDropImportState extends State<DesktopDropImport> {
           ]),
         ),
         actions: [
-          TextButton(
+          FilledButton(
             autofocus: true,
             onPressed: () => Navigator.pop(dialogContext, false),
             child: Text(tr('取消')),
           ),
-          FilledButton(
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(tr('覆盖')),
           ),
@@ -497,7 +498,9 @@ class _DesktopDropImportState extends State<DesktopDropImport> {
                           child: Text(
                             _busy
                                 ? tr('正在导入…')
-                                : tr('松开导入配置 / 爬虫 / 模块包（.json / .py / .js / .zip）'),
+                                : tr(
+                                    '松开导入配置 / 爬虫 / 模块包（.json / .py / .js / .zip）',
+                                  ),
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,

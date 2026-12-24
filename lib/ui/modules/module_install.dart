@@ -11,7 +11,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
-import '../widgets/focus_ring.dart';
+import '../widgets/confirm_dialog.dart';
 import 'module_bundle.dart';
 
 /// 安装一个模块包字节：普通包直接装；整包（bundle）逐个拆包安装。
@@ -181,14 +181,21 @@ installIndexedModules(
 
 Future<void> offerRestoredModules(
   BuildContext context,
-  LocalStore store,
-) async {
+  LocalStore store, {
+  bool force = false,
+}) async {
   // 锁定/非管理员时不消费清单：登录后进数据中心还能补装，
   // 清单已持久化，重启也不会丢。
   if (!store.hasRestoredModules || !store.profile.admin || store.locked) {
     return;
   }
-  final wanted = store.restoredModules;
+  // 313：点过取消的模块自动提示时跳过，只提示一次；
+  // 手动补装入口 force 仍可装。
+  final wanted = [
+    for (final id in store.restoredModules)
+      if (force || !store.isModuleInstallDeclined(id)) id,
+  ];
+  if (wanted.isEmpty) return;
   final epoch = store.profileEpoch;
   final repository = AppScope.of(context).repository;
   final messenger = ScaffoldMessenger.of(context);
@@ -222,9 +229,12 @@ Future<void> offerRestoredModules(
         if (!latest.containsKey(id)) id,
     ];
     // 已装好的从清单移除；未知模块保留并明确提示，不静默丢。
+    // 已取消自动提示的仍留清单，手动补装入口不丢。
     store.retainRestoredModules([
       for (final entry in entries) entry.id,
       ...unknown,
+      for (final id in store.restoredModules)
+        if (!wanted.contains(id) && !installed.contains(id)) id,
     ]);
   } catch (failure) {
     snack(
@@ -260,15 +270,19 @@ Future<void> offerRestoredModules(
       message: [
         tr('备份里有 {0} 个模块本机还没有安装，安装后按备份里的站源开关启用。', [entries.length]),
         if (unknown.isNotEmpty)
-          tr(
-            '另有 {0} 个模块不在仓库里（{1}），需要手动安装，清单会保留。',
-            [unknown.length, unknown.take(5).join('、')],
-          ),
+          tr('另有 {0} 个模块不在仓库里（{1}），需要手动安装，清单会保留。', [
+            unknown.length,
+            unknown.take(5).join('、'),
+          ]),
         tr('现在取消也不会丢，之后可在「设置 › 数据中心 › 补装备份里的模块」再装。'),
       ].join(''),
     ),
   );
   if (accepted != true) {
+    store.declineModuleInstall([
+      for (final entry in entries) entry.id,
+      ...unknown,
+    ]);
     // 取消保留清单并明确告知补装入口，不假装已处理完。
     snack(
       tr('已取消安装，{0} 个模块清单已保留，可在「设置 › 数据中心 › 补装备份里的模块」补装', [
@@ -302,6 +316,8 @@ Future<void> offerRestoredModules(
           !result.failedIds.contains(entry.id))
         entry.id,
     ...unknown,
+    for (final id in store.restoredModules)
+      if (!wanted.contains(id)) id,
   ];
   store.retainRestoredModules(remaining);
   if (context.mounted && store.profileEpoch == epoch) {
@@ -359,23 +375,11 @@ class BatchInstallDialog extends StatelessWidget {
           ],
         ),
       ),
-      actions: [
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('取消')),
-          ),
-        ),
-        FocusRing(
-          radius: 20,
-          child: FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('全部安装')),
-          ),
-        ),
-      ],
+      actions: destructiveConfirmActions(
+        context,
+        actionLabel: tr('全部安装'),
+        destructive: false,
+      ),
     );
   }
 }

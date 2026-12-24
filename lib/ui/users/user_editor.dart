@@ -118,7 +118,7 @@ class _UserEditorState extends State<UserEditor>
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(context, false),
               child: Text(tr('取消')),
@@ -126,10 +126,9 @@ class _UserEditorState extends State<UserEditor>
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
-                foregroundColor: Theme.of(context).colorScheme.onError,
+            child: TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
               ),
               onPressed: () => Navigator.pop(context, true),
               child: Text(tr('删除')),

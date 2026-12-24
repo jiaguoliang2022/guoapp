@@ -450,7 +450,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(context, false),
               child: Text(tr('取消')),
@@ -458,11 +458,8 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.error,
-                foregroundColor: colors.onError,
-              ),
+            child: TextButton(
+              style: TextButton.styleFrom(foregroundColor: colors.error),
               onPressed: () => Navigator.pop(context, true),
               child: Text(tr('取消追剧')),
             ),

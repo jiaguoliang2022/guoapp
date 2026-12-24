@@ -250,7 +250,7 @@ class _ScanPushPageState extends State<ScanPushPage> {
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(context, false),
               child: Text(tr('取消')),
@@ -258,7 +258,10 @@ class _ScanPushPageState extends State<ScanPushPage> {
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
               onPressed: () => Navigator.pop(context, true),
               child: Text(action),
             ),
@@ -282,7 +285,8 @@ class _ScanPushPageState extends State<ScanPushPage> {
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
+              autofocus: true,
               onPressed: () => Navigator.pop(context),
               child: Text(tr('取消')),
             ),
@@ -297,8 +301,7 @@ class _ScanPushPageState extends State<ScanPushPage> {
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
-              autofocus: true,
+            child: TextButton(
               onPressed: () => Navigator.pop(context, RecordImportMode.merge),
               child: Text(tr('合并同步')),
             ),

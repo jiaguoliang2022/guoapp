@@ -1435,7 +1435,7 @@ class _ModulesPageState extends State<ModulesPage>
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(dialogContext, false),
               child: Text(tr('取消')),
@@ -1443,7 +1443,10 @@ class _ModulesPageState extends State<ModulesPage>
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(tr('卸载')),
             ),
@@ -1497,7 +1500,7 @@ class _ModulesPageState extends State<ModulesPage>
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(dialogContext, false),
               child: Text(tr('取消')),
@@ -1505,7 +1508,10 @@ class _ModulesPageState extends State<ModulesPage>
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(tr('全部卸载')),
             ),
@@ -2026,7 +2032,7 @@ class _ModulesPageState extends State<ModulesPage>
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(dialog, false),
               child: Text(tr('取消')),
@@ -2034,7 +2040,10 @@ class _ModulesPageState extends State<ModulesPage>
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
               onPressed: () => Navigator.pop(dialog, true),
               child: Text(tr('删除')),
             ),
@@ -2135,7 +2144,7 @@ class _ModulesPageState extends State<ModulesPage>
         actions: [
           FocusRing(
             radius: 20,
-            child: TextButton(
+            child: FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(dialog, false),
               child: Text(tr('取消')),
@@ -2143,7 +2152,10 @@ class _ModulesPageState extends State<ModulesPage>
           ),
           FocusRing(
             radius: 20,
-            child: FilledButton(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
               onPressed: () => Navigator.pop(dialog, true),
               child: Text(tr('安装')),
             ),
@@ -3001,7 +3013,7 @@ class _ModuleDialog extends StatelessWidget {
       if (install) ...[
         FocusRing(
           radius: 20,
-          child: TextButton(
+          child: FilledButton(
             autofocus: true,
             onPressed: () => Navigator.pop(context, false),
             child: Text(tr('取消')),
@@ -3009,7 +3021,10 @@ class _ModuleDialog extends StatelessWidget {
         ),
         FocusRing(
           radius: 20,
-          child: FilledButton(
+          child: TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
             onPressed: () => Navigator.pop(context, true),
             child: Text(module.installed ? tr('更新') : tr('安装')),
           ),
@@ -3416,6 +3431,7 @@ class _CompareDialogState extends State<_CompareDialog> {
           child: Text(tr('下载选中（{0}）', [downloadCount])),
         ),
         BusyButton(
+          filled: false,
           busy: installCount == 0,
           onPressed: () => Navigator.pop(
             context,

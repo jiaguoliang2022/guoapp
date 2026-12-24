@@ -104,12 +104,15 @@ class _StorageViewState extends State<StorageView> {
           ),
         ),
         actions: [
-          TextButton(
+          FilledButton(
+            autofocus: true,
             onPressed: () => Navigator.pop(context, false),
             child: Text(tr('取消')),
           ),
-          FilledButton(
-            autofocus: true,
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
             onPressed: () => Navigator.pop(context, true),
             child: Text(tr('迁移')),
           ),

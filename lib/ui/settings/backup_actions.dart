@@ -347,7 +347,7 @@ Future<bool?> _confirm(
     actions: [
       FocusRing(
         radius: 20,
-        child: TextButton(
+        child: FilledButton(
           autofocus: true,
           onPressed: () => Navigator.pop(context, false),
           child: Text(tr('取消')),
@@ -355,7 +355,10 @@ Future<bool?> _confirm(
       ),
       FocusRing(
         radius: 20,
-        child: FilledButton(
+        child: TextButton(
+          style: TextButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error,
+          ),
           onPressed: () => Navigator.pop(context, true),
           child: Text(action),
         ),

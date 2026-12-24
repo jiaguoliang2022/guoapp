@@ -20,6 +20,7 @@ import '../../remote/scan_push_page.dart';
 import '../app_scope.dart';
 import '../modules/module_install.dart';
 import '../settings/settings_rows.dart';
+import '../widgets/confirm_dialog.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
@@ -612,17 +613,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
                 ])
               : tr('文件 {0} 会被删除，对应站点随之消失。', [site.relativePath]),
         ),
-        actions: [
-          TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(tr('删除')),
-          ),
-        ],
+        actions: destructiveConfirmActions(
+          dialogContext,
+          actionLabel: tr('删除'),
+        ),
       ),
     );
     if (accepted != true || !mounted) return;
@@ -759,17 +753,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
               existing.join(tr('、')),
             ]),
           ),
-          actions: [
-            TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(tr('取消')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(tr('覆盖')),
-            ),
-          ],
+          actions: destructiveConfirmActions(
+            dialogContext,
+            actionLabel: tr('覆盖'),
+          ),
         ),
       );
       if (accepted != true || !mounted) return;
@@ -903,17 +890,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
         content: Text(
           tr('当前接口和它的 {0} 个站点都会消失，追剧、观看记录和已下载视频保留。', [sites.length]),
         ),
-        actions: [
-          TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(tr('清除')),
-          ),
-        ],
+        actions: destructiveConfirmActions(
+          dialogContext,
+          actionLabel: tr('清除'),
+        ),
       ),
     );
     if (accepted != true || !mounted) return;

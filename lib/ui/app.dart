@@ -1037,7 +1037,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                       actions: [
                         FocusRing(
                           radius: 20,
-                          child: TextButton(
+                          child: FilledButton(
                             autofocus: true,
                             onPressed: () => Navigator.pop(context, false),
                             child: Text(tr('拒绝')),
@@ -1045,7 +1045,12 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                         ),
                         FocusRing(
                           radius: 20,
-                          child: FilledButton(
+                          child: TextButton(
+                            style: TextButton.styleFrom(
+                              foregroundColor: Theme.of(
+                                context,
+                              ).colorScheme.error,
+                            ),
                             onPressed: () => Navigator.pop(context, true),
                             child: Text(tr('允许并记住')),
                           ),
