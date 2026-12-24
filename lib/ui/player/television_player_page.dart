@@ -479,6 +479,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     FocusManager.instance.removeListener(_onFocusLost);
     unawaited(_playing?.cancel());
     _hideTimer?.cancel();
+    _backGuardTimer?.cancel();
     _seekCommit?.cancel();
     _seekDisplay?.cancel();
     _seekTarget.dispose();
