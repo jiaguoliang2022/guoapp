@@ -634,6 +634,7 @@ void main() {
     expect(find.text('3'), findsNothing, reason: 'BACK 先关面板不退页');
     expect(find.text('选集'), findsOneWidget, reason: '关面板后控制条仍在');
     // 本用例播放页是根路由；312判据是BACK先藏全菜单。
+    await tester.pump(const Duration(milliseconds: 800));
     await navigator.maybePop();
     await _settle(tester);
     expect(
@@ -691,6 +692,7 @@ void main() {
     expect(find.byType(TelevisionPlayerPage), findsOneWidget, reason: '关面板不退页');
     // 无浮层、全菜单显着：BACK 只关菜单不退页。
     expect(find.text('选集'), findsOneWidget, reason: '控制条仍显着');
+    await tester.pump(const Duration(milliseconds: 800));
     await tester.binding.handlePopRoute();
     await _settle(tester);
     expect(
@@ -699,7 +701,8 @@ void main() {
       reason: 'BACK 只关菜单',
     );
     expect(find.byType(TelevisionPlayerPage), findsOneWidget, reason: '关菜单不退页');
-    // 菜单藏着再 BACK：退页。
+    // 菜单藏着再 BACK：退页(313防双触发窗700ms后)。
+    await tester.pump(const Duration(milliseconds: 800));
     await tester.binding.handlePopRoute();
     // 退页转场动画走完页面才卸载，多泵几帧。
     for (var i = 0; i < 20; i++) {
