@@ -59,6 +59,22 @@ class AppUpdater {
     return await _channel.invokeMethod<bool>('canInstall') ?? false;
   }
 
+  /// data 分区剩余/总字节（316 空间预检）；非安卓或读不到
+  /// 返回 null，不挡更新。
+  static Future<({int available, int total})?> storageInfo() async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    try {
+      final result = await _channel.invokeMethod<Object?>('storageInfo');
+      if (result is Map) {
+        return (
+          available: (result['availableBytes'] as num?)?.toInt() ?? 0,
+          total: (result['totalBytes'] as num?)?.toInt() ?? 0,
+        );
+      }
+    } catch (_) {}
+    return null;
+  }
+
   static Future<void> openInstallPermission() =>
       _channel.invokeMethod<void>('openInstallPermission');
 

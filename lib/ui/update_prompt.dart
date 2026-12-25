@@ -572,6 +572,51 @@ Future<bool> _ensureInstallPermission(BuildContext context) async {
 Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
   if (!await _ensureInstallPermission(context)) return;
   if (!context.mounted) return;
+  // 316 空间预检（主因：盒子 data 分区满，下载完安装器
+  // 因空间不足静默退出、旧代码假报已打开）：下载前先查
+  // 剩余，包+会话副本+解压约需 3 倍包大小，不足不白
+  // 下载，明示剩余/还需腾多少+清理引导，用户可坚持尝试。
+  if (Platform.isAndroid && update.size > 0) {
+    final storage = await AppUpdater.storageInfo();
+    if (storage != null && storage.available < update.size * 3) {
+      if (!context.mounted) return;
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(tr('存储空间可能不足')),
+          content: Text(
+            tr(
+              '这台设备剩余空间 {0} MB，下载并安装新版本约需 {1} MB，还需腾出约 {2} MB，否则下载完也装不上。\n\n先清理：删掉下载目录里的旧安装包和视频、清应用缓存，再回来更新。',
+              [
+                storage.available ~/ 1024 ~/ 1024,
+                update.size * 3 ~/ 1024 ~/ 1024,
+                (update.size * 3 - storage.available) ~/ 1024 ~/ 1024,
+              ],
+            ),
+          ),
+          actions: [
+            FocusRing(
+              radius: 20,
+              child: TextButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: Text(tr('仍要尝试')),
+              ),
+            ),
+            FocusRing(
+              radius: 20,
+              child: FilledButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(dialog, false),
+                child: Text(tr('先去清理')),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true) return;
+    }
+  }
+  if (!context.mounted) return;
   final progress = UpdateProgress();
   final navigator = Navigator.of(context, rootNavigator: true);
   // 下载弹窗只关一次：安装阶段抛错时 catch 再 pop 会误退
@@ -849,6 +894,11 @@ class _InstallWaitDialogState extends State<_InstallWaitDialog> {
                 Text(tr('原因：{0}', [_failure])),
                 const SizedBox(height: 8),
                 Text(tr('安装包已经下载好，不用重下。点「重试安装」再试，或按「手动安装」指引装。')),
+                if (_failure.contains('空间') ||
+                    _failure.toLowerCase().contains('storage')) ...[
+                  const SizedBox(height: 8),
+                  Text(tr('清理办法：删掉下载目录里的旧安装包和视频、清应用缓存，腾出空间后点「重试安装」。')),
+                ],
               ],
               if (_manual) ...[
                 const SizedBox(height: 16),

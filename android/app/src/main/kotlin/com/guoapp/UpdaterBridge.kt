@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
@@ -50,6 +51,21 @@ class UpdaterBridge(
                 "restart" -> {
                     activity.restartFromUpdater()
                     result.success(true)
+                }
+                "storageInfo" -> {
+                    // 316 空间预检：data 分区剩余/总量，Dart 下载前
+                    // 判定够不够（包+会话副本+解压），不足不白下载。
+                    try {
+                        val stat = StatFs(Environment.getDataDirectory().path)
+                        result.success(
+                            mapOf(
+                                "availableBytes" to stat.availableBytes,
+                                "totalBytes" to stat.totalBytes,
+                            ),
+                        )
+                    } catch (error: Exception) {
+                        result.error("storage_failed", error.message ?: "读不到存储空间", null)
+                    }
                 }
                 "canInstall" -> {
                     val allowed = Build.VERSION.SDK_INT < 26 ||
@@ -118,7 +134,26 @@ class UpdaterBridge(
         // 拉不起时用户能在文件管理器里手动点装，路径明示在
         // 失败弹窗里，不再埋私有 cache 无路可走。落副本失败
         // 不挡安装主路。
-        val publicPath = copyToPublicUpdates(file)
+        // 空间紧张时不落公共副本占地（316 主因就是 data 满）：
+        // 剩余不足包大小 3 倍跳过副本，session 优先保安装。
+        val available = try {
+            StatFs(Environment.getDataDirectory().path).availableBytes
+        } catch (_: Exception) {
+            Long.MAX_VALUE
+        }
+        if (available < file.length() * 2) {
+            result.error(
+                "insufficient_storage",
+                "存储空间不足：剩余 ${available / 1024 / 1024} MB，安装至少还需腾 ${(file.length() * 2 - available) / 1024 / 1024} MB。先清理下载文件/旧安装包/应用缓存再重试",
+                "",
+            )
+            return
+        }
+        val publicPath = if (available >= file.length() * 3) {
+            copyToPublicUpdates(file)
+        } else {
+            ""
+        }
         // 316 主路：PackageInstaller session。系统自己出确认
         // 界面，不靠 FileProvider URI 授权穿 resolver——VIDAA
         // 等厂商安装器不在 310 写死授权名单、安卓 11+ 包可见

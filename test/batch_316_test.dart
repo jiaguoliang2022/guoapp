@@ -58,5 +58,16 @@ void main() {
     expect(updater, contains('onInstallStatus'));
     expect(updater, contains("'installStatus'"));
     expect(updater, contains('lastPublicPackagePath'));
+    // 空间预检（主因 data 满）：下载前查剩余、不足明示
+    // 还需腾多少+清理引导，Kotlin 安装前二次拦截。
+    expect(updater, contains('storageInfo'));
+    expect(prompt, contains('存储空间可能不足'));
+    expect(prompt, contains('还需腾出约'));
+    expect(prompt, contains('先去清理'));
+    final kotlin = File(
+      'android/app/src/main/kotlin/com/guoapp/UpdaterBridge.kt',
+    ).readAsStringSync();
+    expect(kotlin, contains('insufficient_storage'));
+    expect(kotlin, contains('StatFs'));
   });
 }
