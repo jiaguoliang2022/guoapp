@@ -1034,3 +1034,33 @@ func TestCatvodType4HeaderAndConfigFlagsPlay(t *testing.T) {
 		t.Fatalf("文本 header 未透传：%+v", host.requests[0].Header)
 	}
 }
+
+// api_site 采集站配置格式：转 type1、paichu 排除分类进 ext、
+// 同 api 去重、AV- 标限制级。此前不识别整份导入失败。
+func TestCatvodApiSiteConfig(t *testing.T) {
+	raw := `{"ss":1,"api_site":[
+		{"name":"TV-演示资源","api":"https://demo.example.invalid/api.php/provide/vod","detail":"https://demo.example.invalid","bz":"1","paichu":"1,2,3"},
+		{"name":"TV-演示资源","api":"https://demo.example.invalid/api.php/provide/vod/","detail":"","bz":"0","paichu":""},
+		{"name":"AV-演示","api":"https://av.example.invalid/api.php/provide/vod","detail":"","bz":"0","paichu":""}
+	]}`
+	var config catvodConfig
+	if err := json.Unmarshal([]byte(raw), &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Sites) != 2 {
+		t.Fatalf("sites = %d, want 2 after dedupe: %+v", len(config.Sites), config.Sites)
+	}
+	first := config.Sites[0]
+	if first.Type != 1 || !first.typeSet || first.Adult {
+		t.Fatalf("first site = %+v", first)
+	}
+	if !strings.Contains(string(first.Ext), `"excludeCategories":["1","2","3"]`) {
+		t.Fatalf("paichu ext = %s", first.Ext)
+	}
+	if !config.Sites[1].Adult {
+		t.Fatalf("AV site not marked adult: %+v", config.Sites[1])
+	}
+	if first.Key == config.Sites[1].Key || first.Key == "" {
+		t.Fatalf("keys collide: %q %q", first.Key, config.Sites[1].Key)
+	}
+}

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../theme/app_skin.dart';
@@ -92,11 +93,23 @@ class StatusView extends StatelessWidget {
             ),
             if (message case final message?) ...[
               const SizedBox(height: 8),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+              // 错误全文长按复制：方便发给维护者定位，不靠截图截断猜。
+              // GestureDetector 不进焦点遍历，TV 六键落点不受影响。
+              GestureDetector(
+                onLongPress: () async {
+                  await Clipboard.setData(ClipboardData(text: message));
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(tr('已复制错误信息'))),
+                    );
+                  }
+                },
+                child: Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             ],

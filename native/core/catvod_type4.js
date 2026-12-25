@@ -101,6 +101,21 @@ export default class Type4Spider extends Spider {
       }
     }
     this.ext = t4Obj(ext) ? ext : {};
+    // api_site 的 paichu 排除分类：ext.excludeCategories（数组或
+    // 逗号串），homeContent 过滤掉这些分类 id。
+    const rawExclude = this.ext.excludeCategories || this.ext.exclude ||
+      this.ext.paichu;
+    this.excludeCategories = new Set(
+      (Array.isArray(rawExclude) ? rawExclude
+        : t4Str(rawExclude).split(","))
+        .map((item) => t4Str(item).trim()).filter(Boolean));
+    // ext 只有糖果内部键（排除分类/详情主页）时不透传给接口，
+    // 采集接口不认这种 ext，透传只添乱。
+    if (t4Obj(rawExt) && Object.keys(rawExt).every((key) =>
+        ["excludeCategories", "exclude", "paichu", "detailUrl"]
+          .includes(key))) {
+      this.extText = "";
+    }
     if (!this.playUrl) {
       this.playUrl = t4Str(this.ext.playUrl || this.ext.play_url).trim();
     }
@@ -689,7 +704,8 @@ export default class Type4Spider extends Spider {
     const primary = await this.fetchHome();
     if (primary.filters) this.serverFilters = primary.filters;
 
-    let classes = this.normalizeClasses(primary.class);
+    let classes = this.normalizeClasses(primary.class)
+      .filter((item) => !this.excludeCategories.has(item.type_id));
     const list = this.normalizeList(primary, 1).list;
     if (classes.length === 0) {
       // class 缺失降级：从首页列表的 type_id/type_name 归纳；
@@ -712,6 +728,11 @@ export default class Type4Spider extends Spider {
     }
     if (classes.length === 0) {
       classes = this.normalizeClasses([{type_id: "0", type_name: "全部"}]);
+    }
+    if (this.excludeCategories.size > 0 && classes.length > 1) {
+      const kept = classes.filter(
+        (item) => !this.excludeCategories.has(item.type_id));
+      if (kept.length > 0) classes = kept;
     }
     if (this.categories.length > 0) {
       // categories 只排序不删：配置列出的分类按配置顺序排前，

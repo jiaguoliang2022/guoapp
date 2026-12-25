@@ -184,6 +184,7 @@ const englishTexts = <String, String>{
   '崩溃记录': 'Crash records',
   '暂无崩溃记录': 'No crash records yet',
   '日志已复制': 'Log copied',
+  '已复制错误信息': 'Error message copied',
   '导出日志（复制）': 'Export log (copy)',
   '版本、平台、日志导出、播放诊断、引擎状态与崩溃记录':
       'Version, platform, log export, playback diagnostics, engine status and crashes',

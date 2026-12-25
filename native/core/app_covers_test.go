@@ -581,3 +581,16 @@ func TestBestCoverKeyPrefixRecencyBeatsHEIC(t *testing.T) {
 		t.Fatalf("同龄应偏好已知非 HEIC: %s", got)
 	}
 }
+
+// 海报 @后缀头解析保留：311 只剥后缀丢头值，防盗链图必挂。
+func TestParseCoverSuffixHeaders(t *testing.T) {
+	headers := parseCoverSuffixHeaders(
+		"https://img.example.invalid/a.jpg@Referer=https://site.example.invalid/@User-Agent=DemoUA@Cookie=a=b")
+	if headers["Referer"] != "https://site.example.invalid/" ||
+		headers["User-Agent"] != "DemoUA" || headers["Cookie"] != "a=b" {
+		t.Fatalf("headers = %+v", headers)
+	}
+	if got := parseCoverSuffixHeaders("https://img.example.invalid/a@2x.jpg"); got != nil {
+		t.Fatalf("plain cover headers = %+v", got)
+	}
+}

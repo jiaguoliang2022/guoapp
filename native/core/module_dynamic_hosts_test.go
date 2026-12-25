@@ -570,9 +570,25 @@ func TestPublicNetworkOnlyBlocksPrivateDialAndAllowsConfiguredProxy(t *testing.T
 		t.Fatal("private IP target was allowed through proxy")
 	}
 
+	// type4 接口常在公网 IP+非标准端口上：开代理时公网 IP 字面量
+	// 必须放行（旧代码按动态域名规则一律拒绝 IP，整站全灭）。
+	publicIPReq, err := http.NewRequestWithContext(withPublicNetworkOnly(context.Background()), http.MethodGet, "http://8.8.8.8:18081/t4/demo?ac=list&pg=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = proxiedClient.Do(publicIPReq)
+	if err != nil {
+		t.Fatalf("proxied public IP literal failed: %v", err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(body) != "via-proxy" {
+		t.Fatalf("proxied public IP response = %q", string(body))
+	}
+
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(proxiedHosts, []string{"alpha.demo-site.xyz"}) {
+	if !slices.Equal(proxiedHosts, []string{"alpha.demo-site.xyz", "8.8.8.8:18081"}) {
 		t.Fatalf("proxied hosts = %v", proxiedHosts)
 	}
 }

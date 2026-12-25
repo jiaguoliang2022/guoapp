@@ -176,7 +176,7 @@ func (transport *huangguoBrowserTransport) RoundTrip(request *http.Request) (*ht
 		return transport.base.RoundTrip(request)
 	}
 	if requiresPublicNetworkOnly(request.Context()) {
-		if _, hostErr := normalizeDynamicHost(request.URL.Hostname()); hostErr != nil {
+		if hostErr := validatePublicNetworkTargetHost(request.URL.Hostname()); hostErr != nil {
 			return nil, hostErr
 		}
 	}

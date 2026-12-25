@@ -653,6 +653,7 @@ func ValidNativeCoverURL(address *url.URL) bool {
 }
 
 func (cache *nativeCoverCache) loadAddress(ctx context.Context, drama LibraryDrama, force bool) (string, string, error) {
+	drama.coverHeaders = parseCoverSuffixHeaders(drama.Cover)
 	drama.Cover = cache.downloader.repairCover(drama)
 	address, err := url.Parse(drama.Cover)
 	if err != nil || !ValidNativeCoverURL(address) {
@@ -827,7 +828,7 @@ func (cache *nativeCoverCache) fetch(key, source string, drama LibraryDrama, ref
 		// defer 释放：download panic 时槽位不还，8 次后封面全堵死。
 		func() {
 			defer func() { <-cache.slots }()
-			data, err = cache.download(ctx, source, drama.Cover, referer)
+			data, err = cache.download(ctx, source, drama.Cover, referer, drama.coverHeaders)
 		}()
 	case <-ctx.Done():
 		err = ctx.Err()
@@ -883,11 +884,15 @@ func (cache *nativeCoverCache) fetch(key, source string, drama LibraryDrama, ref
 	}
 }
 
-func (cache *nativeCoverCache) download(ctx context.Context, source, address, referer string) ([]byte, error) {
+func (cache *nativeCoverCache) download(ctx context.Context, source, address, referer string, suffixHeaders map[string]string) ([]byte, error) {
 	// 311 Referer 三级重试：站源 Referer → 图片源站 → 无 Referer，
 	// 防盗链站常只认其中一种；成功即停。
 	tiers := []string{}
-	if strings.HasPrefix(referer, "http://") || strings.HasPrefix(referer, "https://") {
+	// @后缀 Referer 是站源明确给的防盗链头，最优先。
+	if suffix := suffixHeaders["Referer"]; strings.HasPrefix(suffix, "http://") || strings.HasPrefix(suffix, "https://") {
+		tiers = append(tiers, suffix)
+	}
+	if (strings.HasPrefix(referer, "http://") || strings.HasPrefix(referer, "https://")) && referer != suffixHeaders["Referer"] {
 		tiers = append(tiers, referer)
 	}
 	if parsed, err := url.Parse(address); err == nil && parsed.Host != "" {
@@ -899,7 +904,7 @@ func (cache *nativeCoverCache) download(ctx context.Context, source, address, re
 	tiers = append(tiers, "")
 	var lastErr error
 	for _, tier := range tiers {
-		data, err := cache.downloadWithReferer(ctx, source, address, tier)
+		data, err := cache.downloadWithReferer(ctx, source, address, tier, suffixHeaders)
 		if err == nil {
 			return data, nil
 		}
@@ -911,12 +916,17 @@ func (cache *nativeCoverCache) download(ctx context.Context, source, address, re
 	return nil, lastErr
 }
 
-func (cache *nativeCoverCache) downloadWithReferer(ctx context.Context, source, address, referer string) ([]byte, error) {
+func (cache *nativeCoverCache) downloadWithReferer(ctx context.Context, source, address, referer string, suffixHeaders map[string]string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(context.WithValue(ctx, nativeCoverNetworkKey{}, true), http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("User-Agent", UserAgent)
+	for _, key := range []string{"User-Agent", "Cookie", "Origin"} {
+		if value := suffixHeaders[key]; value != "" {
+			request.Header.Set(key, value)
+		}
+	}
 	if referer != "" {
 		request.Header.Set("Referer", referer)
 	}
@@ -1288,6 +1298,7 @@ func (cache *nativeCoverCache) clearMemory() {
 }
 
 func (cache *nativeCoverCache) loadAddressMemory(ctx context.Context, drama LibraryDrama, force bool) ([]byte, error) {
+	drama.coverHeaders = parseCoverSuffixHeaders(drama.Cover)
 	drama.Cover = cache.downloader.repairCover(drama)
 	address, err := url.Parse(drama.Cover)
 	if err != nil || !ValidNativeCoverURL(address) {
@@ -1370,7 +1381,7 @@ func (cache *nativeCoverCache) fetchMemory(key, source string, drama LibraryDram
 		// defer 释放：download panic 时槽位不还，8 次后封面全堵死。
 		func() {
 			defer func() { <-cache.slots }()
-			data, err = cache.download(ctx, source, drama.Cover, referer)
+			data, err = cache.download(ctx, source, drama.Cover, referer, drama.coverHeaders)
 		}()
 	case <-ctx.Done():
 		err = ctx.Err()

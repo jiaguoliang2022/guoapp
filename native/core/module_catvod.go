@@ -800,7 +800,8 @@ func (config *catvodConfig) UnmarshalJSON(raw []byte) error {
 			// 无 sites 不等于无站点：idj 订阅（plugins/cms）、
 			// 多仓（urls）、只有直播、单个插件包都在这里
 			// 合成站点或明确标注，不再静默吞掉。
-			config.Sites = synthesizeSubscriptionSites(fields)
+			config.Sites = append(synthesizeSubscriptionSites(fields),
+				decodeApiSiteSites(fields)...)
 			config.applyConfigFlags()
 			return nil
 		}
@@ -809,6 +810,19 @@ func (config *catvodConfig) UnmarshalJSON(raw []byte) error {
 		// 在追加完成后统一附着，合成站同样带上。
 		defer func() {
 			config.Sites = append(config.Sites, synthesizeSubscriptionSitesMode(fields, false)...)
+			// api_site 与 sites 混合时同 api 只留 sites 的（字段更全）；
+			// sites 内部同 api 不同 ext 的站不去重，照旧保留。
+			existing := map[string]bool{}
+			for _, site := range config.Sites {
+				existing[strings.ToLower(strings.TrimSuffix(
+					strings.TrimSpace(site.API), "/"))] = true
+			}
+			for _, site := range decodeApiSiteSites(fields) {
+				if !existing[strings.ToLower(strings.TrimSuffix(
+					strings.TrimSpace(site.API), "/"))] {
+					config.Sites = append(config.Sites, site)
+				}
+			}
 			config.applyConfigFlags()
 		}()
 		if json.Unmarshal(sitesRaw, &items) != nil &&
@@ -851,6 +865,98 @@ func decodeCatvodSite(raw json.RawMessage, fallbackKey string) catvodSite {
 		site.Key = site.Name
 	}
 	return site
+}
+
+// decodeApiSiteSites 认 api_site 配置格式（采集站列表，社区
+// 常见）：{ss, api_site:[{name,api,detail,bz,paichu}]}。此前
+// 不识别，导入报「配置里没有 sites 站点列表」整份失败。
+// 转换：api 多为 MacCMS provide/vod 采集接口，按 type1 站；
+// paichu 为排除分类 id 列表，经 ext.excludeCategories 交
+// 适配器过滤分类；detail 为站点主页（详情兜底地址）存
+// ext.detailUrl；bz 语义不明（疑备注/开关）不臆测、忽略。
+// 同 api 重复站去重（列表里常见整段重复）；key 带 api 哈希
+// 防同名不同 api 撞模块标识；AV- 前缀标限制级默认不预选。
+func decodeApiSiteSites(fields flexFields) []catvodSite {
+	raw, ok := fields.get("api_site", "apiSite", "api_sites")
+	if !ok {
+		return nil
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return nil
+	}
+	var sites []catvodSite
+	for _, item := range items {
+		entry, err := decodeFlexFields(item)
+		if err != nil {
+			continue
+		}
+		name := strings.TrimSpace(entry.string("name", "title"))
+		api := strings.TrimSpace(entry.string("api", "url"))
+		if api == "" {
+			continue
+		}
+		if name == "" {
+			name = api
+		}
+		ext := map[string]any{}
+		if paichu := strings.TrimSpace(entry.string(
+			"paichu", "exclude", "excludeCategories")); paichu != "" {
+			var excluded []string
+			for _, part := range strings.Split(paichu, ",") {
+				if part = strings.TrimSpace(part); part != "" {
+					excluded = append(excluded, part)
+				}
+			}
+			if len(excluded) > 0 {
+				ext["excludeCategories"] = excluded
+			}
+		}
+		if detail := strings.TrimSpace(entry.string("detail")); detail != "" {
+			ext["detailUrl"] = detail
+		}
+		var extRaw json.RawMessage
+		if len(ext) > 0 {
+			extRaw, _ = json.Marshal(ext)
+		}
+		sum := sha256.Sum256([]byte(api))
+		one := 1
+		sites = append(sites, catvodSite{
+			Key:         name + "-" + hex.EncodeToString(sum[:4]),
+			Name:        name,
+			Type:        1,
+			typeSet:     true,
+			API:         api,
+			Ext:         extRaw,
+			Searchable:  &one,
+			QuickSearch: &one,
+			Filterable:  &one,
+			Adult: strings.HasPrefix(strings.ToUpper(name), "AV-") ||
+				strings.HasPrefix(strings.ToUpper(name), "AV｜") ||
+				strings.HasPrefix(strings.ToUpper(name), "AV|"),
+		})
+	}
+	return dedupeCatvodSitesByAPI(sites)
+}
+
+// dedupeCatvodSitesByAPI 同 api（忽略尾斜杠/大小写）只留首个：
+// api_site 列表常整段重复，混合配置也可能与 sites 重站。
+// 无 api 的占位条目不参与去重。
+func dedupeCatvodSitesByAPI(sites []catvodSite) []catvodSite {
+	seen := map[string]bool{}
+	out := sites[:0]
+	for _, site := range sites {
+		api := strings.ToLower(strings.TrimSuffix(
+			strings.TrimSpace(site.API), "/"))
+		if api != "" {
+			if seen[api] {
+				continue
+			}
+			seen[api] = true
+		}
+		out = append(out, site)
+	}
+	return out
 }
 
 // UnmarshalJSON 容忍社区配置的字段写法变体：数字写成字符串

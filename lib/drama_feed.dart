@@ -166,5 +166,14 @@ String _friendlyError(String raw) {
   if (lower.contains('context deadline exceeded')) {
     return '站源响应超时，请重试';
   }
+  // Go 网络错误形如「站名连接失败： Get "http://…?[redacted]": 原因」，
+  // 长 URL 把关键原因挤到截断之外。去掉 Get "URL": 前缀，
+  // 只留站名与原因，原因一眼可见。
+  final match = RegExp(r'^(.*?)[:：]\s*(?:Get|Post|Head)\s+"[^"]*":\s*(.+)$',
+          dotAll: true)
+      .firstMatch(raw.trim());
+  if (match != null) {
+    return '${match.group(1)}：${match.group(2)!.trim()}';
+  }
   return raw;
 }

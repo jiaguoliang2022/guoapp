@@ -943,6 +943,23 @@ func stripSensitiveCrossHostHeaders(next *http.Request, via []*http.Request) {
 	}
 }
 
+// validatePublicNetworkTargetHost 校验公网守卫下的请求目标主机：
+// 域名走动态域名规则（公网后缀等）；IP 字面量走公网地址判定——
+// type4 接口常把 api 放在公网 IP+非标准端口上，旧代码一律按
+// 动态域名拒绝 IP，开代理时这类站全灭（「动态域名不能使用
+// IP 地址」）。私网/环回/保留 IP 仍拒绝，防经代理绕 SSRF。
+func validatePublicNetworkTargetHost(hostname string) error {
+	host := strings.TrimSpace(hostname)
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if err := validatePublicAddr(addr); err != nil {
+			return fmt.Errorf("拒绝连接%w", err)
+		}
+		return nil
+	}
+	_, err := normalizeDynamicHost(host)
+	return err
+}
+
 func wrapPublicSafeProxy(proxy func(*http.Request) (*url.URL, error)) func(*http.Request) (*url.URL, error) {
 	if proxy == nil {
 		return nil
@@ -953,7 +970,7 @@ func wrapPublicSafeProxy(proxy func(*http.Request) (*url.URL, error)) func(*http
 			return nil, err
 		}
 		if guard := publicNetworkState(request.Context()); guard != nil && proxyURL != nil {
-			if _, hostErr := normalizeDynamicHost(request.URL.Hostname()); hostErr != nil {
+			if hostErr := validatePublicNetworkTargetHost(request.URL.Hostname()); hostErr != nil {
 				return nil, hostErr
 			}
 			guard.allowProxy(proxyDialAddress(proxyURL))

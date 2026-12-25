@@ -294,6 +294,40 @@ func (d *Downloader) GetHuangguoChapters(ctx context.Context, source, sourceID s
 	return drama.DisplayTitle(), chapters, err
 }
 
+// parseCoverSuffixHeaders 解析海报地址 TVBox @后缀头：
+// url@Referer=..@User-Agent=..@Cookie=..@Origin=..
+// 311 只剥后缀丢弃头值，防盗链图（py/模块站常见）必挂；
+// 现在解析保留，下载时 Referer 优先、其余头一并带上。
+func parseCoverSuffixHeaders(cover string) map[string]string {
+	keys := []string{"Referer", "User-Agent", "Cookie", "Origin"}
+	first := -1
+	for _, key := range keys {
+		if at := strings.Index(cover, "@"+key+"="); at > 0 &&
+			(first < 0 || at < first) {
+			first = at
+		}
+	}
+	if first < 0 {
+		return nil
+	}
+	headers := map[string]string{}
+	for _, part := range strings.Split(cover[first+1:], "@") {
+		name, value, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		for _, key := range keys {
+			if strings.EqualFold(name, key) && strings.TrimSpace(value) != "" {
+				headers[key] = strings.TrimSpace(value)
+			}
+		}
+	}
+	if len(headers) == 0 {
+		return nil
+	}
+	return headers
+}
+
 // normalizeCoverAddress 311 海报归一化：拆 TVBox @后缀
 // （url@Referer=..@User-Agent=..）、协议相对补 https、
 // 相对地址按站源基址补全。无基址的相对地址原样返回判无效。

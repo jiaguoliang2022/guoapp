@@ -74,6 +74,9 @@ type LibraryDrama struct {
 	ReleaseStatus  string   `json:"releaseStatus,omitempty"`
 	Badge          string   `json:"badge,omitempty"`
 	Remark         string   `json:"remark,omitempty"`
+	// coverHeaders 海报地址 @后缀头（url@Referer=..@User-Agent=..），
+	// 归一化剥后缀前解析保留，下载时带上；不序列化。
+	coverHeaders map[string]string `json:"-"`
 }
 
 type nativeInput struct {
