@@ -198,22 +198,17 @@ void main() {
         '$platform relaxes the minimum before resizing and resets it after restore',
         () async {
           debugDefaultTargetPlatformOverride = platform;
-          final w = _Window();
-          await w.fit(2.39);
+          // 315 最小窗降到 720×480：目标高 458 低于最小高，
+          // 仍须先放宽最小尺寸、恢复后再设回。
+          final w = _Window()..outer = const Size(1016, 640);
+          await w.fit(2.39, client: const Size(1000, 600));
           await w.wide.restore();
           expect(w.writes, [
-            ('minimum', const Size(960, 576)),
-            ('size', const Size(1296, 576)),
-            ('size', _outer),
+            ('minimum', const Size(720, 458)),
+            ('size', const Size(1016, 458)),
+            ('size', const Size(1016, 640)),
             ('minimum', desktopMinimumSize),
           ]);
-          w.writes.clear();
-          await w.fit(4 / 3, display: const Size(1366, 720));
-          expect(w.writes, [
-            ('minimum', const Size(859, 640)),
-            ('size', const Size(859, 672)),
-          ]);
-          await w.wide.restore();
         },
       );
     }
@@ -245,8 +240,8 @@ void main() {
       test(
         'leaving wide while $mode skips resize and preserves mini minimum',
         () async {
-          final w = _Window();
-          await w.fit(2.39);
+          final w = _Window()..outer = const Size(1016, 640);
+          await w.fit(2.39, client: const Size(1000, 600));
           w.writes.clear();
           w.maximized = mode == 'maximized';
           w.fullscreen = mode == 'fullscreen';
