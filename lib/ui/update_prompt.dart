@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../announcement.dart';
@@ -317,34 +318,11 @@ Future<bool> _resumePendingAndroidInstall(
   if (resume != true || !context.mounted) return true;
   if (!await _ensureInstallPermission(context)) return true;
   if (!context.mounted) return true;
-  try {
-    var outcome = await AppUpdater.install(
-      pending.packagePath,
-      targetVersion: pending.targetVersion,
-    );
-    if (outcome == 'permission' && context.mounted) {
-      // 授权回来必须重试安装，旧逻辑到此 return 是死路。
-      if (await _ensureInstallPermission(context) && context.mounted) {
-        outcome = await AppUpdater.install(
-          pending.packagePath,
-          targetVersion: pending.targetVersion,
-        );
-      }
-    }
-    if (context.mounted && outcome == 'installer') {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(tr('已打开系统安装界面，确认安装后糖果会自动重启'))));
-    }
-  } on PlatformException catch (failure) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(tr('更新失败：{0}', [failure.message ?? failure.code])),
-        ),
-      );
-    }
-  }
+  await _launchAndroidInstall(
+    context,
+    packagePath: pending.packagePath,
+    targetVersion: pending.targetVersion,
+  );
   return true;
 }
 
@@ -637,21 +615,30 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
     if (context.mounted && !await _ensureInstallPermission(context)) {
       return;
     }
-    var outcome = await AppUpdater.install(
+    if (Platform.isAndroid) {
+      if (!context.mounted) {
+        // 310 口径：页面已卸载也照样拉安装器，待装记录已
+        // 落盘，失败下次启动续装，不因 context 丢包。
+        await AppUpdater.install(
+          file.path,
+          targetVersion: update.version,
+          downloadUrl: update.url,
+        );
+        return;
+      }
+      await _launchAndroidInstall(
+        context,
+        packagePath: file.path,
+        targetVersion: update.version,
+        downloadUrl: update.url,
+      );
+      return;
+    }
+    final outcome = await AppUpdater.install(
       file.path,
       targetVersion: update.version,
       downloadUrl: update.url,
     );
-    if (outcome == 'permission' && context.mounted) {
-      // 授权回来必须重试安装：旧逻辑只开权限就 return，
-      // 下载完永远等不到安装界面（310 根因之一）。
-      if (!await _ensureInstallPermission(context)) return;
-      outcome = await AppUpdater.install(
-        file.path,
-        targetVersion: update.version,
-        downloadUrl: update.url,
-      );
-    }
     if (outcome == 'restarting') {
       // Windows：升级助手已拉起，关闭本进程让它静默安装，
       // 装完自动重新启动，不走浏览器、不用手动关软件。
@@ -664,18 +651,6 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
       await AppUpdater.exitForUpdate();
       return;
     }
-    if (!context.mounted) return;
-    if (outcome == 'permission') {
-      // 二次仍要授权（用户没开开关）：明示包已下载好，
-      // 开启后下次启动会续装，不假装已打开安装界面。
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('安装包已下载好，开启「安装未知应用」后重新打开糖果即可继续安装'))),
-      );
-      return;
-    }
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(tr('已打开系统安装界面，确认安装后糖果会自动重启'))));
   } catch (failure) {
     closeDownloadDialog();
     if (!context.mounted) return;
@@ -689,6 +664,245 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
               : tr('更新失败，请稍后再试'),
         ),
       ),
+    );
+  }
+}
+
+/// 安卓安装拉起闭环（316）：session 主路等状态回调，
+/// pending（系统确认界面真拉起）才报「已打开」；failure
+/// 或超时明示原因+重试/手动路径/扫码，不假报、不无动静。
+/// 310 的 VIEW 路径保留为原生兜底（outcome=installer），
+/// 同样进等待弹窗，界面没出来超时转失败指引。
+Future<void> _launchAndroidInstall(
+  BuildContext context, {
+  required String packagePath,
+  required String targetVersion,
+  String downloadUrl = '',
+}) async {
+  Future<String> attempt() async {
+    var outcome = await AppUpdater.install(
+      packagePath,
+      targetVersion: targetVersion,
+      downloadUrl: downloadUrl,
+    );
+    if (outcome == 'permission' && context.mounted) {
+      // 授权回来必须重试安装（310 根因之一：只开权限就
+      // return，下载完永远等不到安装界面）。
+      if (await _ensureInstallPermission(context)) {
+        outcome = await AppUpdater.install(
+          packagePath,
+          targetVersion: targetVersion,
+          downloadUrl: downloadUrl,
+        );
+      }
+    }
+    return outcome;
+  }
+
+  final String outcome;
+  try {
+    outcome = await attempt();
+  } on PlatformException catch (failure) {
+    if (failure.details is String &&
+        (failure.details as String).isNotEmpty) {
+      AppUpdater.lastPublicPackagePath = failure.details as String;
+    }
+    if (context.mounted) {
+      await _showInstallFailure(
+        context,
+        reason: failure.message ?? failure.code,
+        onRetry: attempt,
+      );
+    }
+    return;
+  }
+  if (!context.mounted) return;
+  if (outcome == 'permission') {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(tr('安装包已下载好，开启「安装未知应用」后重新打开糖果即可继续安装'))),
+    );
+    return;
+  }
+  final result = await showDialog<String>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _InstallWaitDialog(onRetry: attempt),
+  );
+  if (!context.mounted) return;
+  if (result == 'pending') {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('已打开系统安装界面，确认安装后糖果会自动重启'))));
+  }
+}
+
+Future<void> _showInstallFailure(
+  BuildContext context, {
+  required String reason,
+  required Future<String> Function() onRetry,
+}) async {
+  final result = await showDialog<String>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) =>
+        _InstallWaitDialog(onRetry: onRetry, initialFailure: reason),
+  );
+  if (!context.mounted) return;
+  if (result == 'pending') {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('已打开系统安装界面，确认安装后糖果会自动重启'))));
+  }
+}
+
+/// 安装等待/失败弹窗：等待中显示进度与「界面没出来可手动
+/// 装」；状态回调 failure 或 25 秒看门狗超时转失败态，
+/// 给重试、手动安装（APK 公共副本路径+下载页二维码）、
+/// 关闭。六键可达：按钮 FocusRing 白边、失败态焦点落重试、
+/// 返回关弹窗。
+class _InstallWaitDialog extends StatefulWidget {
+  const _InstallWaitDialog({required this.onRetry, this.initialFailure = ''});
+  final Future<String> Function() onRetry;
+  final String initialFailure;
+
+  @override
+  State<_InstallWaitDialog> createState() => _InstallWaitDialogState();
+}
+
+class _InstallWaitDialogState extends State<_InstallWaitDialog> {
+  String _failure = '';
+  var _manual = false;
+  Timer? _watchdog;
+  void Function(String, String)? _previousHandler;
+
+  @override
+  void initState() {
+    super.initState();
+    _failure = widget.initialFailure;
+    _previousHandler = AppUpdater.onInstallStatus;
+    AppUpdater.onInstallStatus = (status, message) {
+      if (!mounted) return;
+      if (status == 'pending' || status == 'success') {
+        Navigator.pop(context, 'pending');
+      } else if (status == 'failure') {
+        _watchdog?.cancel();
+        setState(() => _failure = message);
+      }
+    };
+    if (_failure.isEmpty) _armWatchdog();
+  }
+
+  void _armWatchdog() {
+    _watchdog?.cancel();
+    _watchdog = Timer(const Duration(seconds: 25), () {
+      if (mounted && _failure.isEmpty) {
+        setState(() => _failure = tr('系统安装界面没有出现（这台设备可能拦截了自动安装）'));
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _watchdog?.cancel();
+    AppUpdater.onInstallStatus = _previousHandler;
+    super.dispose();
+  }
+
+  Future<void> _retry() async {
+    setState(() {
+      _failure = '';
+      _manual = false;
+    });
+    _armWatchdog();
+    try {
+      final outcome = await widget.onRetry();
+      if (!mounted) return;
+      if (outcome == 'permission') {
+        _watchdog?.cancel();
+        setState(() => _failure = tr('还没有「安装未知应用」权限，开启后重新打开糖果即可继续安装'));
+      }
+    } on PlatformException catch (failure) {
+      if (!mounted) return;
+      _watchdog?.cancel();
+      setState(() => _failure = failure.message ?? failure.code);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final failed = _failure.isNotEmpty;
+    final publicPath = AppUpdater.lastPublicPackagePath;
+    return AlertDialog(
+      title: Text(failed ? tr('安装界面没有打开') : tr('正在打开系统安装界面')),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 520),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!failed) ...[
+                const LinearProgressIndicator(),
+                const SizedBox(height: 12),
+                Text(tr('安装包已下载好，正在拉起系统安装确认。若界面长时间没出现，点「手动安装」按指引装，数据不丢。')),
+              ] else ...[
+                Text(tr('原因：{0}', [_failure])),
+                const SizedBox(height: 8),
+                Text(tr('安装包已经下载好，不用重下。点「重试安装」再试，或按「手动安装」指引装。')),
+              ],
+              if (_manual) ...[
+                const SizedBox(height: 16),
+                if (publicPath.isNotEmpty)
+                  Text(tr('方法一：打开电视的文件管理器，找到 {0} 点开安装。', [publicPath])),
+                const SizedBox(height: 8),
+                Text(tr('方法二：手机扫码打开下载页，下载电视版安装包后传到电视安装。')),
+                const SizedBox(height: 12),
+                Center(
+                  child: Container(
+                    color: Colors.white,
+                    padding: const EdgeInsets.all(8),
+                    child: QrImageView(
+                      data: 'https://jiaguoliang2022.github.io/guoapp/',
+                      size: 180,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Center(
+                  child: SelectableText(
+                    'https://jiaguoliang2022.github.io/guoapp/',
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context, 'close'),
+            child: Text(tr('关闭')),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => setState(() => _manual = !_manual),
+            child: Text(tr('手动安装')),
+          ),
+        ),
+        if (failed)
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              autofocus: true,
+              onPressed: _retry,
+              child: Text(tr('重试安装')),
+            ),
+          ),
+      ],
     );
   }
 }

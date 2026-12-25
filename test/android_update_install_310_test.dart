@@ -121,7 +121,7 @@ void main() {
         .first;
     expect(
       install.indexOf('recordPendingAndroidInstall('),
-      lessThan(install.indexOf("invokeMethod<String>('installApk'")),
+      lessThan(install.indexOf("invokeMethod<Object?>('installApk'")),
     );
   });
 

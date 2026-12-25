@@ -1,9 +1,13 @@
 package com.guoapp
 
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ClipData
+import android.content.Context
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -15,6 +19,7 @@ import android.util.Base64
 import androidx.core.content.FileProvider
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileInputStream
 
 class UpdaterBridge(
     private val activity: MainActivity,
@@ -22,7 +27,23 @@ class UpdaterBridge(
 ) {
     private val channel = MethodChannel(messenger, "duanju/updater")
 
+    companion object {
+        // PackageInstaller 状态回调（InstallStatusReceiver 转发）：
+        // pending=系统确认界面已拉起、success、failure+原因。
+        // 316 前无此回调，startActivity 不抛错就假报「已打开」。
+        @Volatile
+        var installStatusHandler: ((String, String) -> Unit)? = null
+    }
+
     init {
+        installStatusHandler = { status, message ->
+            activity.runOnUiThread {
+                channel.invokeMethod(
+                    "installStatus",
+                    mapOf("status" to status, "message" to message),
+                )
+            }
+        }
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "installApk" -> install(call.argument<String>("path"), result)
@@ -89,9 +110,27 @@ class UpdaterBridge(
             // 打不开就直达安装器——安卓 9 安装器自己会拦下并
             // 给设置入口，比死路强。
             if (tryOpenPermission()) {
-                result.success("permission")
+                result.success(mapOf("outcome" to "permission", "publicPath" to ""))
                 return
             }
+        }
+        // 316：先把安装包副本落公共 Download/Candy/updates，
+        // 拉不起时用户能在文件管理器里手动点装，路径明示在
+        // 失败弹窗里，不再埋私有 cache 无路可走。落副本失败
+        // 不挡安装主路。
+        val publicPath = copyToPublicUpdates(file)
+        // 316 主路：PackageInstaller session。系统自己出确认
+        // 界面，不靠 FileProvider URI 授权穿 resolver——VIDAA
+        // 等厂商安装器不在 310 写死授权名单、安卓 11+ 包可见
+        // 性又查不到它时，旧 VIEW 路径读不到私有 cache 静默
+        // 退出，还假报「已打开」。session 状态经广播回调，
+        // Dart 侧 pending 才报已打开、failure 明示原因。
+        try {
+            startPackageInstallerSession(file)
+            result.success(mapOf("outcome" to "session", "publicPath" to publicPath))
+            return
+        } catch (_: Exception) {
+            // session 起不来落 VIEW 兜底。
         }
         try {
             val uri = FileProvider.getUriForFile(
@@ -100,13 +139,137 @@ class UpdaterBridge(
                 file,
             )
             launchInstaller(uri)
-            result.success("installer")
+            result.success(mapOf("outcome" to "installer", "publicPath" to publicPath))
         } catch (error: Exception) {
             result.error(
                 "install_failed",
                 "无法打开系统安装器：${error.message ?: error.javaClass.simpleName}",
-                null,
+                publicPath,
             )
+        }
+    }
+
+    /**
+     * PackageInstaller session 安装：把 APK 流式写进 session
+     * 后 commit，系统经 InstallStatusReceiver 回报状态；
+     * STATUS_PENDING_USER_ACTION 时由 receiver 拉起系统
+     * 确认界面。写包在后台线程做（70MB 级），不堵 UI；
+     * commit 前任何异常抛给调用方走 VIEW 兜底，commit 后
+     * 成败只认状态回调，不假报。
+     */
+    private fun startPackageInstallerSession(file: File) {
+        val installer = activity.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(
+            PackageInstaller.SessionParams.MODE_FULL_INSTALL,
+        )
+        params.setAppPackageName(activity.packageName)
+        if (Build.VERSION.SDK_INT >= 31) {
+            params.setRequireUserAction(
+                PackageInstaller.SessionParams.USER_ACTION_REQUIRED,
+            )
+        }
+        val sessionId = installer.createSession(params)
+        val session = installer.openSession(sessionId)
+        Thread {
+            try {
+                session.openWrite("candy-update", 0, file.length()).use { out ->
+                    FileInputStream(file).use { input -> input.copyTo(out) }
+                    session.fsync(out)
+                }
+                val intent = Intent(activity, InstallStatusReceiver::class.java)
+                    .setAction(InstallStatusReceiver.ACTION)
+                    .putExtra(InstallStatusReceiver.EXTRA_SESSION_ID, sessionId)
+                val pending = PendingIntent.getBroadcast(
+                    activity,
+                    sessionId,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                session.commit(pending.intentSender)
+            } catch (error: Exception) {
+                try {
+                    session.abandon()
+                } catch (_: Exception) {
+                }
+                installStatusHandler?.invoke(
+                    "failure",
+                    "安装会话失败：${error.message ?: error.javaClass.simpleName}",
+                )
+            } finally {
+                try {
+                    session.close()
+                } catch (_: Exception) {
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * 安装包副本落 Download/Candy/updates（手动安装兜底）。
+     * 安卓 10+ 走 MediaStore（同 saveArchive 口径，同名先删
+     * 本应用旧条目防改名堆积），低版本直写公共目录。
+     * 返回展示路径，失败返回空串不挡主路。
+     */
+    private fun copyToPublicUpdates(file: File): String {
+        val displayPath = "/storage/emulated/0/Download/Candy/updates/${file.name}"
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val resolver = activity.contentResolver
+                try {
+                    resolver.query(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        arrayOf(MediaStore.Downloads._ID),
+                        "${MediaStore.Downloads.DISPLAY_NAME} = ? AND " +
+                            "(${MediaStore.Downloads.RELATIVE_PATH} = ? OR " +
+                            "${MediaStore.Downloads.RELATIVE_PATH} = ?)",
+                        arrayOf(file.name, "Download/Candy/updates", "Download/Candy/updates/"),
+                        null,
+                    )?.use { cursor ->
+                        while (cursor.moveToNext()) {
+                            resolver.delete(
+                                ContentUris.withAppendedId(
+                                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                    cursor.getLong(0),
+                                ),
+                                null,
+                                null,
+                            )
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, file.name)
+                    put(
+                        MediaStore.Downloads.MIME_TYPE,
+                        "application/vnd.android.package-archive",
+                    )
+                    put(MediaStore.Downloads.RELATIVE_PATH, "Download/Candy/updates")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return ""
+                resolver.openOutputStream(uri)?.use { out ->
+                    FileInputStream(file).use { input -> input.copyTo(out) }
+                } ?: return ""
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                displayPath
+            } else {
+                val directory = File(
+                    Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS,
+                    ),
+                    "Candy/updates",
+                )
+                if (!directory.exists() && !directory.mkdirs()) return ""
+                val target = File(directory, file.name)
+                file.copyTo(target, overwrite = true)
+                target.absolutePath
+            }
+        } catch (_: Exception) {
+            ""
         }
     }
 
@@ -155,7 +318,7 @@ class UpdaterBridge(
             @Suppress("DEPRECATION")
             val handlers = activity.packageManager.queryIntentActivities(
                 intent,
-                PackageManager.MATCH_DEFAULT_ONLY,
+                PackageManager.MATCH_ALL,
             )
             for (handler in handlers) {
                 handler.activityInfo?.packageName?.let { packages.add(it) }
@@ -655,6 +818,55 @@ class UpdaterBridge(
             result?.success("settings")
         } catch (error: Exception) {
             result?.error("permission_failed", error.message ?: "无法打开文件访问设置", null)
+        }
+    }
+}
+
+/**
+ * PackageInstaller session 状态接收（316）：pending 时拉起
+ * 系统确认界面（EXTRA_INTENT），success/failure 转发 Dart
+ * 明示。PendingIntent 由本应用创建，receiver 不导出。
+ */
+class InstallStatusReceiver : BroadcastReceiver() {
+    companion object {
+        const val ACTION = "com.jiaguoliang.candy.INSTALL_STATUS"
+        const val EXTRA_SESSION_ID = "session_id"
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ACTION) return
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)
+        val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
+        when (status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                if (confirm != null) {
+                    try {
+                        context.startActivity(
+                            confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        UpdaterBridge.installStatusHandler?.invoke("pending", "")
+                        return
+                    } catch (error: Exception) {
+                        UpdaterBridge.installStatusHandler?.invoke(
+                            "failure",
+                            "系统安装确认界面打不开：${error.message ?: error.javaClass.simpleName}",
+                        )
+                        return
+                    }
+                }
+                UpdaterBridge.installStatusHandler?.invoke(
+                    "failure",
+                    "系统没有给出安装确认界面",
+                )
+            }
+            PackageInstaller.STATUS_SUCCESS ->
+                UpdaterBridge.installStatusHandler?.invoke("success", "")
+            else -> UpdaterBridge.installStatusHandler?.invoke(
+                "failure",
+                message.ifBlank { "系统安装失败（状态 $status）" },
+            )
         }
     }
 }

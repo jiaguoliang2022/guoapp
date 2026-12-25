@@ -42,6 +42,15 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths"/>
         </provider>
+        <!-- 316 PackageInstaller session 状态回调：pending 拉系统
+             确认界面、failure 明示原因，不假报已打开。 -->
+        <receiver
+            android:name=".InstallStatusReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.jiaguoliang.candy.INSTALL_STATUS"/>
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".UpdateReceiver"
             android:exported="false">
@@ -93,6 +102,17 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- 316：安卓 11+ 包可见性下查 apk 处理者（厂商安装器）
+             逐包授权 URI 用；没声明时 query 被过滤、授权落空、
+             安装器读不到包静默退出。 -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="application/vnd.android.package-archive"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.INSTALL_PACKAGE"/>
+            <data android:mimeType="application/vnd.android.package-archive"/>
         </intent>
     </queries>
 </manifest>

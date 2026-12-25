@@ -84,8 +84,46 @@ class AppUpdater {
         packagePath: path,
       ).catchError((_) {});
     }
-    return await _channel.invokeMethod<String>('installApk', {'path': path}) ??
-        '';
+    _ensureInstallStatusHandler();
+    final result = await _channel.invokeMethod<Object?>('installApk', {
+      'path': path,
+    });
+    // 316：原生回 {outcome, publicPath}。publicPath 是落到
+    // Download/Candy/updates 的手动安装副本，失败弹窗明示；
+    // 旧原生回纯字符串时照常兼容。
+    if (result is Map) {
+      lastPublicPackagePath = '${result['publicPath'] ?? ''}';
+      return '${result['outcome'] ?? ''}';
+    }
+    return result is String ? result : '';
+  }
+
+  /// 最近一次安卓安装的公共副本路径（Download/Candy/updates），
+  /// 拉不起安装界面时给手动安装指引用；空=副本没落成。
+  static String lastPublicPackagePath = '';
+
+  /// PackageInstaller session 状态回调（316）：pending=系统
+  /// 确认界面已拉起、success、failure+原因。界面层据此报
+  /// 状态，不再 startActivity 不抛错就假报「已打开」。
+  static void Function(String status, String message)? onInstallStatus;
+
+  static var _installStatusHandlerReady = false;
+
+  static void _ensureInstallStatusHandler() {
+    if (_installStatusHandlerReady) return;
+    _installStatusHandlerReady = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'installStatus') {
+        final args = call.arguments;
+        if (args is Map) {
+          onInstallStatus?.call(
+            '${args['status'] ?? ''}',
+            '${args['message'] ?? ''}',
+          );
+        }
+      }
+      return null;
+    });
   }
 
   /// Windows 升级助手：独立 PowerShell 进程，不随本进程退出而死。
