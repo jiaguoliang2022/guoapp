@@ -375,6 +375,39 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
   }
 }
 
+/// PC 滚轮横滚：鼠标悬停横向行时竖向滚轮转横向滚动
+/// （分类/榜单胶囊行不用拖也不用 Shift）。行已到该方向
+/// 边界时不认领事件，放行给外层竖向页面继续滚，不困住滚轮。
+class HorizontalWheelScroll extends StatelessWidget {
+  const HorizontalWheelScroll({
+    super.key,
+    required this.controller,
+    required this.child,
+  });
+  final ScrollController controller;
+  final Widget child;
+
+  void _onSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) return;
+    if (!controller.hasClients) return;
+    final position = controller.position;
+    if (position.maxScrollExtent <= position.minScrollExtent) return;
+    final delta = event.scrollDelta.dy;
+    final atStart = position.pixels <= position.minScrollExtent;
+    final atEnd = position.pixels >= position.maxScrollExtent;
+    if ((delta < 0 && atStart) || (delta > 0 && atEnd)) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (event) {
+      if (controller.hasClients) {
+        controller.position.pointerScroll(delta);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      Listener(onPointerSignal: _onSignal, child: child);
+}
+
 /// 横向胶囊行：选中胶囊不在完整可见范围时自动滚入（居中），
 /// 已完整可见时不动，点按可见胶囊不跳位。只滚本行，
 /// 不像 Scrollable.ensureVisible 那样连带滚动外层竖向列表。
@@ -467,17 +500,20 @@ class _CapsuleScrollRowState extends State<CapsuleScrollRow> {
     if (_keys.length != widget.children.length) {
       _keys = [for (final _ in widget.children) GlobalKey()];
     }
-    return SingleChildScrollView(
-      key: _viewport,
+    return HorizontalWheelScroll(
       controller: _scroll,
-      scrollDirection: Axis.horizontal,
-      padding: widget.padding,
-      child: Row(
-        spacing: widget.spacing,
-        children: [
-          for (final (index, child) in widget.children.indexed)
-            KeyedSubtree(key: _keys[index], child: child),
-        ],
+      child: SingleChildScrollView(
+        key: _viewport,
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        padding: widget.padding,
+        child: Row(
+          spacing: widget.spacing,
+          children: [
+            for (final (index, child) in widget.children.indexed)
+              KeyedSubtree(key: _keys[index], child: child),
+          ],
+        ),
       ),
     );
   }

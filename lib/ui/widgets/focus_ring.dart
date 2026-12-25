@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show FrameCallback;
@@ -1236,6 +1237,17 @@ class OrderedNearestTraversalPolicy extends OrderedTraversalPolicy {
 
 class FocusOutlineScrollBehavior extends MaterialScrollBehavior {
   const FocusOutlineScrollBehavior();
+
+  /// 314 PC 鼠标拖拽滚动：Material 默认 dragDevices 不含 mouse，
+  /// Windows 上分类胶囊行/横滑带/竖向列表鼠标点住拖不动，
+  /// 只能键盘方向键。补 mouse 后全端滚动区可鼠标拖；
+  /// 手机无鼠标、TV 遥控不走指针，均不受影响。点按与拖拽
+  /// 由手势竞技场按 slop 分流，单击胶囊/卡片照常。
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+    ...super.dragDevices,
+    PointerDeviceKind.mouse,
+  };
 
   @override
   Widget buildOverscrollIndicator(

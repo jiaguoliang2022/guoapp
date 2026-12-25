@@ -5,6 +5,7 @@ import '../../models.dart';
 import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
 import 'pill_button.dart';
+import 'tab_swipe.dart';
 
 /// 播放线路（子片源）切换 chips：玻璃胶囊横滑，选中白底黑字，点击切线路。
 /// 线路不足两条时不渲染。
@@ -39,16 +40,11 @@ class PlayLineChips extends StatelessWidget {
           const SizedBox(width: V3.chipGap),
         ],
         Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final line in lines) ...[
-                  _chip(line),
-                  const SizedBox(width: V3.chipGap),
-                ],
-              ],
-            ),
+          // 314：选中线路自动滚入 + PC 鼠标拖拽/滚轮横滚。
+          child: CapsuleScrollRow(
+            selectedIndex: lines.indexWhere((line) => line.id == currentId),
+            spacing: V3.chipGap,
+            children: [for (final line in lines) _chip(line)],
           ),
         ),
       ],

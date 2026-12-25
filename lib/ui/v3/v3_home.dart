@@ -26,6 +26,7 @@ import '../calendar/source_features.dart';
 import '../ranking/ranking_page.dart';
 import '../shell/app_shell.dart';
 import '../swipe/swipe_feed_page.dart';
+import '../widgets/choice_panel.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
@@ -2912,7 +2913,10 @@ String _categoryLabel(CatalogCategory tab) =>
     tab.id == CatalogCategory.all.id ? tr(tab.name) : tab.name;
 
 /// 分类入口行：全部/榜单/题材 chips 横滑，点击进发现页对应分类。
-class _CategoryRow extends StatelessWidget {
+/// 314：非 TV（PC/手机/平板）溢出时行尾固定「更多」胶囊，
+/// 点开全部分类网格不用拖行；PC 另可鼠标拖拽/滚轮横滚。
+/// TV 分支不加钮，遥控焦点图（末分类右→新剧预约）不变。
+class _CategoryRow extends StatefulWidget {
   const _CategoryRow({
     required this.tabs,
     required this.inset,
@@ -2933,7 +2937,64 @@ class _CategoryRow extends StatelessWidget {
   final Widget? trailing;
 
   @override
+  State<_CategoryRow> createState() => _CategoryRowState();
+}
+
+class _CategoryRowState extends State<_CategoryRow> {
+  final _scroll = ScrollController();
+  bool _overflows = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkOverflow());
+  }
+
+  @override
+  void didUpdateWidget(covariant _CategoryRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tabs.length != widget.tabs.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _checkOverflow());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _checkOverflow() {
+    if (!mounted || !_scroll.hasClients) return;
+    final overflows = _scroll.position.maxScrollExtent > 0;
+    if (overflows != _overflows) setState(() => _overflows = overflows);
+  }
+
+  Future<void> _showAll(BuildContext anchor) async {
+    final id = await showChoicePanel<String>(
+      context: anchor,
+      title: tr('全部分类'),
+      options: [
+        for (final tab in widget.tabs)
+          ChoiceOption(tab.id, _categoryLabel(tab)),
+      ],
+      selected: widget.selectedId,
+      grid: ChoiceGrid.categories,
+    );
+    if (id == null || !mounted) return;
+    for (final tab in widget.tabs) {
+      if (tab.id == id) {
+        widget.onTap(tab);
+        return;
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final television = widget.television;
+    final tabs = widget.tabs;
+    final inset = widget.inset;
     // TV 分类胶囊对齐糖葫芦：高 64、行高 72、全圆角、
     // 字 18、横内距 24。只在本行 television 分支局部
     // 覆盖，不改全局 chip token（十余处共用，手机/平板/
@@ -2941,36 +3002,75 @@ class _CategoryRow extends StatelessWidget {
     final rowHeight = television ? 72.0 : V3.chipRowHeight;
     final chipHeight = television ? 64.0 : V3.chipHeight;
     final radius = television ? 14.0 : V3.radiusChip;
+    final showMore = !television && _overflows && tabs.length > 1;
     return SizedBox(
       height: rowHeight,
-      // 全量构建（分类约二十个）：懒 ListView 会让屏外胶囊
-      // 没有焦点节点，遥控右走落空像焦点消失；全建后
-      // requestFocus + ensureVisible 把目标滚入。
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        clipBehavior: television ? Clip.none : Clip.hardEdge,
-        padding: EdgeInsets.only(right: inset),
-        child: Row(
-          children: [
-            for (var i = 0; i < tabs.length; i++) ...[
-              if (i > 0)
-                SizedBox(width: television ? V3.chipGapTv : V3.chipGap),
-              _CategoryChip(
-                label: _categoryLabel(tabs[i]),
-                selected: tabs[i].id == selectedId,
-                television: television,
-                chipHeight: chipHeight,
-                focusRadius: radius,
-                focusNode: nodeOf?.call(tabs[i].id),
-                onTap: () => onTap(tabs[i]),
+      child: Row(
+        children: [
+          Expanded(
+            // 全量构建（分类约二十个）：懒 ListView 会让屏外胶囊
+            // 没有焦点节点，遥控右走落空像焦点消失；全建后
+            // requestFocus + ensureVisible 把目标滚入。
+            child: HorizontalWheelScroll(
+              controller: _scroll,
+              child: NotificationListener<ScrollMetricsNotification>(
+                onNotification: (notification) {
+                  final overflows = notification.metrics.maxScrollExtent > 0;
+                  if (overflows != _overflows) {
+                    WidgetsBinding.instance.addPostFrameCallback(
+                      (_) => _checkOverflow(),
+                    );
+                  }
+                  return false;
+                },
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  scrollDirection: Axis.horizontal,
+                  clipBehavior: television ? Clip.none : Clip.hardEdge,
+                  padding: EdgeInsets.only(right: showMore ? 8 : inset),
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < tabs.length; i++) ...[
+                        if (i > 0)
+                          SizedBox(
+                            width: television ? V3.chipGapTv : V3.chipGap,
+                          ),
+                        _CategoryChip(
+                          label: _categoryLabel(tabs[i]),
+                          selected: tabs[i].id == widget.selectedId,
+                          television: television,
+                          chipHeight: chipHeight,
+                          focusRadius: radius,
+                          focusNode: widget.nodeOf?.call(tabs[i].id),
+                          onTap: () => widget.onTap(tabs[i]),
+                        ),
+                      ],
+                      if (widget.trailing != null) ...[
+                        SizedBox(width: television ? V3.chipGapTv : V3.chipGap),
+                        widget.trailing!,
+                      ],
+                    ],
+                  ),
+                ),
               ),
-            ],
-            if (trailing != null) ...[
-              SizedBox(width: television ? V3.chipGapTv : V3.chipGap),
-              trailing!,
-            ],
-          ],
-        ),
+            ),
+          ),
+          if (showMore)
+            Padding(
+              padding: EdgeInsets.only(right: inset),
+              child: Builder(
+                builder: (anchor) => _CategoryChip(
+                  label: tr('更多'),
+                  selected: false,
+                  television: false,
+                  chipHeight: chipHeight,
+                  focusRadius: radius,
+                  focusNode: null,
+                  onTap: () => _showAll(anchor),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -3294,42 +3394,42 @@ class _TvDiscoverTileState extends State<_TvDiscoverTile> {
                   fit: BoxFit.scaleDown,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    FollowCapsuleButton(
-                      followed: widget.followed,
-                      onPressed: widget.onFollow,
-                      focusNode: widget.followNode,
-                    ),
-                    const SizedBox(width: 10),
-                    FocusRing(
-                      radius: 999,
-                      child: FilledButton.icon(
-                        key: const ValueKey('tv-tile-more-capsule'),
-                        focusNode: widget.moreNode,
-                        onPressed: widget.onMore,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xB3000000),
-                          foregroundColor: Colors.white,
-                          side: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.38),
-                          ),
-                          minimumSize: const Size(0, 36),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          iconSize: 16,
-                          textStyle: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            height: 1.2,
-                          ),
-                        ),
-                        icon: const Icon(Icons.more_horiz_rounded),
-                        label: Text(tr('更多')),
+                    children: [
+                      FollowCapsuleButton(
+                        followed: widget.followed,
+                        onPressed: widget.onFollow,
+                        focusNode: widget.followNode,
                       ),
-                    ),
+                      const SizedBox(width: 10),
+                      FocusRing(
+                        radius: 999,
+                        child: FilledButton.icon(
+                          key: const ValueKey('tv-tile-more-capsule'),
+                          focusNode: widget.moreNode,
+                          onPressed: widget.onMore,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xB3000000),
+                            foregroundColor: Colors.white,
+                            side: BorderSide(
+                              color: Colors.white.withValues(alpha: 0.38),
+                            ),
+                            minimumSize: const Size(0, 36),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            iconSize: 16,
+                            textStyle: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              height: 1.2,
+                            ),
+                          ),
+                          icon: const Icon(Icons.more_horiz_rounded),
+                          label: Text(tr('更多')),
+                        ),
+                      ),
                     ],
                   ),
                 ),

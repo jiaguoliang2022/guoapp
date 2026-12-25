@@ -5,7 +5,6 @@ import '../../app_language.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
 import '../v3/v3_tokens.dart';
-import 'bar_button.dart';
 import 'choice_panel.dart';
 import 'focus_ring.dart';
 import 'pill_button.dart';
@@ -62,7 +61,10 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
   void initState() {
     super.initState();
     // 直达深分类打开时选中胶囊可能在屏外，首帧滚入。
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkOverflow();
+      _reveal();
+    });
   }
 
   @override
@@ -71,7 +73,10 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
     // 选中变化或分类异步加载（数量变化）后校正选中胶囊可见性。
     if (oldWidget.selected != widget.selected ||
         oldWidget.options.length != widget.options.length) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _checkOverflow();
+        _reveal();
+      });
     }
   }
 
@@ -236,6 +241,41 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
     return false;
   }
 
+  /// 首帧/分类换批后主动校正溢出：ScrollMetricsNotification
+  /// 不保证首帧就发，PC 上「更多」钮曾可能不出现。
+  void _checkOverflow() {
+    if (!mounted || !_scroll.hasClients) return;
+    final overflows = _scroll.position.maxScrollExtent > 0;
+    if (overflows != _overflows) setState(() => _overflows = overflows);
+  }
+
+  /// 行尾固定「更多」胶囊：点开全部分类网格，不用拖行找分类
+  /// （314 江湖ᴿ PC 反馈）。文字明示，不用纯图标猜。
+  Widget _moreButton(
+    BuildContext anchor,
+    void Function(BuildContext) onShowAll, {
+    required bool television,
+  }) {
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) => _onShowAllKey(event),
+      child: Tooltip(
+        message: tr('全部分类'),
+        child: FocusRing(
+          radius: 999,
+          child: GlassChip(
+            label: tr('更多'),
+            selected: false,
+            television: television,
+            focusNode: _showAllFocus,
+            onTap: () => onShowAll(anchor),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.v3) return _v3Build(context);
@@ -261,17 +301,8 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
       final onShowAll? when _overflows => Padding(
         padding: EdgeInsets.only(right: television ? 10 : 0),
         child: Builder(
-          builder: (anchor) => Focus(
-            canRequestFocus: false,
-            skipTraversal: true,
-            onKeyEvent: (_, event) => _onShowAllKey(event),
-            child: BarButton(
-              icon: Icons.grid_view_rounded,
-              tooltip: tr('全部分类'),
-              focusNode: _showAllFocus,
-              onPressed: () => onShowAll(anchor),
-            ),
-          ),
+          builder: (anchor) =>
+              _moreButton(anchor, onShowAll, television: television),
         ),
       ),
       _ => null,
@@ -289,89 +320,94 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
               children: [
                 NotificationListener<ScrollMetricsNotification>(
                   onNotification: _metricsChanged,
-                  child: SingleChildScrollView(
-                    key: _viewport,
+                  child: HorizontalWheelScroll(
                     controller: _scroll,
-                    scrollDirection: Axis.horizontal,
-                    padding: EdgeInsets.only(
-                      left: form == FormFactor.phone ? 4 : 0,
-                    ),
-                    child: Stack(
-                      key: _row,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (var i = 0; i < widget.options.length; i++)
-                              KeyedSubtree(
-                                key: _keys.putIfAbsent(
-                                  widget.options[i].value,
-                                  GlobalKey.new,
-                                ),
-                                child: Focus(
-                                  canRequestFocus: false,
-                                  skipTraversal: true,
-                                  onKeyEvent: (_, event) => _onTabKey(i, event),
-                                  child: _Tab(
-                                    label: widget.options[i].label,
-                                    selected:
-                                        widget.options[i].value ==
-                                        widget.selected,
-                                    fontSize: fontSize,
-                                    padding: padding,
-                                    focusNode: widget.focusNodeOf?.call(
-                                      widget.options[i].value,
+                    child: SingleChildScrollView(
+                      key: _viewport,
+                      controller: _scroll,
+                      scrollDirection: Axis.horizontal,
+                      padding: EdgeInsets.only(
+                        left: form == FormFactor.phone ? 4 : 0,
+                      ),
+                      child: Stack(
+                        key: _row,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var i = 0; i < widget.options.length; i++)
+                                KeyedSubtree(
+                                  key: _keys.putIfAbsent(
+                                    widget.options[i].value,
+                                    GlobalKey.new,
+                                  ),
+                                  child: Focus(
+                                    canRequestFocus: false,
+                                    skipTraversal: true,
+                                    onKeyEvent: (_, event) =>
+                                        _onTabKey(i, event),
+                                    child: _Tab(
+                                      label: widget.options[i].label,
+                                      selected:
+                                          widget.options[i].value ==
+                                          widget.selected,
+                                      fontSize: fontSize,
+                                      padding: padding,
+                                      focusNode: widget.focusNodeOf?.call(
+                                        widget.options[i].value,
+                                      ),
+                                      onTap: () => widget.onSelected(
+                                        widget.options[i].value,
+                                      ),
                                     ),
-                                    onTap: () => widget.onSelected(
-                                      widget.options[i].value,
-                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
-                        ),
-                        if (widget.pager case final pager?)
-                          Positioned.fill(
-                            child: IgnorePointer(
-                              child: CustomPaint(
-                                painter: _PagerIndicator(
-                                  pager: pager,
-                                  row: _row,
-                                  tabs: [
-                                    for (final option in widget.options)
-                                      _keys[option.value]!,
-                                  ],
-                                  selected: widget.options.indexWhere(
-                                    (option) => option.value == widget.selected,
-                                  ),
-                                  inset: padding,
-                                  color: colors.onSurface,
-                                ),
-                              ),
-                            ),
-                          )
-                        else if (indicator != null)
-                          AnimatedPositioned(
-                            duration: _sliding
-                                ? Motion.of(context, Motion.medium)
-                                : Duration.zero,
-                            curve: Motion.standard,
-                            left: indicator.left,
-                            width: indicator.width,
-                            bottom: 0,
-                            height: 3,
-                            child: IgnorePointer(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: colors.onSurface,
-                                  borderRadius: const BorderRadius.vertical(
-                                    top: Radius.circular(3),
-                                  ),
-                                ),
-                              ),
-                            ),
+                            ],
                           ),
-                      ],
+                          if (widget.pager case final pager?)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: CustomPaint(
+                                  painter: _PagerIndicator(
+                                    pager: pager,
+                                    row: _row,
+                                    tabs: [
+                                      for (final option in widget.options)
+                                        _keys[option.value]!,
+                                    ],
+                                    selected: widget.options.indexWhere(
+                                      (option) =>
+                                          option.value == widget.selected,
+                                    ),
+                                    inset: padding,
+                                    color: colors.onSurface,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else if (indicator != null)
+                            AnimatedPositioned(
+                              duration: _sliding
+                                  ? Motion.of(context, Motion.medium)
+                                  : Duration.zero,
+                              curve: Motion.standard,
+                              left: indicator.left,
+                              width: indicator.width,
+                              bottom: 0,
+                              height: 3,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: colors.onSurface,
+                                    borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(3),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -416,50 +452,56 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
           Expanded(
             child: NotificationListener<ScrollMetricsNotification>(
               onNotification: _metricsChanged,
-              child: SingleChildScrollView(
-                key: _viewport,
+              child: HorizontalWheelScroll(
                 controller: _scroll,
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    for (var i = 0; i < widget.options.length; i++)
-                      Padding(
-                        padding: EdgeInsets.only(
-                          right: television ? V3.chipGapTv : V3.chipGap,
-                        ),
-                        child: KeyedSubtree(
-                          key: _keys.putIfAbsent(
-                            widget.options[i].value,
-                            GlobalKey.new,
+                child: SingleChildScrollView(
+                  key: _viewport,
+                  controller: _scroll,
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      for (var i = 0; i < widget.options.length; i++)
+                        Padding(
+                          padding: EdgeInsets.only(
+                            right: television ? V3.chipGapTv : V3.chipGap,
                           ),
-                          child: Focus(
-                            canRequestFocus: false,
-                            skipTraversal: true,
-                            onKeyEvent: (_, event) => _onTabKey(i, event),
-                            child: FocusRing(
-                              radius: 999,
-                              child: GlassChip(
-                                focusNode:
-                                    widget.focusNodeOf?.call(
-                                      widget.options[i].value,
-                                    ) ??
-                                    (widget.options[i].value == widget.selected
-                                        ? widget.selectedFocusNode
-                                        : null),
-                                label: widget.options[i].label,
-                                television: television,
-                                selected:
-                                    widget.options[i].value == widget.selected,
-                                onTap: () =>
-                                    widget.onSelected(widget.options[i].value),
+                          child: KeyedSubtree(
+                            key: _keys.putIfAbsent(
+                              widget.options[i].value,
+                              GlobalKey.new,
+                            ),
+                            child: Focus(
+                              canRequestFocus: false,
+                              skipTraversal: true,
+                              onKeyEvent: (_, event) => _onTabKey(i, event),
+                              child: FocusRing(
+                                radius: 999,
+                                child: GlassChip(
+                                  focusNode:
+                                      widget.focusNodeOf?.call(
+                                        widget.options[i].value,
+                                      ) ??
+                                      (widget.options[i].value ==
+                                              widget.selected
+                                          ? widget.selectedFocusNode
+                                          : null),
+                                  label: widget.options[i].label,
+                                  television: television,
+                                  selected:
+                                      widget.options[i].value ==
+                                      widget.selected,
+                                  onTap: () => widget.onSelected(
+                                    widget.options[i].value,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -468,19 +510,11 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
           // 横滑溢出时才出现（与经典模式一致）。
           if (_overflows)
             if (widget.onShowAll case final onShowAll?)
-              Builder(
-                builder: (anchor) => Focus(
-                  canRequestFocus: false,
-                  skipTraversal: true,
-                  onKeyEvent: (_, event) => _onShowAllKey(event),
-                  child: BarButton(
-                    icon: Icons.grid_view_rounded,
-                    tooltip: tr('全部分类'),
-                    focusNode: _showAllFocus,
-                    // 分类行高 34/38，钮收进行高内不溢出。
-                    size: television ? 36 : 32,
-                    onPressed: () => onShowAll(anchor),
-                  ),
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Builder(
+                  builder: (anchor) =>
+                      _moreButton(anchor, onShowAll, television: television),
                 ),
               ),
         ],
