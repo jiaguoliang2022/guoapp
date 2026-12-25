@@ -8,6 +8,11 @@ enum FormFactor { phone, pad, window, television }
 
 const televisionInset = 58.0;
 
+/// PC 照 TV 版式的内容边距（315）：无 overscan，侧栏旁
+/// 不留 TV 的 40 大空档，内容更靠左（315 定 16）；
+/// 真 TV 不用此值。
+const pcContentInset = 16.0;
+
 /// 形态判定（手机触摸 / PC 鼠标键盘 / TV 遥控是三套环境，不能串）：
 /// 电视包或设备本身是电视时固定电视形态，存档/同步来的
 /// pad/window/phone 显示模式不得把盒子降级成 PC 形态——降级后

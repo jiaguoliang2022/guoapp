@@ -878,18 +878,21 @@ class LocalStore extends ChangeNotifier {
     return _declinedModules.contains(id);
   }
 
-  void declineModuleInstall(Iterable<String> modules) {
+  /// 记住补装取消并等落盘完成（315：原 unawaited，取消后
+  /// 立刻杀进程可能没写上、重启重弹）。
+  Future<void> declineModuleInstall(Iterable<String> modules) async {
     _loadRestoredModules();
     _declinedModules = {
       ..._declinedModules,
       for (final id in modules)
         if (validSourceId(id)) id,
     };
-    unawaited(
-      preferences
-          .setStringList(_declinedModulesKey, _declinedModules.toList())
-          .catchError((Object _) => false),
-    );
+    try {
+      await preferences.setStringList(
+        _declinedModulesKey,
+        _declinedModules.toList(),
+      );
+    } catch (_) {}
   }
 
   Future<void> _persistRestoredModules() async {

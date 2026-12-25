@@ -279,7 +279,7 @@ Future<void> offerRestoredModules(
     ),
   );
   if (accepted != true) {
-    store.declineModuleInstall([
+    await store.declineModuleInstall([
       for (final entry in entries) entry.id,
       ...unknown,
     ]);

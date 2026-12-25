@@ -72,6 +72,11 @@ Future<void> main() async {
     enablePortableData();
     if (portableDataPath == null) await migrateWindowsData();
     await windowManager.ensureInitialized();
+    // Windows 启动设最小尺寸（此前只有 mac/linux 与小窗
+    // 恢复时设，315 统一 720×480）；记住的窗口大小照常恢复。
+    try {
+      await windowManager.setMinimumSize(desktopMinimumSize);
+    } catch (_) {}
     await rememberWindowFrame(rememberMaximized: true);
   }
   if (Platform.isMacOS || Platform.isLinux) {

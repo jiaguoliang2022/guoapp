@@ -16,7 +16,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
 
 /// PC A 方案批1壳层：window 默认 TV 窄侧栏六入口+顶功能区，
-/// 鼠标点击/hover 与键盘（方向段表/Ctrl+B/K/F/1~5/Esc）双模；
+/// 鼠标点击/hover 与键盘（方向段表/Ctrl+K/F/1~6/Esc）双模；
+/// 315：侧栏恒窄栏图标+汉字无展开钮，固定宽 64 不随窗放大。
 /// 旧形态保险开关回原宽侧栏。真实 DuanjuApp 页面验证。
 String? _label() => FocusManager.instance.primaryFocus?.debugLabel;
 
@@ -85,9 +86,9 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
       await _pumpPc(tester);
-      // TV 窄侧栏：1600 宽钳到 120，六入口齐（308「我的」
-      // 已并入设置，侧栏无「我的」）。
-      expect(_sideWidth(tester), 120);
+      // PC 窄侧栏：固定 64 不随窗放大（315，真 TV 仍 120），
+      // 六入口齐（308「我的」已并入设置，侧栏无「我的」）。
+      expect(_sideWidth(tester), 64);
       for (final text in ['发现', '推荐', '追剧', '历史', '下载', '设置']) {
         expect(_sideText(text), findsOneWidget, reason: text);
       }
@@ -201,59 +202,64 @@ void main() {
   );
 
   testWidgets(
-    'PC Ctrl+B 宽窗展开带字/窄窗强制窄栏，缩放跨断点保焦且展开状态恢复，底钮同效',
+    '315 PC 无展开钮/Ctrl+B 无效，侧栏恒窄栏图标+汉字，缩放保焦',
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
       await _pumpPc(tester);
-      expect(_sideWidth(tester), 120);
-      expect(find.byKey(const ValueKey('side-toggle')), findsOneWidget);
+      // 1600 窗侧栏固定 64（旧 120），无汉堡展开钮，六入口
+      // 图标+汉字都在。
+      expect(_sideWidth(tester), 64);
+      expect(find.byKey(const ValueKey('side-toggle')), findsNothing);
+      for (final text in ['发现', '推荐', '追剧', '历史', '下载', '设置']) {
+        expect(_sideText(text), findsOneWidget, reason: text);
+      }
       await tester.tap(find.byKey(const ValueKey('nav-history')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byKey(const ValueKey('nav-explore')));
       await tester.pump(const Duration(milliseconds: 400));
       expect(_label(), 'nav-explore');
+      // 内容左距收窄：分类胶囊左缘 = 侧栏 64 + inset 16 起。
+      final chip = find.text('推荐').last;
+      expect(tester.getTopLeft(chip).dx, lessThan(64 + 16 + 40));
 
-      // Ctrl+B 展开带字 208，焦点原地不动。
+      // Ctrl+B 已去掉：不展开、不移焦、宽度不变。
       await _ctrl(tester, LogicalKeyboardKey.keyB);
-      expect(_sideWidth(tester), 208);
+      expect(_sideWidth(tester), 64);
       expect(_label(), 'nav-explore');
-      expect(
-        tester.getSize(find.byKey(const ValueKey('side-settings'))).height,
-        56,
-      );
 
-      // 缩到 1000 强制窄栏（7.5%=75）、展开钮消失、焦点保留；
-      // 窄窗 Ctrl+B 不改状态，拉回 1600 展开态自动恢复。
+      // 缩到 1000 侧栏仍固定 64、焦点保留；拉回 1600 不变宽。
       tester.view.physicalSize = const Size(1000, 800);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(_sideWidth(tester), 75);
+      expect(_sideWidth(tester), 64);
       expect(find.byKey(const ValueKey('side-toggle')), findsNothing);
       expect(_label(), 'nav-explore');
-      await _ctrl(tester, LogicalKeyboardKey.keyB);
-      expect(_sideWidth(tester), 75);
       tester.view.physicalSize = const Size(1600, 900);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(_sideWidth(tester), 208);
+      expect(_sideWidth(tester), 64);
       expect(_label(), 'nav-explore');
 
-      // Ctrl+B 收回窄栏；底钮点击展开/收起同效。
-      await _ctrl(tester, LogicalKeyboardKey.keyB);
-      expect(_sideWidth(tester), 120);
-      await _tapSettle(tester, find.byKey(const ValueKey('side-toggle')));
-      expect(_sideWidth(tester), 208);
-      // 键盘下键逐格到展开钮（六入口之后），再验缩放保焦。
+      // 缩到最小窗 720×480（315）：侧栏 64、六入口汉字在、
+      // 无溢出异常，内容重排不挤压。
+      tester.view.physicalSize = const Size(720, 480);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(_sideWidth(tester), 64);
+      expect(tester.takeException(), isNull);
+      for (final text in ['发现', '推荐', '追剧', '历史', '下载', '设置']) {
+        expect(_sideText(text), findsOneWidget, reason: text);
+      }
+      tester.view.physicalSize = const Size(1600, 900);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(_sideWidth(tester), 64);
+
+      // 下键逐格六入口循环：六下回发现，无第七个展开钮。
       for (var i = 0; i < 6; i++) {
         await _key(tester, LogicalKeyboardKey.arrowDown);
       }
-      expect(_label(), 'side-menu');
-      // 焦点停展开钮时缩过断点：钮卸载后焦点落回设置钮不悬空。
-      tester.view.physicalSize = const Size(1000, 800);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(_sideWidth(tester), 75);
-      expect(_label(), 'side-settings');
+      expect(_label(), 'nav-explore');
       await tester.pump(const Duration(seconds: 3));
     },
     timeout: const Timeout(Duration(seconds: 90)),
@@ -332,7 +338,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
-      expect(_sideWidth(tester), 120);
+      expect(_sideWidth(tester), 64);
       for (final text in ['发现', '推荐', '追剧', '历史', '下载', '设置']) {
         expect(_sideText(text), findsOneWidget, reason: text);
       }

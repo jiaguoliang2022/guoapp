@@ -28,7 +28,10 @@ typedef IOSPictureInPicturePlayback = ({
   double rate,
 });
 
-const desktopMinimumSize = Size(960, 640);
+/// 桌面主窗最小尺寸（315）：原 960×640 小窗缩不下去，
+/// 与全屏观感接近；降到 720×480 让小窗真小，栅格随宽
+/// 减列重排（pcTvGridColumns），不挤压。
+const desktopMinimumSize = Size(720, 480);
 const _miniExtent = 480.0;
 const _miniTrayHintKey = 'miniTrayHintShown';
 

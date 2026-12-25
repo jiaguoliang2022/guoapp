@@ -41,7 +41,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
-  Win32Window::Size size(1280, 720);
+  // 默认窗口明显小于全屏（315，参考小果窗口化占屏比例）：
+  // 约工作区六成宽、四分之三高，桌面背景可见；钳制防
+  // 小屏太小/大屏过大。用户调过的窗口大小由记忆恢复，
+  // 不受此默认影响。
+  Win32Window::Size size(1180, 800);
   Win32Window::Point origin(10, 10);
   HMONITOR primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
   MONITORINFO monitor{};
@@ -49,6 +53,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (GetMonitorInfo(primary, &monitor)) {
     const double scale = FlutterDesktopGetDpiForMonitor(primary) / 96.0;
     const RECT& work = monitor.rcWork;
+    const double work_w = (work.right - work.left) / scale;
+    const double work_h = (work.bottom - work.top) / scale;
+    auto clamp_size = [](double v, double lo, double hi) {
+      return static_cast<unsigned int>(v < lo ? lo : (v > hi ? hi : v));
+    };
+    size = Win32Window::Size(clamp_size(work_w * 0.62, 960, 1440),
+                             clamp_size(work_h * 0.78, 640, 920));
     const auto center = [scale](LONG start, LONG end, unsigned int extent) {
       return static_cast<unsigned int>((std::max)(
           start / scale, (start + end) / 2.0 / scale - extent / 2.0));

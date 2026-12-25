@@ -626,7 +626,7 @@ class ExplorePageState extends State<ExplorePage> {
           (television
               ? (form == FormFactor.television
                     ? televisionInset
-                    : V3.pageInset(FormFactor.television))
+                    : pcContentInset)
               : switch (form) {
                   FormFactor.phone => 16.0,
                   FormFactor.pad || FormFactor.window => 32.0,

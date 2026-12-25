@@ -85,15 +85,16 @@ class _RankRepo extends FakeRepository {
 }
 
 void main() {
-  test('PC 栅格列数断点：<1100五/1100-1500六/>1500七八卡宽钳制', () {
-    expect(pcTvGridColumns(900), 5);
-    expect(pcTvGridColumns(700), 4, reason: '窄窗卡宽下限钳制减列');
+  test('315 PC 栅格列数随窗逐档变化：小窗减列、全屏加列', () {
+    // 内容宽 = 窗宽 - 侧栏 64 - 两侧 inset 16。
+    expect(pcTvGridColumns(624), 3, reason: '720 小窗三列');
+    expect(pcTvGridColumns(864), 4, reason: '960 窗四列');
+    expect(pcTvGridColumns(1094), 5, reason: '默认窗五列（参考小果小窗）');
+    expect(pcTvGridColumns(1184), 6, reason: '1280 窗六列');
+    expect(pcTvGridColumns(1504), 7, reason: '1600 窗七列');
+    expect(pcTvGridColumns(1824), 9, reason: '1920 全屏九列（参考小果全屏）');
+    expect(pcTvGridColumns(2000), 10);
     expect(pcTvGridColumns(500), 3);
-    expect(pcTvGridColumns(1099), 5);
-    expect(pcTvGridColumns(1100), 6);
-    expect(pcTvGridColumns(1500), 6);
-    expect(pcTvGridColumns(1600), 7);
-    expect(pcTvGridColumns(2000), 8);
     // 超宽卡宽钳 ~260：2560 内容宽加列到 10，卡宽不失控。
     final cols = pcTvGridColumns(2560);
     expect(cols, greaterThan(8));

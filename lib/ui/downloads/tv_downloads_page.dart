@@ -1235,6 +1235,7 @@ class _TvDownloadsPageState extends State<TvDownloadsPage> {
                 key: _railKey,
                 store: widget.store,
                 downloads: widget.downloads,
+                pcTv: _pcTv,
                 selected: TvSideDestination.downloads,
                 onSelect: _sideSelect,
                 onEnterContent: _focusEntryLater,

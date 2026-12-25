@@ -1586,6 +1586,8 @@ class V3HomeState extends State<V3Home> {
     // 宽屏内容限宽约 1680 居中：超宽屏边距随之增大，板块/卡片不被拉散。
     final inset = form == FormFactor.phone
         ? 16.0
+        : AppScope.pcTvLayoutOf(context)
+        ? pcContentInset
         : V3.pageInset(form) +
               (form == FormFactor.window || form == FormFactor.pad
                   ? math.max(0.0, (screenWidth - 1680) / 2)

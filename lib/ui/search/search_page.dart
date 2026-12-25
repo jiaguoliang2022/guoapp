@@ -430,9 +430,9 @@ class _SearchPageState extends State<SearchPage> {
   /// 认 television），PC 搜索框真键盘打字、autofocus。
   bool get _tvLayout => AppScope.tvLayoutOf(context);
 
-  /// TV 页边距：overscan 只真 TV，PC 用 40。
+  /// TV 页边距：overscan 只真 TV，PC 用 16（315 收窄）。
   double get _inset =>
-      AppScope.pcTvLayoutOf(context) ? 40.0 : televisionInset;
+      AppScope.pcTvLayoutOf(context) ? pcContentInset : televisionInset;
 
   List<DramaContextAction> _contextActions(Drama drama) =>
       dramaContextActions(

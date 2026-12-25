@@ -1472,12 +1472,12 @@ class _CalendarPageState extends State<CalendarPage> {
   @override
   Widget build(BuildContext context) {
     final form = AppScope.formFactorOf(context);
-    // 版式认 tvLayout；overscan 边距只真 TV，PC 用 TV 页边距。
+    // 版式认 tvLayout；overscan 边距只真 TV，PC 用 16（315）。
     final television = AppScope.tvLayoutOf(context);
     final inset = form == FormFactor.television
         ? televisionInset
         : television
-        ? V3.pageInset(FormFactor.television)
+        ? pcContentInset
         : V3.pageInset(form);
     final paged = _swipes(form);
     // 刷新/失败时胶囊与旧列表保留，只在顶部显示刷新指示；

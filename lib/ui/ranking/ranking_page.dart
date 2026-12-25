@@ -1160,9 +1160,12 @@ class _RankingsPageState extends State<RankingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final inset = V3.pageInset(
-      _tv ? FormFactor.television : AppScope.formFactorOf(context),
-    );
+    // PC 照 TV 版式边距 16（315），真 TV 40 不动。
+    final inset = AppScope.pcTvLayoutOf(context)
+        ? pcContentInset
+        : V3.pageInset(
+            _tv ? FormFactor.television : AppScope.formFactorOf(context),
+          );
     // 异步换批/预约/弹窗返回后焦点悬空自救：落回上次落点，
     // 上次落点已被换批拆掉则落返回钮入口，不跳页首乱跑。
     if (_remote) {

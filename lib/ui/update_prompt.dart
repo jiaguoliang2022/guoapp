@@ -130,6 +130,9 @@ Future<void> _checkAppUpdateAtStartup(
   showAppUpdateBanner(
     context,
     version: update.version,
+    // 315 同类修复：横幅「忽略」落盘 ignoredUpdate，
+    // 同版本重启不再重弹（原只藏横幅、每启动再弹）。
+    onIgnore: () => store.setIgnoredUpdate(update.version),
     onView: () async {
       if (!context.mounted) return;
       await _handleStartupUpdateChoice(context, store, current, update);
@@ -143,6 +146,7 @@ void showAppUpdateBanner(
   BuildContext context, {
   required String version,
   required Future<void> Function() onView,
+  VoidCallback? onIgnore,
 }) {
   final messenger = ScaffoldMessenger.of(context);
   final television = AppScope.tvLayoutOf(context);
@@ -163,6 +167,7 @@ void showAppUpdateBanner(
           radius: 20,
           child: TextButton(
             onPressed: () {
+              onIgnore?.call();
               messenger.hideCurrentMaterialBanner();
               restoreFocus();
             },

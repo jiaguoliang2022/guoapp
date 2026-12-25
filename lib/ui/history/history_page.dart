@@ -1036,9 +1036,8 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
     );
   }
 
-  double get _tvInset => AppScope.pcTvLayoutOf(context)
-      ? V3.pageInset(FormFactor.television)
-      : televisionInset;
+  double get _tvInset =>
+      AppScope.pcTvLayoutOf(context) ? pcContentInset : televisionInset;
 
   Widget _television(BuildContext context, _View view) => Focus(
     canRequestFocus: false,

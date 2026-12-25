@@ -16,26 +16,17 @@ import 'group_card.dart';
 import 'pill_button.dart';
 import 'motion/motion_widgets.dart';
 
-/// PC 全套照 TV 栅格列数（内容宽断点）：<1100 五列、
-/// 1100–1500 六列、1500–1900 七列、>1900 八列；
-/// 超宽时卡宽钳 ~260 再加列，不让卡被拉失控。
+/// PC 全套照 TV 栅格列数（315，参考小果窗口化机制）：
+/// 元素尺寸基本恒定、靠列数增减吃宽度，不整体等比放大。
+/// 原断点太粗（内容宽 1500–1900 同为七列），小窗与全屏
+/// 同列同字号观感几乎一样大。新公式按目标卡宽 ~192 算
+/// 列：720 窗内容~624 三列、默认窗~1094 五列、1280 窗
+/// ~1184 六列、1600 窗~1504 七列、1920 全屏~1824 九列，
+/// 卡宽 175–210 基本恒定；超宽同公式加列不失控。
+/// 真 TV 公式不动。
 @visibleForTesting
-int pcTvGridColumns(double width) {
-  final byBreakpoint = width < 1100
-      ? 5
-      : width <= 1500
-      ? 6
-      : width <= 1900
-      ? 7
-      : 8;
-  final byCardClamp = ((width + V3.cardGapTv) / (260 + V3.cardGapTv)).ceil();
-  // 窄窗卡宽下限钳 ~140：内容宽 <~770 时减列不挤小卡。
-  final byCardFloor = ((width + V3.cardGapTv) / (140 + V3.cardGapTv)).floor();
-  return math.min(
-    math.max(byBreakpoint, byCardClamp),
-    math.max(3, byCardFloor),
-  );
-}
+int pcTvGridColumns(double width) =>
+    ((width + V3.cardGapTv) / (192 + V3.cardGapTv)).round().clamp(3, 16);
 
 (int, double, double) _gridLayoutFor(
   FormFactor form,

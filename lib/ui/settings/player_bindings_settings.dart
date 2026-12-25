@@ -123,7 +123,10 @@ class PlayerBindingsSettings extends StatelessWidget {
                 value: 'Esc',
                 subtitle: tr('播放时先关面板/退全屏，再退页'),
               ),
-              SettingsTile(title: tr('展开 / 收起侧栏'), value: 'Ctrl+B'),
+              // 315：新 PC 形态无展开钮/Ctrl+B；旧保险形态
+              // 展开决定汉字显隐，保留其快捷键说明。
+              if (store.pcLegacyLayout)
+                SettingsTile(title: tr('展开 / 收起侧栏'), value: 'Ctrl+B'),
               // 快捷键表按形态口径：新版六入口 Ctrl+1~6，
               // 旧 PC 形态 Ctrl+1~4 切 tab
               // （历史 tab 关时只有 3 个）。

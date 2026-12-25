@@ -1768,7 +1768,11 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _groupList(bool tvLayout) {
-    final left = tvLayout ? televisionInset : 16.0;
+    // PC 照 TV 版式左距 16（315 审查，原 televisionInset 58
+    // 是 TV overscan，PC 浪费）；真 TV 不动。
+    final left = tvLayout
+        ? (AppScope.pcTvLayoutOf(context) ? pcContentInset : televisionInset)
+        : 16.0;
     final hideBack = AppScope.of(context).television;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1823,9 +1827,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ).copyWith(scrollbars: false),
               child: ListView(
                 controller: _groupScroll,
-                padding: tvLayout
-                    ? const EdgeInsets.fromLTRB(televisionInset, 4, 16, 27)
-                    : const EdgeInsets.fromLTRB(16, 4, 12, 24),
+                padding: EdgeInsets.fromLTRB(left, 4, 16, tvLayout ? 27 : 24),
                 children: _groupItems(selected),
               ),
             ),

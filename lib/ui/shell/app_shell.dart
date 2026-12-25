@@ -387,10 +387,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// 版式走 TV 同族（真 TV 或 PC A 方案）。
   bool get _tvLayout => AppScope.of(context).tvLayout;
 
-  /// PC 侧栏展开带字（仅窗口宽 >=1200 可展开，<1200 强制
-  /// 窄栏但保留此状态，窗口拉宽后恢复）。默认窄栏对齐 TV；
-  /// 不写 sideBarExpanded 偏好（那是旧形态的），重启回窄栏。
-  var _pcSideExpanded = false;
+  // 315：PC 侧栏恒窄栏图标+汉字，不再展开（Jordan：
+  // 「展开侧栏没得意义，上面有图标和汉字了」），无展开钮、
+  // 无 Ctrl+B、无展开状态；旧 PC 保险形态的展开保留。
 
   /// PC 壳层根焦点：autofocus 接快捷键；方向键在焦点悬空/
   /// 停根节点时由 _onPcShellKey 转交侧栏段表同键位移。
@@ -593,7 +592,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final _visitedTabs = <AppTab>{_tab};
   var _headerFocused = false;
   var _wasTelevision = false;
-  var _wasPcWide = false;
   var _wasCovered = false;
   AppTab? _wasTab;
   Timer? _exitWindow;
@@ -879,15 +877,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     });
   }
 
-  /// PC 侧栏可展开带字的窗口宽下限；窄于此强制 TV 窄栏。
-  static const pcSideExpandMinWidth = 1200.0;
-
-  bool get _pcSideExpandable =>
-      _pcTv && MediaQuery.sizeOf(context).width >= pcSideExpandMinWidth;
-
   /// 侧栏钮序：TV/PC 六项发现/推荐/追剧/历史/下载/设置
-  /// （无发现 tab 时五项），PC 宽窗末尾多展开/收起
-  /// 钮；平板 tab 们+日历（无数据跳过）+设置。
+  /// （无发现 tab 时五项，315 起 PC 无展开钮）；平板
+  /// tab 们+日历（无数据跳过）+设置。
   List<FocusNode> get _sideNodes => _tvLayout
       ? [
           if (widget.store.canBrowse) _tabFocus[AppTab.explore.index],
@@ -896,7 +888,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
           _tabFocus[AppTab.history.index],
           _sideDownloadsFocus,
           _sideSettingsFocus,
-          if (_pcSideExpandable) _sideMenuFocus,
         ]
       : [
           for (final tab in _tabs) _tabFocus[tab.index],
@@ -905,7 +896,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ];
 
   /// 壳层被未登记页盖住（详情/播放/其它根路由或 tab
-  /// 子页）：PC 键盘快捷键（Ctrl+1~6/K/F/B）不许穿透
+  /// 子页）：PC 键盘快捷键（Ctrl+1~6/K/F）不许穿透
   /// 它们——播放中 Ctrl+1 退回首页、Ctrl+K 搜索盖播放
   /// 都是这么来的（305 P1）。登记页（推荐/下载/设置/
   /// 搜索）是快捷键自己的替换/关闭对象，不算盖住。
@@ -1130,20 +1121,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     unawaited(_selectDestination(destination));
   }
 
-  /// Ctrl+B 键盘入口：同上不穿透详情/播放/弹窗。
-  void _togglePcSidebarByKeyboard() {
-    if (_coveredByPage || _popupCovered) return;
-    _togglePcSidebar();
-  }
-
-  /// PC Ctrl+B/侧栏底钮折叠展开：宽窗在 TV 窄栏与展开
-  /// 带字间切换；窄窗强制窄栏、按键不改状态（免得拉宽
-  /// 后状态被窄窗误触改掉），焦点原地不动。
-  void _togglePcSidebar() {
-    if (!_pcSideExpandable) return;
-    setState(() => _pcSideExpanded = !_pcSideExpanded);
-  }
-
   void _openCalendar() =>
       openPage(context, (_) => CalendarPage(store: widget.store));
 
@@ -1220,9 +1197,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             event.logicalKey == LogicalKeyboardKey.enter ||
             event.logicalKey == LogicalKeyboardKey.numpadEnter ||
             event.logicalKey == LogicalKeyboardKey.space)) {
-      if (primary == _sideMenuFocus) {
-        _togglePcSidebar();
-      } else if (primary == _sideCalendarFocus) {
+      if (primary == _sideCalendarFocus) {
         _openCalendar();
       } else if (primary == _sideRecommendFocus) {
         _openRecommend();
@@ -1419,20 +1394,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // 发现被藏）；追剧/历史 TV/PC 已是真 tab 不映射。
       _tab = home;
     }
-    // PC 窗口缩放跨 1200 断点保焦：展开钮随断点卸载时
-    // 焦点正停在它上面就落回设置钮，不悬空；其余节点同
-    // 树保留、焦点天然不动。展开状态保留，拉宽自动恢复。
-    final pcWide = pcTv && _pcSideExpandable;
-    if (_wasPcWide &&
-        !pcWide &&
-        FocusManager.instance.primaryFocus == _sideMenuFocus) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && focusNodeAttached(_sideSettingsFocus)) {
-          _sideSettingsFocus.requestFocus();
-        }
-      });
-    }
-    _wasPcWide = pcWide;
     _visitedTabs.add(_tab);
     final stack = NotificationListener<NavigationNotification>(
       onNotification: (_) {
@@ -1623,7 +1584,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// TV 同族壳层（真 TV 与 PC A 方案共用）：窄侧栏六入口
   /// +顶功能区+内容，段表 handler 同一套。PC 差异只在
-  /// 输入层：侧栏可展开带字（宽窗）、底钮/Ctrl+B 折叠、
+  /// 输入层：侧栏恒窄栏图标+汉字（315 去展开钮）、
   /// 内容下保留停靠播放条、push 页走 tab 路由侧栏常驻
   /// （鼠标随时可切，见 openPage 的 window 口径）。
   Widget _tvLayoutShell(Widget pages) {
@@ -1638,7 +1599,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             child: _SideBar(
               television: true,
               pcTv: pc,
-              wide: pc && _pcSideExpandable && _pcSideExpanded,
               tabFocus: _tabFocus,
               menuFocus: _sideMenuFocus,
               calendarFocus: _sideCalendarFocus,
@@ -1659,10 +1619,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
               onSettings: _openSettings,
               onRecommend: _openRecommend,
               onDownloads: _openDownloads,
-              // PC 宽窗侧栏底展开/收起钮（鼠标可达性，键盘
-              // 走 Ctrl+B/段表下键）；窄窗强制窄栏不摆死钮，
-              // 真 TV 无此钮。
-              onToggle: pc && _pcSideExpandable ? _togglePcSidebar : null,
             ),
           ),
           Expanded(
@@ -1837,9 +1793,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // 自身（自定义键位绑这些组合时播放页还能用）。
       if (_popupCovered || _coveredByPage) return KeyEventResult.ignored;
       switch (event.logicalKey) {
-        case LogicalKeyboardKey.keyB:
-          _togglePcSidebarByKeyboard();
-          return KeyEventResult.handled;
         case LogicalKeyboardKey.keyK:
         case LogicalKeyboardKey.keyF:
           _openSearchByKeyboard();
@@ -1904,8 +1857,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   /// PC 双模输入层：鼠标点击/hover/滚轮走控件自身，
-  /// 键盘快捷键与旧形态同口径并扩到六入口——Ctrl+B 折叠
-  /// 展开侧栏、Ctrl+K/F 搜索、Ctrl+1~6 发现/推荐/追剧/历史/
+  /// 键盘快捷键扩到六入口——Ctrl+K/F 搜索、
+  /// Ctrl+1~6 发现/推荐/追剧/历史/
   /// 下载/设置、Esc 退子页（发现批量态先退批量）。
   /// 焦点白边复用 FocusRing 的 highlightMode 机制：键盘
   /// 操作 traditional 显边、鼠标操作 touch 隐边（app.dart
@@ -1917,8 +1870,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         // 编辑后焦点不在壳层链上时也能退页）；此绑定兜底，
         // EscapePopGate 防两路重复退页。
         const SingleActivator(LogicalKeyboardKey.escape): _pcEscape,
-        const SingleActivator(LogicalKeyboardKey.keyB, control: true):
-            _togglePcSidebarByKeyboard,
         const SingleActivator(LogicalKeyboardKey.keyK, control: true):
             _openSearchByKeyboard,
         const SingleActivator(LogicalKeyboardKey.keyF, control: true):
@@ -2139,11 +2090,15 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       child: SafeArea(
         bottom: false,
         child: SizedBox(
-          height: 72,
+          // PC 顶栏收高（315 审查：72 对鼠标过高，钮 54 不变）；
+          // 真 TV 72 不动。
+          height: _pcTv ? 60 : 72,
           child: Padding(
-            // 与首页内容 inset（40）对齐，站源钮左缘与
-            // 分类胶囊/栅格首列同列。
-            padding: const EdgeInsets.symmetric(horizontal: 40),
+            // 与首页内容 inset 对齐（PC 16/真 TV 40，315），
+            // 站源钮左缘与分类胶囊/栅格首列同列。
+            padding: EdgeInsets.symmetric(
+              horizontal: _pcTv ? pcContentInset : 40,
+            ),
             child: Row(
               children: [
                 if (source == null)
@@ -2394,9 +2349,6 @@ typedef _SideMetrics = ({
   double iconSize,
   double labelSize,
   EdgeInsets labelPadding,
-
-  /// PC 展开带字横排（图标左文字右）；TV 窄栏竖排为 false。
-  bool horizontal,
 });
 
 /// TV 侧栏宽度（301 糖葫芦实测校准）：模拟器 1600px 宽
@@ -2409,32 +2361,25 @@ typedef _SideMetrics = ({
 double televisionSideBarWidth(double logicalWidth) =>
     (logicalWidth * 0.075).clamp(72, 120);
 
+/// PC 侧栏宽度（315）：固定窄宽 64，不随窗宽放大——
+/// 图标 24+两字汉字 14 刚好容纳（Jordan 特写反馈
+/// 「这个侧边栏太宽了」，图标汉字只占中间一小条）；
+/// 全屏侧栏不变宽，省下横向全给内容。点击热区
+/// 52×64 够大。真 TV 公式不动。
+double pcSideBarWidth(double logicalWidth) => 64;
+
 _SideMetrics _sideMetrics({
   required bool desktop,
   required bool expanded,
   bool compact = false,
   bool television = false,
-  bool wide = false,
+  bool pcTv = false,
   double screenWidth = 1280,
 }) => television
     ? () {
-        if (wide) {
-          // PC 展开带字：与旧形态展开宽同为 208，图标左
-          // 文字右横排，六入口/选中红/焦点白边不变。
-          return (
-            width: 208.0,
-            inset: 12.0,
-            top: 24.0,
-            menuGap: 12.0,
-            spacing: 6.0,
-            itemHeight: 56.0,
-            iconSize: 26.0,
-            labelSize: 16.0,
-            labelPadding: EdgeInsets.zero,
-            horizontal: true,
-          );
-        }
-        final width = televisionSideBarWidth(screenWidth);
+        final width = pcTv
+            ? pcSideBarWidth(screenWidth)
+            : televisionSideBarWidth(screenWidth);
         final roomy = width >= 100;
         return (
           // TV 侧栏对齐糖葫芦窄栏：图标上文字下竖排，
@@ -2442,7 +2387,7 @@ _SideMetrics _sideMetrics({
           // 白细边区分三态。不写 sideBarExpanded 偏好。
           // PC 矮窗 compact 收一档，六入口不溢出。
           width: width,
-          inset: 10.0,
+          inset: pcTv ? 6.0 : 10.0,
           top: compact ? 12.0 : 24.0,
           menuGap: 12.0,
           spacing: compact ? 4.0 : 6.0,
@@ -2450,7 +2395,6 @@ _SideMetrics _sideMetrics({
           iconSize: compact ? 22.0 : (roomy ? 28.0 : 24.0),
           labelSize: compact ? 13.0 : (roomy ? 15.0 : 14.0),
           labelPadding: EdgeInsets.zero,
-          horizontal: false,
         );
       }()
     : desktop
@@ -2469,7 +2413,6 @@ _SideMetrics _sideMetrics({
         labelSize: 14,
         // 收起时图标在窄栏内居中：栏宽 68、内边距 10、图标 22。
         labelPadding: EdgeInsets.fromLTRB(expanded ? 15 : 13, 0, 14, 0),
-        horizontal: false,
       )
     : (
         // 平板侧栏一个图标宽：72 宽只放图标，
@@ -2489,7 +2432,6 @@ _SideMetrics _sideMetrics({
         // 图标态居中：栏宽 72、内边距 12、胶囊宽 48、图标 22，
         // 左填充 (48-22)/2=13。
         labelPadding: EdgeInsets.fromLTRB(expanded ? 14 : 13, 0, 12, 0),
-        horizontal: false,
       );
 
 class _FreezeOffstage extends StatefulWidget {
@@ -2599,7 +2541,6 @@ class _SideBar extends StatefulWidget {
     this.v3 = false,
     this.television = false,
     this.pcTv = false,
-    this.wide = false,
     required this.selected,
     required this.expanded,
     required this.badged,
@@ -2633,16 +2574,13 @@ class _SideBar extends StatefulWidget {
 
   /// TV 同族侧栏对齐糖葫芦窄栏、六项连续排列
   /// （发现/推荐/追剧/历史/下载/设置），无日历项；推荐/下载/
-  /// 设置是 push 动作项。真 TV 无菜单钮/顶底 Spacer，
-  /// PC A 方案宽窗底多展开钮（onToggle 非空时）。
+  /// 设置是 push 动作项。真 TV/PC 新形态无展开钮
+  /// （315）；onToggle 只旧 PC 保险形态非空。
   final bool television;
 
   /// PC A 方案（television 版式 + 双模输入）：矮窗 compact
-  /// 收档、宽窗可展开带字。
+  /// 收档、侧栏宽走 PC 公式（315 收窄）。
   final bool pcTv;
-
-  /// PC 展开带字横排（调用方已按窗口宽 >=1200 门控）。
-  final bool wide;
   final FocusNode? recommendFocus;
   final FocusNode? downloadsFocus;
   final VoidCallback? onRecommend;
@@ -2681,7 +2619,7 @@ class _SideBarState extends State<_SideBar> {
           (!widget.television || widget.pcTv) &&
           MediaQuery.sizeOf(context).height < 540,
       television: widget.television,
-      wide: widget.wide,
+      pcTv: widget.pcTv,
       screenWidth: MediaQuery.sizeOf(context).width,
     );
     Widget tabItem(int order, AppTab tab) => _SideItem(
@@ -2785,31 +2723,6 @@ class _SideBarState extends State<_SideBar> {
                           destination: TvSideDestination.settings,
                           onTap: widget.onSettings,
                         ),
-                        // PC 宽窗展开/收起钮沉底（鼠标入口，
-                        // Ctrl+B 同效）；真 TV/PC 窄窗不摆。
-                        if (onToggle != null) ...[
-                          const Spacer(),
-                          Align(
-                            alignment: widget.wide
-                                ? Alignment.centerLeft
-                                : Alignment.center,
-                            child: FocusTraversalOrder(
-                              order: const NumericFocusOrder(7),
-                              child: BarButton(
-                                key: const ValueKey('side-toggle'),
-                                focusNode: widget.menuFocus,
-                                size: 44,
-                                icon: widget.wide
-                                    ? Icons.menu_open_rounded
-                                    : Icons.menu_rounded,
-                                tooltip: widget.wide
-                                    ? tr('收起侧栏（Ctrl+B）')
-                                    : tr('展开侧栏（Ctrl+B）'),
-                                onPressed: onToggle,
-                              ),
-                            ),
-                          ),
-                        ],
                       ]
                     : [
                         if (onToggle != null)
@@ -2869,12 +2782,11 @@ class _SideBarState extends State<_SideBar> {
   }
 }
 
-/// TV 窄侧栏入口（糖葫芦版式）：图标上、文字下竖排居中，
-/// 无整宽白色胶囊。选中 = 红色图标+红字（糖葫芦实测
-/// #F50F23）；聚焦 = 白色细边（FocusRing）。三态可辨：
-/// 聚焦未选中灰+白边、选中未聚焦红无边、两者叠加红+白边。
-/// PC 展开带字时横排（图标左文字右）+选中淡底，鼠标
-/// hover 淡高亮（真 TV 无 hover、版式不变）。
+/// TV/PC 窄侧栏入口（糖葫芦版式）：图标上、文字下竖排
+/// 居中，无整宽白色胶囊。选中 = 红色图标+红字（糖葫芦
+/// 实测 #F50F23）；聚焦 = 白色细边（FocusRing）。三态
+/// 可辨：聚焦未选中灰+白边、选中未聚焦红无边、两者
+/// 叠加红+白边。PC 鼠标 hover 淡高亮（真 TV 无 hover）。
 class _TvSideEntry extends StatelessWidget {
   const _TvSideEntry({
     this.itemKey,
@@ -2930,34 +2842,19 @@ class _TvSideEntry extends StatelessWidget {
           onTap: onTap,
           child: Ink(
             decoration: BoxDecoration(
-              // PC 展开态选中淡底帮鼠标定位；窄栏/TV 不加，
-              // 保持糖葫芦无胶囊口径。
-              color: metrics.horizontal && selected
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : Colors.transparent,
+              color: Colors.transparent,
               borderRadius: BorderRadius.circular(16),
             ),
             child: SizedBox(
               height: metrics.itemHeight,
-              child: metrics.horizontal
-                  ? Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Row(
-                        children: [
-                          badge?.call(iconWidget) ?? iconWidget,
-                          const SizedBox(width: 14),
-                          Expanded(child: text),
-                        ],
-                      ),
-                    )
-                  : Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        badge?.call(iconWidget) ?? iconWidget,
-                        const SizedBox(height: 4),
-                        text,
-                      ],
-                    ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  badge?.call(iconWidget) ?? iconWidget,
+                  const SizedBox(height: 4),
+                  text,
+                ],
+              ),
             ),
           ),
         ),
@@ -3274,12 +3171,16 @@ class TvSideRail extends StatefulWidget {
     required this.onSelect,
     required this.onEnterContent,
     this.downloads,
+    this.pcTv = false,
   });
   final LocalStore store;
   final TvSideDestination selected;
   final ValueChanged<TvSideDestination> onSelect;
   final VoidCallback onEnterContent;
   final DownloadOverview? downloads;
+
+  /// PC 照 TV 版式时侧栏走 PC 窄宽公式（315），与壳层一致。
+  final bool pcTv;
 
   @override
   State<TvSideRail> createState() => TvSideRailState();
@@ -3371,6 +3272,7 @@ class TvSideRailState extends State<TvSideRail> {
       onKeyEvent: _onKey,
       child: _SideBar(
         television: true,
+        pcTv: widget.pcTv,
         tabFocus: _tabFocus,
         menuFocus: _menuFocus,
         calendarFocus: _calendarFocus,

@@ -1289,10 +1289,9 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
     );
   }
 
-  /// TV 页边距：overscan 只真 TV，PC 用 TV 页边距 40。
-  double get _tvInset => AppScope.pcTvLayoutOf(context)
-      ? V3.pageInset(FormFactor.television)
-      : televisionInset;
+  /// TV 页边距：overscan 只真 TV，PC 用 16（315 收窄）。
+  double get _tvInset =>
+      AppScope.pcTvLayoutOf(context) ? pcContentInset : televisionInset;
 
   Widget _television(BuildContext context, _View view) => Focus(
     canRequestFocus: false,
