@@ -195,19 +195,15 @@ void main() {
 
     for (final platform in [TargetPlatform.macOS, TargetPlatform.linux]) {
       test(
-        '$platform relaxes the minimum before resizing and resets it after restore',
+        '$platform resizes within the 50x50 minimum',
         () async {
           debugDefaultTargetPlatformOverride = platform;
-          // 315 最小窗降到 720×480：目标高 458 低于最小高，
-          // 仍须先放宽最小尺寸、恢复后再设回。
           final w = _Window()..outer = const Size(1016, 640);
           await w.fit(2.39, client: const Size(1000, 600));
           await w.wide.restore();
           expect(w.writes, [
-            ('minimum', const Size(720, 458)),
             ('size', const Size(1016, 458)),
             ('size', const Size(1016, 640)),
-            ('minimum', desktopMinimumSize),
           ]);
         },
       );
@@ -238,7 +234,7 @@ void main() {
 
     for (final mode in ['maximized', 'fullscreen', 'mini']) {
       test(
-        'leaving wide while $mode skips resize and preserves mini minimum',
+        'leaving wide while $mode skips resize',
         () async {
           final w = _Window()..outer = const Size(1016, 640);
           await w.fit(2.39, client: const Size(1000, 600));
@@ -249,10 +245,7 @@ void main() {
           await w.fit(16 / 9);
           expect(w.wide.active, isTrue);
           await w.wide.restore();
-          expect(
-            w.writes,
-            mode == 'mini' ? isEmpty : [('minimum', desktopMinimumSize)],
-          );
+          expect(w.writes, isEmpty);
           expect(w.wide.active, isFalse);
         },
       );
