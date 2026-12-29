@@ -52,6 +52,7 @@ class FlutterWindow : public Win32Window {
   bool SetWindowFrame(const flutter::EncodableMap& args);
   bool SetBossKey(const flutter::EncodableMap* args);
   void ToggleHidden();
+  void SyncWindowVisibility();
 
   // The project to run.
   flutter::DartProject project_;
@@ -88,6 +89,7 @@ class FlutterWindow : public Win32Window {
   LONG style_before_mini_ = 0;
   WINDOWPLACEMENT placement_before_mini_{};
   mini_edge_snap::Controller edge_snap_;
+  bool window_visible_ = true;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -16,6 +16,7 @@ import 'boss_key.dart';
 import 'crash_reporter.dart';
 import 'core_bridge.dart';
 import 'diary_service.dart';
+import 'desktop_window_visibility.dart';
 import 'image_cache_budget.dart';
 import 'local_files.dart';
 import 'local_resources.dart';
@@ -222,9 +223,10 @@ class _AppBootstrapState extends State<AppBootstrap>
     DiaryService.add('[App] 生命周期：${state.name}');
     // 切后台/退出上传：指纹未变直接跳过，失败不阻塞，
     // 状态在设置「数据中心」里可见。
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.detached) {
+    if ((state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.detached) &&
+        !desktopAppVisible(state)) {
       unawaited(SyncService.instance.pushOnBackground());
     }
     if (state == AppLifecycleState.resumed) {

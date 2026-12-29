@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app_device.dart';
 import 'app_language.dart';
 import 'core_bridge.dart';
+import 'desktop_window_visibility.dart';
 import 'diary_service.dart';
 import 'media_controls.dart';
 import 'mini_edge_snap.dart';
@@ -104,6 +105,7 @@ Future<bool> _register(BossKey? value) async {
 
 Future<void> _handle(MethodCall call) async {
   if (call.method == 'bossKeyHidden') MediaControls.instance.pause();
+  handleDesktopWindowVisibilityCall(call);
   handleMiniEdgeCall(call);
   PictureInPicture.instance.handleDesktopCall(call);
 }

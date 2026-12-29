@@ -1,10 +1,14 @@
 import 'dart:ui' show AppLifecycleState;
 
 import 'package:duanju_app/background_playback.dart';
+import 'package:duanju_app/desktop_window_visibility.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/playback_session.dart';
 import 'package:duanju_app/ui/player/playback_handle.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart' show MethodCall;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_player.dart';
@@ -282,4 +286,34 @@ void main() {
     expect(dock(listenMode: true, usable: false), isFalse);
     expect(dock(listenMode: true, forceDispose: true), isFalse);
   });
+
+  test(
+    'desktop hidden lifecycle pauses only when the window is actually hidden',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        desktopWindowVisible.value = true;
+      });
+      final store = await openStore();
+      final controller = BackgroundPlaybackController();
+      addTearDown(controller.dispose);
+      final (handle, _) = await _createHandle(store, id: 'alpha');
+      controller.dock(handle);
+
+      handleDesktopWindowVisibilityCall(
+        const MethodCall('windowVisibilityChanged', true),
+      );
+      controller.syncAppLifecycle(AppLifecycleState.hidden);
+      expect(handle.session.paused, isFalse);
+      expect(desktopAppVisible(AppLifecycleState.hidden), isTrue);
+
+      handleDesktopWindowVisibilityCall(
+        const MethodCall('windowVisibilityChanged', false),
+      );
+      controller.syncAppLifecycle(AppLifecycleState.hidden);
+      expect(handle.session.paused, isTrue);
+      expect(desktopAppVisible(AppLifecycleState.hidden), isFalse);
+    },
+  );
 }
