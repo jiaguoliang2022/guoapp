@@ -88,10 +88,12 @@ class SilentStallWatchdog {
 
   DateTime? _since;
   Duration? _position;
+  bool _fired = false;
 
   void reset() {
     _since = null;
     _position = null;
+    _fired = false;
   }
 
   bool tick({
@@ -109,10 +111,16 @@ class SilentStallWatchdog {
     if (_position != position) {
       _position = position;
       _since = now;
+      _fired = false;
       return false;
     }
+    if (_fired) return false;
     _since ??= now;
-    return now.difference(_since!) >= timeout;
+    if (now.difference(_since!) >= timeout) {
+      _fired = true;
+      return true;
+    }
+    return false;
   }
 }
 
