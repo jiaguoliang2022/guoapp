@@ -449,6 +449,7 @@ class PlaybackSession extends ChangeNotifier {
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
   final _recovery = PlaybackRecovery();
+  bool _cancelRetried = false;
 
   /// 开播后台任务错峰：下一季预热/周期进度保存经它启动，
   /// 与开播 5 秒预载启动闸门错开（启动间隔预算 400ms），
@@ -472,6 +473,7 @@ class PlaybackSession extends ChangeNotifier {
   /// 持续缓冲 10 秒看门狗：健康检查每秒喂数，触发后走
   /// 现有自动换线（已试记录防循环），见 _checkHealth。
   final _bufferingWatchdog = BufferingWatchdog();
+  final _silentStall = SilentStallWatchdog();
 
   /// 60 帧补帧实际状态（mpv only）：_interpolationActive 由
   /// 采样回读 mpv interpolation 属性确认，不凭开关猜；
@@ -850,13 +852,17 @@ class PlaybackSession extends ChangeNotifier {
 
   void _syncHealthTimer() {
     if (_shouldMonitorHealth) {
-      _healthTimer ??= Timer.periodic(
-        const Duration(seconds: 1),
-        (_) => _checkHealth(),
-      );
+      if (_healthTimer == null) {
+        _silentStall.reset();
+        _healthTimer = Timer.periodic(
+          const Duration(seconds: 1),
+          (_) => _checkHealth(),
+        );
+      }
     } else {
       _healthTimer?.cancel();
       _healthTimer = null;
+      _silentStall.reset();
       _health.reset();
       // 不监测期间（加载/暂停/后台/报错）缓冲不累计，
       // 恢复监测后从零计 10 秒，不拿旧账立刻换线。
@@ -920,6 +926,21 @@ class PlaybackSession extends ChangeNotifier {
         '播放=${player.state.playing} 缓冲=${player.state.buffering}',
       );
       unawaited(_recover('position_stalled_20s'));
+    }
+    if (_silentStall.tick(
+      playing: player.state.playing,
+      buffering: player.state.buffering,
+      playIntent: _playIntent,
+      completed: player.state.completed,
+      position: player.state.position,
+      now: DateTime.now(),
+    )) {
+      _diary(
+        '[Play] 静默停滞检测 位置=${player.state.position.inSeconds}s '
+        '播放=${player.state.playing} 缓冲=${player.state.buffering}',
+      );
+      unawaited(_recover('silent_stall'));
+      return;
     }
     // 补帧掉帧采样节流：健康检查 1 秒一轮，隔轮采样，
     // 属性回读不进每秒热路径。
@@ -2177,7 +2198,7 @@ class PlaybackSession extends ChangeNotifier {
     _localFailure = current.local;
     _loginRequired = false;
     final symptom = switch (reason) {
-      'position_stalled_20s' => tr('画面长时间没有进度'),
+      'position_stalled_20s', 'silent_stall' => tr('画面长时间没有进度'),
       'buffering_stalled_10s' => tr('持续缓冲没有恢复'),
       'early_completion' => tr('视频提前结束'),
       'open_exception' => tr('视频打开失败'),
@@ -2494,6 +2515,7 @@ class PlaybackSession extends ChangeNotifier {
     bool applyIntro = true,
   }) async {
     if (!_usable || index < 0 || index >= detail.episodes.length) return;
+    if (recovery == null) _cancelRetried = false;
     _queueRetryAt = DateTime(2000);
     _standbyRetryAt = DateTime(2000);
     endBoost();
@@ -2722,6 +2744,17 @@ class PlaybackSession extends ChangeNotifier {
           }
           if (_current(ticket)) {
             _outroAdvancing = false;
+            if (_diagnostic(error) == 'context canceled' && !_cancelRetried) {
+              _cancelRetried = true;
+              unawaited(
+                play(
+                  _index,
+                  position: position,
+                  recovery: PlaybackRecoveryAction.refresh,
+                ),
+              );
+              return;
+            }
             _diary('[Play] 无法播放：${_diagnostic(error)}');
             _loading = false;
             _localFailure = error is AppFailure && error.code == 'local_media';

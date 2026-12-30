@@ -83,6 +83,39 @@ class BufferingWatchdog {
   }
 }
 
+class SilentStallWatchdog {
+  static const timeout = Duration(seconds: 8);
+
+  DateTime? _since;
+  Duration? _position;
+
+  void reset() {
+    _since = null;
+    _position = null;
+  }
+
+  bool tick({
+    required bool playing,
+    required bool buffering,
+    required bool playIntent,
+    required bool completed,
+    required Duration position,
+    required DateTime now,
+  }) {
+    if (!playIntent || completed || playing || buffering) {
+      reset();
+      return false;
+    }
+    if (_position != position) {
+      _position = position;
+      _since = now;
+      return false;
+    }
+    _since ??= now;
+    return now.difference(_since!) >= timeout;
+  }
+}
+
 /// 预开下一集的节流门（305）：当前集缓冲领先 ≥8 秒才预开
 /// （standby 预开/队列入队），不与当前集抢带宽。例外：
 /// 本地集不占带宽、缓冲领先上报不可信的播放器（iOS mpv
