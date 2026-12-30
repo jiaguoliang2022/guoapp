@@ -15,6 +15,8 @@ import 'picture_in_picture.dart';
 
 const _preferenceKey = 'bossKey';
 const _enabledPreferenceKey = 'bossKeyEnabled';
+const _maximizePreferenceKey = 'windowMaximizeKey';
+const _maximizeEnabledPreferenceKey = 'windowMaximizeKeyEnabled';
 final _keyPattern = RegExp(r'^([A-Z0-9]|F([1-9]|1[0-2]))$');
 
 @immutable
@@ -90,18 +92,26 @@ class BossKey {
 
 final bossKey = ValueNotifier<BossKey?>(null);
 final bossKeyEnabled = ValueNotifier<bool>(false);
+final windowMaximizeKey = ValueNotifier<BossKey?>(null);
+final windowMaximizeKeyEnabled = ValueNotifier<bool>(false);
 
-Future<bool> _register(BossKey? value) async {
+Future<bool> _registerHotKey(String method, BossKey? value) async {
   try {
-    return await AppDevice.channel.invokeMethod<bool>(
-          'setBossKey',
-          value?._arguments,
-        ) ??
+    return await AppDevice.channel.invokeMethod<bool>(method, value?._arguments) ??
         false;
   } catch (_) {
     return false;
   }
 }
+
+Future<bool> _register(BossKey? value) =>
+    _registerHotKey('setBossKey', value);
+
+Future<bool> _registerMaximize(BossKey? value) =>
+    _registerHotKey('setMaximizeKey', value);
+
+bool _sameKey(BossKey? first, BossKey? second) =>
+    first != null && second != null && first.encoded == second.encoded;
 
 Future<void> _handle(MethodCall call) async {
   if (call.method == 'bossKeyHidden') MediaControls.instance.pause();
@@ -127,9 +137,45 @@ Future<void> suspendBossKey() => _register(null);
 Future<void> resumeBossKey() =>
     _register(bossKeyEnabled.value ? bossKey.value : null);
 
+Future<void> restoreWindowMaximizeKey() async {
+  AppDevice.channel.setMethodCallHandler(_handle);
+  final preferences = await SharedPreferences.getInstance();
+  final value = BossKey.parse(preferences.getString(_maximizePreferenceKey));
+  final enabled =
+      preferences.getBool(_maximizeEnabledPreferenceKey) ?? value != null;
+  windowMaximizeKey.value = value;
+  windowMaximizeKeyEnabled.value = value != null && enabled;
+  if (windowMaximizeKeyEnabled.value &&
+      value != null &&
+      !await _registerMaximize(value)) {
+    DiaryService.add('[App] 窗口最大化快捷键 ${value.label} 注册失败，可能已被其他程序占用');
+  }
+}
+
+Future<void> suspendWindowMaximizeKey() => _registerMaximize(null);
+
+Future<void> resumeWindowMaximizeKey() => _registerMaximize(
+  windowMaximizeKeyEnabled.value ? windowMaximizeKey.value : null,
+);
+
+Future<void> suspendDesktopHotKeys() => Future.wait([
+  suspendBossKey(),
+  suspendWindowMaximizeKey(),
+]).then((_) {});
+
+Future<void> resumeDesktopHotKeys() => Future.wait([
+  resumeBossKey(),
+  resumeWindowMaximizeKey(),
+]).then((_) {});
+
 Future<void> setBossKey(BossKey? value) async {
   final shouldRegister =
       value != null && (bossKeyEnabled.value || bossKey.value == null);
+  if (shouldRegister &&
+      windowMaximizeKeyEnabled.value &&
+      _sameKey(value, windowMaximizeKey.value)) {
+    throw AppFailure(tr('该快捷键已被窗口最大化快捷键占用'));
+  }
   if (shouldRegister && !await _register(value)) {
     await resumeBossKey();
     throw AppFailure(tr('{0} 已被其他程序占用', [value.label]));
@@ -153,6 +199,10 @@ Future<void> setBossKeyEnabled(bool enabled) async {
   final value = bossKey.value;
   if (enabled) {
     if (value == null) return;
+    if (windowMaximizeKeyEnabled.value &&
+        _sameKey(value, windowMaximizeKey.value)) {
+      throw AppFailure(tr('该快捷键已被窗口最大化快捷键占用'));
+    }
     if (!await _register(value)) {
       throw AppFailure(tr('{0} 已被其他程序占用', [value.label]));
     }
@@ -162,4 +212,50 @@ Future<void> setBossKeyEnabled(bool enabled) async {
   final preferences = await SharedPreferences.getInstance();
   await preferences.setBool(_enabledPreferenceKey, enabled);
   bossKeyEnabled.value = enabled;
+}
+
+Future<void> setWindowMaximizeKey(BossKey? value) async {
+  final shouldRegister =
+      value != null &&
+      (windowMaximizeKeyEnabled.value || windowMaximizeKey.value == null);
+  if (shouldRegister &&
+      bossKeyEnabled.value &&
+      _sameKey(value, bossKey.value)) {
+    throw AppFailure(tr('该快捷键已被老板键占用'));
+  }
+  if (shouldRegister && !await _registerMaximize(value)) {
+    await resumeWindowMaximizeKey();
+    throw AppFailure(tr('{0} 已被其他程序占用', [value.label]));
+  }
+  if (!shouldRegister) await _registerMaximize(null);
+  final preferences = await SharedPreferences.getInstance();
+  if (value == null) {
+    await preferences.remove(_maximizePreferenceKey);
+    await preferences.setBool(_maximizeEnabledPreferenceKey, false);
+    windowMaximizeKey.value = null;
+    windowMaximizeKeyEnabled.value = false;
+  } else {
+    await preferences.setString(_maximizePreferenceKey, value.encoded);
+    await preferences.setBool(_maximizeEnabledPreferenceKey, shouldRegister);
+    windowMaximizeKey.value = value;
+    windowMaximizeKeyEnabled.value = shouldRegister;
+  }
+}
+
+Future<void> setWindowMaximizeKeyEnabled(bool enabled) async {
+  final value = windowMaximizeKey.value;
+  if (enabled) {
+    if (value == null) return;
+    if (bossKeyEnabled.value && _sameKey(value, bossKey.value)) {
+      throw AppFailure(tr('该快捷键已被老板键占用'));
+    }
+    if (!await _registerMaximize(value)) {
+      throw AppFailure(tr('{0} 已被其他程序占用', [value.label]));
+    }
+  } else {
+    await _registerMaximize(null);
+  }
+  final preferences = await SharedPreferences.getInstance();
+  await preferences.setBool(_maximizeEnabledPreferenceKey, enabled);
+  windowMaximizeKeyEnabled.value = enabled;
 }

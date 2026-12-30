@@ -1719,6 +1719,8 @@ class LocalStore extends ChangeNotifier {
         'showLoginModules',
         'bossKey',
         'bossKeyEnabled',
+        'windowMaximizeKey',
+        'windowMaximizeKeyEnabled',
         // 扫码推送接收开关恢复默认（TV 自动开、PC/手机关），
         // 重置后不留手动开启的接收端（305 P3）。
         'remoteReceiverEnabled',

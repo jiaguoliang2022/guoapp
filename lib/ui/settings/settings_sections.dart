@@ -199,7 +199,17 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   ),
   (
     title: tr('快捷键'),
-    keywords: '快捷键 键位 全屏 倍速 弹幕 搜索 返回 Ctrl F Esc',
+    keywords: '快捷键 键位 全屏 倍速 弹幕 搜索 返回 Ctrl F Esc 最大化 还原',
+    group: SettingsGroup.bindings,
+  ),
+  (
+    title: tr('最大化 / 向下还原'),
+    keywords: '最大化 还原 窗口 快捷键',
+    group: SettingsGroup.bindings,
+  ),
+  (
+    title: tr('启用窗口最大化快捷键'),
+    keywords: '最大化 还原 窗口 快捷键 开关',
     group: SettingsGroup.bindings,
   ),
   (title: tr('追剧更新提醒'), keywords: '通知 提醒 追剧 新集 新季', group: SettingsGroup.about),
@@ -467,6 +477,9 @@ bool settingsSearchEntryVisible(
   // 控制组：分组本身桌面非 TV 才可见，组内再分平台。
   if (matches('快捷键')) return desktopPlatform && !television;
   if (matches('老板键') || matches('启用老板键')) {
+    return (Platform.isWindows || Platform.isMacOS) && !television;
+  }
+  if (matches('最大化 / 向下还原') || matches('启用窗口最大化快捷键')) {
     return (Platform.isWindows || Platform.isMacOS) && !television;
   }
   if (matches('小窗贴边隐藏') || matches('贴边自动暂停')) {
@@ -1692,7 +1705,7 @@ class SettingsSection extends StatelessWidget {
                   '只重置当前用户的倍速、画质、弹幕、手势、播放内核与解码方式，其他用户不受影响。\n历史、收藏、追剧、接口和模块不受影响。',
                 )
               : tr(
-                  '外观、语言、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发、在线模块仓库地址也恢复默认，老板键会被清除。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、用户、TMDB 密钥、隐私浏览开关、站源开关与顺序、WebDAV 自动同步配置（地址、账号与自动同步开关不动）。',
+                  '外观、语言、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发、在线模块仓库地址也恢复默认，老板键与窗口快捷键会被清除。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、用户、TMDB 密钥、隐私浏览开关、站源开关与顺序、WebDAV 自动同步配置（地址、账号与自动同步开关不动）。',
                 ),
         ),
         actions: [
@@ -1738,6 +1751,7 @@ class SettingsSection extends StatelessWidget {
         }
         await step(store.resetAllSettings);
         await step(() => setBossKey(null));
+        await step(() => setWindowMaximizeKey(null));
         await step(() => editor.save(const ResourceSettings()));
         await step(() => setWindowOnTop(false));
         await step(() => setMiniWindowOnTop(true));

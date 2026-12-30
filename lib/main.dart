@@ -104,6 +104,7 @@ Future<void> main() async {
     await Future.wait([
       restoreWindowOnTop(),
       if (Platform.isWindows || Platform.isMacOS) restoreBossKey(),
+      if (Platform.isWindows || Platform.isMacOS) restoreWindowMaximizeKey(),
       if (Platform.isWindows) restoreMiniEdgeSnap(),
     ]);
   }

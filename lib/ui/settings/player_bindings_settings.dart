@@ -59,6 +59,8 @@ class PlayerBindingsSettings extends StatelessWidget {
               children: [
                 const BossKeyTile(),
                 const BossKeySwitchTile(),
+                const WindowMaximizeKeyTile(),
+                const WindowMaximizeKeySwitchTile(),
                 if (Platform.isWindows)
                   ValueListenableBuilder(
                     valueListenable: miniEdgeSnap,

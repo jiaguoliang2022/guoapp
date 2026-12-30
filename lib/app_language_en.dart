@@ -1374,6 +1374,17 @@ const englishTexts = <String, String>{
   '未设置': 'Not set',
   '全局快捷键：{0}，按下后隐藏或恢复窗口并暂停播放':
       'Global shortcut: {0}. Press it to hide or restore the window and pause playback',
+  '最大化 / 向下还原': 'Maximize / Restore',
+  '在任何程序里按下快捷键，切换窗口最大化与还原':
+      'Press the shortcut in any program to toggle window maximize and restore',
+  '启用窗口最大化快捷键': 'Enable window maximize shortcut',
+  '先设置上方「最大化 / 向下还原」快捷键，再开启':
+      'Set the Maximize / Restore shortcut above first, then enable',
+  '全局快捷键：{0}，按下后最大化或还原窗口':
+      'Global shortcut: {0}. Press it to maximize or restore the window',
+  '该快捷键已被老板键占用': 'This shortcut is already used by the boss key',
+  '该快捷键已被窗口最大化快捷键占用':
+      'This shortcut is already used by the window maximize shortcut',
   '按下新的快捷键：字母、数字或 F1~F12，可搭配修饰键。':
       'Press a new shortcut: a letter, number or F1–F12, optionally with modifiers.',
   '当前：{0}': 'Current: {0}',
@@ -2028,8 +2039,10 @@ const englishTexts = <String, String>{
   '已关闭，可用下方开关重新开启': 'Off — turn it back on with the switch below',
   '先点上方「老板键」设置快捷键，再开启':
       'Set the shortcut under Boss key above first, then enable',
-  '老板键、小窗贴边与播放器键位': 'Boss key, mini-window edge hide and player keys',
-  '老板键与播放器键位': 'Boss key and player keys',
+  '老板键、窗口最大化、小窗贴边与播放器键位':
+      'Boss key, window maximize, mini-window edge hide and player keys',
+  '老板键、窗口最大化与播放器键位':
+      'Boss key, window maximize and player keys',
   '需先打开下载完成后自动导出': 'Turn on auto-export after download first',
   '已取消，当前接口未切换，剩余 {0} 个未安装':
       'Cancelled; current interface unchanged, {0} sites not installed',
@@ -2182,8 +2195,8 @@ const englishTexts = <String, String>{
       'Appearance, playback, danmaku, download, notification and update preferences return to defaults, as do proxy and download concurrency.\nKept: history, favorites, follows, searches, configs, installed modules and users.',
   '只重置当前用户的倍速、画质、弹幕、手势、播放内核与解码方式，其他用户不受影响。\n历史、收藏、追剧、接口和模块不受影响。':
       'Only the current user\'s speed, quality, danmaku, gestures, engine and decoding return to defaults; other users are unaffected.\nHistory, favorites, follows, configs and modules are unaffected.',
-  '外观、语言、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发、在线模块仓库地址也恢复默认，老板键会被清除。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、用户、TMDB 密钥、隐私浏览开关、站源开关与顺序、WebDAV 自动同步配置（地址、账号与自动同步开关不动）。':
-      'Appearance, language, playback, danmaku, download, notification and update preferences return to defaults, as do proxy, download concurrency and the online module repository; the boss key is cleared.\nKept: history, favorites, follows, searches, configs, installed modules, users, TMDB key, privacy browsing switch, source switches and order, and the WebDAV auto-sync configuration (address, account and auto-sync switch unchanged).',
+  '外观、语言、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发、在线模块仓库地址也恢复默认，老板键与窗口快捷键会被清除。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、用户、TMDB 密钥、隐私浏览开关、站源开关与顺序、WebDAV 自动同步配置（地址、账号与自动同步开关不动）。':
+      'Appearance, language, playback, danmaku, download, notification and update preferences return to defaults, as do proxy, download concurrency and the online module repository; the boss key and window shortcut are cleared.\nKept: history, favorites, follows, searches, configs, installed modules, users, TMDB key, privacy browsing switch, source switches and order, and the WebDAV auto-sync configuration (address, account and auto-sync switch unchanged).',
   '重置未执行：{0}': 'Reset did not run: {0}',
   '已重置部分设置，后续步骤失败，请再点一次重置补齐：{0}':
       'Some settings were reset, but a later step failed. Tap Reset again to finish: {0}',

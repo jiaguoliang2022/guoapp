@@ -51,7 +51,10 @@ class FlutterWindow : public Win32Window {
   flutter::EncodableValue WindowFrame();
   bool SetWindowFrame(const flutter::EncodableMap& args);
   bool SetBossKey(const flutter::EncodableMap* args);
+  bool SetMaximizeKey(const flutter::EncodableMap* args);
+  bool SetHotKey(int id, const flutter::EncodableMap* args);
   void ToggleHidden();
+  void ToggleMaximized();
   void SyncWindowVisibility();
 
   // The project to run.
