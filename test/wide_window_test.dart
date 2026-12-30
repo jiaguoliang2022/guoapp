@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:duanju_app/app_device.dart';
-import 'package:duanju_app/picture_in_picture.dart';
 import 'package:duanju_app/playback_preferences.dart';
 import 'package:duanju_app/ui/player/window_fullscreen.dart';
 import 'package:duanju_app/wide_window.dart';
