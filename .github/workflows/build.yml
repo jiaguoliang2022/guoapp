@@ -3,6 +3,22 @@ name: Build app packages
 on:
   schedule:
     - cron: '0 20 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'native/**'
+      - 'windows/**'
+      - 'android/**'
+      - 'ios/**'
+      - 'macos/**'
+      - 'linux/**'
+      - 'scripts/**'
+      - 'test/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'bundled-modules/**'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
     inputs:
       release_type:
@@ -27,8 +43,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: app-build-${{ github.event_name == 'schedule' && 'pre-release' || inputs.release_type || 'release' }}-${{ inputs.platforms || 'all' }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'schedule' || inputs.release_type == 'pre-release' }}
+  group: app-build-${{ (github.event_name == 'schedule' || github.event_name == 'push') && 'pre-release' || inputs.release_type || 'release' }}-${{ inputs.platforms || 'all' }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'schedule' || github.event_name == 'push' || inputs.release_type == 'pre-release' }}
 
 env:
   GOPROXY: https://proxy.golang.org,direct
@@ -74,10 +90,9 @@ jobs:
           INPUT_PLATFORMS: ${{ inputs.platforms }}
         run: |
           set -euo pipefail
-          # 只允许定时与手动触发走发布路径：若日后误加 push/pull_request
-          # 触发，非 schedule 事件会被当成正式版发布，必须先在这里拦住。
+          # 只允许定时、push 与手动触发走发布路径；push 只出预发布。
           case "$EVENT_NAME" in
-            schedule|workflow_dispatch) ;;
+            schedule|push|workflow_dispatch) ;;
             *)
               echo "不支持的触发事件 $EVENT_NAME，拒绝发布。" >&2
               exit 1
@@ -94,7 +109,7 @@ jobs:
           fi
           sha=$(git rev-parse HEAD)
           short_sha=$(git rev-parse --short=7 HEAD)
-          if [ "$EVENT_NAME" = "schedule" ]; then
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "push" ]; then
             release_type="pre-release"
             platforms="all"
           else
@@ -114,7 +129,7 @@ jobs:
           fi
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
           if [ "$release_type" = "pre-release" ]; then
-            if [ "$EVENT_NAME" = "schedule" ]; then
+            if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "push" ]; then
               last_sha=$(gh release view app-pre-release --json body --jq '.body' 2>/dev/null | sed -n 's/.*<!-- pre-release-sha:\([0-9a-f]\{40\}\) -->.*/\1/p' | head -n1 || true)
               if [ -n "$last_sha" ] && [ "$last_sha" = "$sha" ]; then
                 echo "main 分支无新提交（${short_sha}），跳过本次自动构建。"
