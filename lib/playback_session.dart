@@ -2198,7 +2198,7 @@ class PlaybackSession extends ChangeNotifier {
     _localFailure = current.local;
     _loginRequired = false;
     final symptom = switch (reason) {
-      'position_stalled_20s', 'silent_stall' => tr('画面长时间没有进度'),
+      'position_stalled_20s' || 'silent_stall' => tr('画面长时间没有进度'),
       'buffering_stalled_10s' => tr('持续缓冲没有恢复'),
       'early_completion' => tr('视频提前结束'),
       'open_exception' => tr('视频打开失败'),
