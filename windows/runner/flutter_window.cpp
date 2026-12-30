@@ -22,7 +22,6 @@ constexpr double kMiniExtent = 480;
 constexpr double kMiniMinExtent = 200;
 constexpr double kMiniMargin = 24;
 constexpr int kBossKeyId = 1;
-constexpr int kMaximizeKeyId = 2;
 constexpr UINT kTrayIconId = 1;
 constexpr UINT kTrayCallbackMessage = WM_APP + 0x48;
 constexpr UINT kTrayMenuPassthrough = 1;
@@ -220,9 +219,9 @@ bool FlutterWindow::OnCreate() {
               std::get_if<flutter::EncodableMap>(call.arguments()))));
           return;
         }
-        if (call.method_name() == "setMaximizeKey") {
-          result->Success(flutter::EncodableValue(SetMaximizeKey(
-              std::get_if<flutter::EncodableMap>(call.arguments()))));
+        if (call.method_name() == "toggleMaximize") {
+          ToggleMaximized();
+          result->Success();
           return;
         }
         if (call.method_name() == "setMiniEdgeSnap") {
@@ -754,16 +753,8 @@ bool FlutterWindow::SetWindowFrame(const flutter::EncodableMap& args) {
 }
 
 bool FlutterWindow::SetBossKey(const flutter::EncodableMap* args) {
-  return SetHotKey(kBossKeyId, args);
-}
-
-bool FlutterWindow::SetMaximizeKey(const flutter::EncodableMap* args) {
-  return SetHotKey(kMaximizeKeyId, args);
-}
-
-bool FlutterWindow::SetHotKey(int id, const flutter::EncodableMap* args) {
   HWND window = GetHandle();
-  UnregisterHotKey(window, id);
+  UnregisterHotKey(window, kBossKeyId);
   if (!args) return true;
   const auto found = args->find(flutter::EncodableValue("key"));
   const auto* key =
@@ -775,7 +766,7 @@ bool FlutterWindow::SetHotKey(int id, const flutter::EncodableMap* args) {
   if (BoolArgument(*args, "alt")) modifiers |= MOD_ALT;
   if (BoolArgument(*args, "shift")) modifiers |= MOD_SHIFT;
   if (BoolArgument(*args, "meta")) modifiers |= MOD_WIN;
-  return RegisterHotKey(window, id, modifiers, code) != 0;
+  return RegisterHotKey(window, kBossKeyId, modifiers, code) != 0;
 }
 
 void FlutterWindow::ToggleHidden() {
@@ -855,7 +846,6 @@ void FlutterWindow::OnDestroy() {
                      &ffmpeg_runtime);
   CancelResizeRecovery();
   UnregisterHotKey(GetHandle(), kBossKeyId);
-  UnregisterHotKey(GetHandle(), kMaximizeKeyId);
   RemoveTrayIcon();
   media_controls_.reset();
   device_channel_.reset();
@@ -984,10 +974,6 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_HOTKEY:
       if (wparam == kBossKeyId) {
         ToggleHidden();
-        return 0;
-      }
-      if (wparam == kMaximizeKeyId) {
-        ToggleMaximized();
         return 0;
       }
       break;

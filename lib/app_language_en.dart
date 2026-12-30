@@ -1375,13 +1375,13 @@ const englishTexts = <String, String>{
   '全局快捷键：{0}，按下后隐藏或恢复窗口并暂停播放':
       'Global shortcut: {0}. Press it to hide or restore the window and pause playback',
   '最大化 / 向下还原': 'Maximize / Restore',
-  '在任何程序里按下快捷键，切换窗口最大化与还原':
-      'Press the shortcut in any program to toggle window maximize and restore',
+  '仅在糖果窗口处于活动状态时，按下快捷键切换最大化与还原':
+      'Press the shortcut only while the Candy window is active to toggle maximize and restore',
   '启用窗口最大化快捷键': 'Enable window maximize shortcut',
   '先设置上方「最大化 / 向下还原」快捷键，再开启':
       'Set the Maximize / Restore shortcut above first, then enable',
-  '全局快捷键：{0}，按下后最大化或还原窗口':
-      'Global shortcut: {0}. Press it to maximize or restore the window',
+  '窗口快捷键：{0}，仅在糖果窗口处于活动状态时生效':
+      'Window shortcut: {0}, active only while the Candy window is in front',
   '该快捷键已被老板键占用': 'This shortcut is already used by the boss key',
   '该快捷键已被窗口最大化快捷键占用':
       'This shortcut is already used by the window maximize shortcut',

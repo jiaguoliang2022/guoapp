@@ -97,7 +97,7 @@ class WindowMaximizeKeyTile extends StatelessWidget {
         title: tr('最大化 / 向下还原'),
         subtitle: value != null && !windowMaximizeKeyEnabled.value
             ? tr('已关闭，可用下方开关重新开启')
-            : tr('在任何程序里按下快捷键，切换窗口最大化与还原'),
+            : tr('仅在糖果窗口处于活动状态时，按下快捷键切换最大化与还原'),
         value: value?.label ?? tr('未设置'),
         onTap: () => _choose(context),
       );
@@ -117,7 +117,7 @@ class WindowMaximizeKeySwitchTile extends StatelessWidget {
         title: tr('启用窗口最大化快捷键'),
         subtitle: value == null
             ? tr('先设置上方「最大化 / 向下还原」快捷键，再开启')
-            : tr('全局快捷键：{0}，按下后最大化或还原窗口', [value.label]),
+            : tr('窗口快捷键：{0}，仅在糖果窗口处于活动状态时生效', [value.label]),
         value: value != null && windowMaximizeKeyEnabled.value,
         onChanged: value == null
             ? null

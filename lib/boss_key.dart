@@ -107,8 +107,7 @@ Future<bool> _registerHotKey(String method, BossKey? value) async {
 Future<bool> _register(BossKey? value) =>
     _registerHotKey('setBossKey', value);
 
-Future<bool> _registerMaximize(BossKey? value) =>
-    _registerHotKey('setMaximizeKey', value);
+var _windowMaximizeKeySuspended = false;
 
 bool _sameKey(BossKey? first, BossKey? second) =>
     first != null && second != null && first.encoded == second.encoded;
@@ -138,25 +137,41 @@ Future<void> resumeBossKey() =>
     _register(bossKeyEnabled.value ? bossKey.value : null);
 
 Future<void> restoreWindowMaximizeKey() async {
-  AppDevice.channel.setMethodCallHandler(_handle);
   final preferences = await SharedPreferences.getInstance();
   final value = BossKey.parse(preferences.getString(_maximizePreferenceKey));
   final enabled =
       preferences.getBool(_maximizeEnabledPreferenceKey) ?? value != null;
+  _windowMaximizeKeySuspended = false;
   windowMaximizeKey.value = value;
   windowMaximizeKeyEnabled.value = value != null && enabled;
-  if (windowMaximizeKeyEnabled.value &&
-      value != null &&
-      !await _registerMaximize(value)) {
-    DiaryService.add('[App] 窗口最大化快捷键 ${value.label} 注册失败，可能已被其他程序占用');
-  }
 }
 
-Future<void> suspendWindowMaximizeKey() => _registerMaximize(null);
+Future<void> suspendWindowMaximizeKey() async {
+  _windowMaximizeKeySuspended = true;
+}
 
-Future<void> resumeWindowMaximizeKey() => _registerMaximize(
-  windowMaximizeKeyEnabled.value ? windowMaximizeKey.value : null,
-);
+Future<void> resumeWindowMaximizeKey() async {
+  _windowMaximizeKeySuspended = false;
+}
+
+bool windowMaximizeShortcutMatches(KeyEvent event) {
+  if (event is! KeyDownEvent ||
+      _windowMaximizeKeySuspended ||
+      !windowMaximizeKeyEnabled.value) {
+    return false;
+  }
+  final value = windowMaximizeKey.value;
+  if (value == null) return false;
+  final pressed = BossKey.fromEvent(event);
+  return pressed != null && _sameKey(pressed, value);
+}
+
+Future<void> toggleWindowMaximized() async {
+  if (_windowMaximizeKeySuspended) return;
+  try {
+    await AppDevice.channel.invokeMethod<void>('toggleMaximize');
+  } catch (_) {}
+}
 
 Future<void> suspendDesktopHotKeys() => Future.wait([
   suspendBossKey(),
@@ -223,11 +238,6 @@ Future<void> setWindowMaximizeKey(BossKey? value) async {
       _sameKey(value, bossKey.value)) {
     throw AppFailure(tr('该快捷键已被老板键占用'));
   }
-  if (shouldRegister && !await _registerMaximize(value)) {
-    await resumeWindowMaximizeKey();
-    throw AppFailure(tr('{0} 已被其他程序占用', [value.label]));
-  }
-  if (!shouldRegister) await _registerMaximize(null);
   final preferences = await SharedPreferences.getInstance();
   if (value == null) {
     await preferences.remove(_maximizePreferenceKey);
@@ -249,11 +259,6 @@ Future<void> setWindowMaximizeKeyEnabled(bool enabled) async {
     if (bossKeyEnabled.value && _sameKey(value, bossKey.value)) {
       throw AppFailure(tr('该快捷键已被老板键占用'));
     }
-    if (!await _registerMaximize(value)) {
-      throw AppFailure(tr('{0} 已被其他程序占用', [value.label]));
-    }
-  } else {
-    await _registerMaximize(null);
   }
   final preferences = await SharedPreferences.getInstance();
   await preferences.setBool(_maximizeEnabledPreferenceKey, enabled);

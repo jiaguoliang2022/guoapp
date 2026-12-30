@@ -36,7 +36,6 @@ private let bossKeyCodes: [String: Int] = [
 ]
 
 private var bossKeyRef: EventHotKeyRef?
-private var maximizeKeyRef: EventHotKeyRef?
 private var bossKeyHandler: EventHandlerRef?
 private var deviceChannel: FlutterMethodChannel?
 private var mediaControls: MediaControls?
@@ -62,51 +61,29 @@ private func toggleMaximized() {
   NSApp.activate(ignoringOtherApps: true)
 }
 
-private func installHotKeyHandler() {
-  guard bossKeyHandler == nil else { return }
-  var type = EventTypeSpec(
-    eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-  InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
-    var hotKeyID = EventHotKeyID()
-    let status = GetEventParameter(
-      event, kEventParamDirectObject, typeEventHotKeyID, nil,
-      MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
-    if status == noErr {
-      if hotKeyID.id == 1 {
-        toggleHidden()
-      } else if hotKeyID.id == 2 {
-        toggleMaximized()
-      }
-    }
-    return noErr
-  }, 1, &type, nil, &bossKeyHandler)
-}
-
-private func setHotKey(
-  _ args: [String: Any]?, id: UInt32, ref: inout EventHotKeyRef?) -> Bool {
-  if let current = ref {
-    UnregisterEventHotKey(current)
-    ref = nil
+private func setBossKey(_ args: [String: Any]?) -> Bool {
+  if let ref = bossKeyRef {
+    UnregisterEventHotKey(ref)
+    bossKeyRef = nil
   }
   guard let args else { return true }
   guard let key = args["key"] as? String, let code = bossKeyCodes[key] else { return false }
-  installHotKeyHandler()
+  if bossKeyHandler == nil {
+    var type = EventTypeSpec(
+      eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+      toggleHidden()
+      return noErr
+    }, 1, &type, nil, &bossKeyHandler)
+  }
   var modifiers: UInt32 = 0
   if args["ctrl"] as? Bool == true { modifiers |= UInt32(controlKey) }
   if args["alt"] as? Bool == true { modifiers |= UInt32(optionKey) }
   if args["shift"] as? Bool == true { modifiers |= UInt32(shiftKey) }
   if args["meta"] as? Bool == true { modifiers |= UInt32(cmdKey) }
-  let hotKeyID = EventHotKeyID(signature: OSType(0x444A424B), id: id)
+  let hotKeyID = EventHotKeyID(signature: OSType(0x444A424B), id: 1)
   return RegisterEventHotKey(
-    UInt32(code), modifiers, hotKeyID, GetApplicationEventTarget(), 0, &ref) == noErr
-}
-
-private func setBossKey(_ args: [String: Any]?) -> Bool {
-  setHotKey(args, id: 1, ref: &bossKeyRef)
-}
-
-private func setMaximizeKey(_ args: [String: Any]?) -> Bool {
-  setHotKey(args, id: 2, ref: &maximizeKeyRef)
+    UInt32(code), modifiers, hotKeyID, GetApplicationEventTarget(), 0, &bossKeyRef) == noErr
 }
 
 class MainFlutterWindow: NSWindow {
@@ -165,8 +142,9 @@ class MainFlutterWindow: NSWindow {
         result(setBossKey(call.arguments as? [String: Any]))
         return
       }
-      if call.method == "setMaximizeKey" {
-        result(setMaximizeKey(call.arguments as? [String: Any]))
+      if call.method == "toggleMaximize" {
+        toggleMaximized()
+        result(nil)
         return
       }
       guard call.method == "systemProxy" else {
