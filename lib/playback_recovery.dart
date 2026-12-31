@@ -124,6 +124,21 @@ class SilentStallWatchdog {
   }
 }
 
+class PlaybackCancelRetry {
+  static const maxAttempts = 3;
+  static const step = Duration(milliseconds: 350);
+
+  int _attempts = 0;
+
+  void reset() => _attempts = 0;
+
+  Duration? next() {
+    if (_attempts >= maxAttempts) return null;
+    _attempts++;
+    return step * _attempts;
+  }
+}
+
 /// 预开下一集的节流门（305）：当前集缓冲领先 ≥8 秒才预开
 /// （standby 预开/队列入队），不与当前集抢带宽。例外：
 /// 本地集不占带宽、缓冲领先上报不可信的播放器（iOS mpv

@@ -59,6 +59,18 @@ void main() {
     });
   });
 
+  group('取消重试', () {
+    test('三次递增退避后停止，成功后重置', () {
+      final retry = PlaybackCancelRetry();
+      expect(retry.next(), const Duration(milliseconds: 350));
+      expect(retry.next(), const Duration(milliseconds: 700));
+      expect(retry.next(), const Duration(milliseconds: 1050));
+      expect(retry.next(), isNull);
+      retry.reset();
+      expect(retry.next(), const Duration(milliseconds: 350));
+    });
+  });
+
   group('自动换站候选', () {
     Drama drama(String source, String id) =>
         Drama(id: id, source: source, title: '演示剧');

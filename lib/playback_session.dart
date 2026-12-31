@@ -449,7 +449,7 @@ class PlaybackSession extends ChangeNotifier {
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
   final _recovery = PlaybackRecovery();
-  bool _cancelRetried = false;
+  final _cancelRetry = PlaybackCancelRetry();
 
   /// 开播后台任务错峰：下一季预热/周期进度保存经它启动，
   /// 与开播 5 秒预载启动闸门错开（启动间隔预算 400ms），
@@ -2515,7 +2515,7 @@ class PlaybackSession extends ChangeNotifier {
     bool applyIntro = true,
   }) async {
     if (!_usable || index < 0 || index >= detail.episodes.length) return;
-    if (recovery == null) _cancelRetried = false;
+    if (recovery == null) _cancelRetry.reset();
     _queueRetryAt = DateTime(2000);
     _standbyRetryAt = DateTime(2000);
     endBoost();
@@ -2712,6 +2712,7 @@ class PlaybackSession extends ChangeNotifier {
         );
         if (!_current(ticket)) return;
         _openedIndex = index;
+        _cancelRetry.reset();
         _health.reset();
         await _applySubtitles(player, plan);
         await _setRate(_rate);
@@ -2744,14 +2745,15 @@ class PlaybackSession extends ChangeNotifier {
           }
           if (_current(ticket)) {
             _outroAdvancing = false;
-            if (_diagnostic(error) == 'context canceled' && !_cancelRetried) {
-              _cancelRetried = true;
+            final retryDelay = _diagnostic(error) == 'context canceled'
+                ? _cancelRetry.next()
+                : null;
+            if (retryDelay != null) {
+              _diary(
+                '[Play] 播放请求被取消，${retryDelay.inMilliseconds}ms 后重试',
+              );
               unawaited(
-                play(
-                  _index,
-                  position: position,
-                  recovery: PlaybackRecoveryAction.refresh,
-                ),
+                _retryAfterCancel(ticket, index, position, retryDelay),
               );
               return;
             }
@@ -2774,6 +2776,21 @@ class PlaybackSession extends ChangeNotifier {
       if (warmed != null && !installed) await _release(warmed.session);
       if (retained != null) await _release(retained!.session);
     }
+  }
+
+  Future<void> _retryAfterCancel(
+    int ticket,
+    int index,
+    double position,
+    Duration delay,
+  ) async {
+    await Future<void>.delayed(delay);
+    if (!_current(ticket)) return;
+    await play(
+      index,
+      position: position,
+      recovery: PlaybackRecoveryAction.refresh,
+    );
   }
 
   Future<void> _swap(int index, bool playWhenReady) async {
