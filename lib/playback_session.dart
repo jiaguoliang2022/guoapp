@@ -474,6 +474,8 @@ class PlaybackSession extends ChangeNotifier {
   /// 现有自动换线（已试记录防循环），见 _checkHealth。
   final _bufferingWatchdog = BufferingWatchdog();
   final _silentStall = SilentStallWatchdog();
+  final _hardwareDecode = HardwareDecodeWatchdog();
+  int _hardwareDecodeReloads = 0;
 
   /// 60 帧补帧实际状态（mpv only）：_interpolationActive 由
   /// 采样回读 mpv interpolation 属性确认，不凭开关猜；
@@ -854,6 +856,7 @@ class PlaybackSession extends ChangeNotifier {
     if (_shouldMonitorHealth) {
       if (_healthTimer == null) {
         _silentStall.reset();
+        _hardwareDecode.reset();
         _healthTimer = Timer.periodic(
           const Duration(seconds: 1),
           (_) => _checkHealth(),
@@ -863,6 +866,7 @@ class PlaybackSession extends ChangeNotifier {
       _healthTimer?.cancel();
       _healthTimer = null;
       _silentStall.reset();
+      _hardwareDecode.reset();
       _health.reset();
       // 不监测期间（加载/暂停/后台/报错）缓冲不累计，
       // 恢复监测后从零计 10 秒，不拿旧账立刻换线。
@@ -946,7 +950,39 @@ class PlaybackSession extends ChangeNotifier {
     // 属性回读不进每秒热路径。
     if (++_interpolationTick % 2 == 0) {
       unawaited(_sampleInterpolation());
+      unawaited(_sampleHardwareDecode());
     }
+  }
+
+  /// 硬件解码掉线巡检（Windows/macOS 实测 hwdec-current 会在
+  /// 长连播中途变空、pixelformat 转 null）：掉线后整集
+  /// 1080p HEVC 软解，画面一卡一卡，退出重进才恢复。连续
+  /// 3 次回读不到硬解即重开当前集，最多 2 次；用户本就选
+  /// 软解或本集无视频轨不介入。
+  Future<void> _sampleHardwareDecode() async {
+    if (_closed || (!Platform.isWindows && !Platform.isMacOS)) return;
+    if (store.playbackPreferences.televisionDecoder ==
+        TelevisionDecoder.software) {
+      return;
+    }
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    if (!ready || audio || !player.state.playing || player.state.buffering) {
+      return;
+    }
+    if (player.state.position < const Duration(seconds: 2)) return;
+    final String current;
+    try {
+      current = await platform.getProperty('hwdec-current');
+    } catch (_) {
+      return;
+    }
+    if (_closed || player.platform != platform) return;
+    if (!_hardwareDecode.sample(current)) return;
+    if (_hardwareDecodeReloads >= 2) return;
+    _hardwareDecodeReloads++;
+    _diary('[Play] 硬件解码掉线（hwdec-current=$current），重开当前集恢复硬解');
+    await _reopen(player.state.position);
   }
 
   /// 补帧状态回读 + 掉帧采样（mpv only）。ExoPlayer 直接
@@ -2718,6 +2754,7 @@ class PlaybackSession extends ChangeNotifier {
         await _setRate(_rate);
         if (!_current(ticket)) return;
         _loading = false;
+        _hardwareDecode.reset();
         _applyIntroNotice(skipIntro ? introSeconds : 0);
         final keepPlaying = _foreground && _playIntent;
         if (Platform.isIOS && startPlaying != keepPlaying) {

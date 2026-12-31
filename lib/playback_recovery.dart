@@ -139,6 +139,35 @@ class PlaybackCancelRetry {
   }
 }
 
+class HardwareDecodeWatchdog {
+  static const strikes = 3;
+
+  bool _armed = false;
+  int _count = 0;
+
+  void reset() {
+    _armed = false;
+    _count = 0;
+  }
+
+  /// 回读 mpv hwdec-current：先见到实际硬解才武装，
+  /// 之后连续 3 次回落到空/no/unavailable 才判定掉线，
+  /// 起播前与软解设置不会误报。
+  bool sample(String current) {
+    final value = current.trim().toLowerCase();
+    if (value.isEmpty || value == 'no' || value == 'unavailable') {
+      if (!_armed) return false;
+      _count++;
+      if (_count < strikes) return false;
+      reset();
+      return true;
+    }
+    _armed = true;
+    _count = 0;
+    return false;
+  }
+}
+
 /// 预开下一集的节流门（305）：当前集缓冲领先 ≥8 秒才预开
 /// （standby 预开/队列入队），不与当前集抢带宽。例外：
 /// 本地集不占带宽、缓冲领先上报不可信的播放器（iOS mpv

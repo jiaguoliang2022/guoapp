@@ -71,6 +71,30 @@ void main() {
     });
   });
 
+  group('硬件解码掉线', () {
+    test('先见到硬解才武装，连续三次无硬解才判定掉线', () {
+      final watchdog = HardwareDecodeWatchdog();
+      expect(watchdog.sample(''), isFalse);
+      expect(watchdog.sample(''), isFalse);
+      expect(watchdog.sample(''), isFalse);
+      expect(watchdog.sample('d3d11va'), isFalse);
+      expect(watchdog.sample(''), isFalse);
+      expect(watchdog.sample('no'), isFalse);
+      expect(watchdog.sample(''), isTrue);
+      expect(watchdog.sample(''), isFalse);
+    });
+
+    test('恢复硬解后重新武装', () {
+      final watchdog = HardwareDecodeWatchdog();
+      watchdog.sample('d3d11va');
+      watchdog.sample('');
+      watchdog.sample('d3d11va');
+      expect(watchdog.sample(''), isFalse);
+      expect(watchdog.sample(''), isFalse);
+      expect(watchdog.sample(''), isTrue);
+    });
+  });
+
   group('自动换站候选', () {
     Drama drama(String source, String id) =>
         Drama(id: id, source: source, title: '演示剧');
