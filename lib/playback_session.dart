@@ -988,7 +988,7 @@ class PlaybackSession extends ChangeNotifier {
     if (_hardwareDecodeReloads == 1) {
       await _reopen(target);
     } else {
-      await _reloadWithFreshPlayer(target);
+      await _reloadWithFreshPlayer(target.inMilliseconds / 1000);
     }
   }
 
