@@ -950,15 +950,17 @@ class PlaybackSession extends ChangeNotifier {
     // 属性回读不进每秒热路径。
     if (++_interpolationTick % 2 == 0) {
       unawaited(_sampleInterpolation());
-      unawaited(_sampleHardwareDecode());
     }
+    unawaited(_sampleHardwareDecode());
   }
 
   /// 硬件解码掉线巡检（Windows/macOS 实测 hwdec-current 会在
   /// 长连播中途变空、pixelformat 转 null）：掉线后整集
   /// 1080p HEVC 软解，画面一卡一卡，退出重进才恢复。连续
-  /// 3 次回读不到硬解即重开当前集，最多 2 次；用户本就选
-  /// 软解或本集无视频轨不介入。
+  /// 2 次回读不到硬解即恢复（软解卡住时每轮都要秒级响应，
+  /// 不能等攒满 3 次），最多 2 次；用户本就选软解或本集
+  /// 无视频轨不介入。掉线时播放器常已在缓冲/停住，不能
+  /// 要求正在播，否则卡住这段永远采不到。
   Future<void> _sampleHardwareDecode() async {
     if (_closed || (!Platform.isWindows && !Platform.isMacOS)) return;
     if (store.playbackPreferences.televisionDecoder ==
@@ -967,9 +969,7 @@ class PlaybackSession extends ChangeNotifier {
     }
     final platform = player.platform;
     if (platform is! NativePlayer) return;
-    if (!ready || audio || !player.state.playing || player.state.buffering) {
-      return;
-    }
+    if (!ready || audio || player.state.completed) return;
     if (player.state.position < const Duration(seconds: 2)) return;
     final String current;
     try {
@@ -982,7 +982,14 @@ class PlaybackSession extends ChangeNotifier {
     if (_hardwareDecodeReloads >= 2) return;
     _hardwareDecodeReloads++;
     _diary('[Play] 硬件解码掉线（hwdec-current=$current），重开当前集恢复硬解');
-    await _reopen(player.state.position);
+    final target = player.state.position;
+    // 第一次重开媒体即可；仍掉线说明播放器/输出已坏，只有
+    // 全新实例能恢复（实测退出重进才好转），改换备用播放器。
+    if (_hardwareDecodeReloads == 1) {
+      await _reopen(target);
+    } else {
+      await _reloadWithFreshPlayer(target);
+    }
   }
 
   /// 补帧状态回读 + 掉帧采样（mpv only）。ExoPlayer 直接
@@ -2828,6 +2835,83 @@ class PlaybackSession extends ChangeNotifier {
       position: position,
       recovery: PlaybackRecoveryAction.refresh,
     );
+  }
+
+  /// 换一个全新播放器实例继续当前集（硬解掉线重开媒体无效时）。
+  /// Windows/macOS 主窗默认带 standby 播放器，直接互换角色：
+  /// 旧实例连视频输出一起丢给 standby 位停掉，新实例重新建
+  /// 解码/渲染输出，等效退出重进的恢复效果。没有 standby
+  /// （低内存）时退回重开媒体。
+  Future<void> _reloadWithFreshPlayer(double position) async {
+    final plan = _plan;
+    final next = _standby;
+    if (plan == null ||
+        next == null ||
+        _closed ||
+        identical(next, _player) ||
+        player.state.duration <= Duration.zero) {
+      await _reopen(Duration(milliseconds: (position * 1000).round()));
+      return;
+    }
+    // 只清预开记录，不丢播放器：_dropStandby 会停掉并释放
+    // 这个即将接管的实例。
+    _standbyExpiryTimer?.cancel();
+    _standbyExpiryTimer = null;
+    _cancelStandbyIdle();
+    _standbySeasonId = '';
+    _standbyPlan = null;
+    _standbyIndex = -1;
+    _standbyIntroSeconds = 0;
+    _standbyOpen = false;
+    final ticket = ++_generation;
+    final previous = _player;
+    final volume = previous.state.volume;
+    _seekSequence++;
+    _seekWatchdog?.cancel();
+    _pendingError = false;
+    _errorTimer?.cancel();
+    _health.reset();
+    _hardwareDecode.reset();
+    _videoOutputSession = '';
+    _player = next;
+    _standby = previous;
+    _resumePosition = position;
+    _openedIndex = _index;
+    _acceptErrors = true;
+    _bind();
+    _notify();
+    final stopping = previous.stop().catchError((Object _) {});
+    try {
+      await _configure(next, plan);
+      if (!_current(ticket)) return;
+      await _limitCache(next, !_engaged);
+      await _prepareVolumeMax(next);
+      await next.setVolume(clampVolume(volume, boost: volumeBoost));
+      await next.open(
+        Media(
+          _mediaUrl(next, plan),
+          httpHeaders: plan.headers,
+          start: position > 0
+              ? Duration(milliseconds: (position * 1000).round())
+              : null,
+          extras: _mediaExtras(
+            'ep:$_index:${++_queueSequence}',
+            detail.drama,
+            detail.episodes[_index],
+            plan: plan,
+          ),
+        ),
+        play: _foreground && _playIntent,
+      );
+      if (!_current(ticket)) return;
+      await _applySubtitles(next, plan);
+      _openedIndex = _index;
+      _health.reset();
+    } catch (_) {
+      if (_current(ticket)) _queueRecovery('open_exception');
+    } finally {
+      await stopping;
+    }
   }
 
   Future<void> _swap(int index, bool playWhenReady) async {
