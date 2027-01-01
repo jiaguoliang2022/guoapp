@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import '../app_language.dart';
 import '../core_bridge.dart';
 import '../media_controls.dart';
+import '../window_on_top.dart';
 import 'music_models.dart';
 import 'music_store.dart';
 
@@ -58,7 +59,8 @@ class MusicPlayer extends ChangeNotifier {
     if (existing != null) return existing;
     final player = _player = Player();
     _subscriptions.addAll([
-      player.stream.playing.listen((_) {
+      player.stream.playing.listen((playing) {
+        unawaited(syncWindowOnTopPlaying(this, playing));
         _publishMedia();
         notifyListeners();
       }),

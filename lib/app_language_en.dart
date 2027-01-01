@@ -1546,6 +1546,9 @@ const englishTexts = <String, String>{
   '窗口置顶': 'Always on top',
   '窗口始终显示在其他窗口上方，重启应用后仍然生效':
       'Keeps the window above others, even after restarting the app',
+  '播放中置顶': 'Always on top while playing',
+  '仅在播放时置顶窗口，暂停或停止播放后取消置顶':
+      'Keeps the window above others only during playback; turns off when paused or stopped',
   '小窗置顶': 'Mini player always on top',
   '鼠标穿透': 'Click-through',
   '退出小窗': 'Exit mini player',

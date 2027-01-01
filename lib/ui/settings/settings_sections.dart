@@ -304,6 +304,11 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (title: tr('全屏显示时间'), keywords: '全屏 时间 时钟', group: SettingsGroup.playback),
   (title: tr('全屏显示网速'), keywords: '全屏 网速 速度', group: SettingsGroup.playback),
   (title: tr('窗口置顶'), keywords: '置顶 窗口 小窗', group: SettingsGroup.playback),
+  (
+    title: tr('播放中置顶'),
+    keywords: '置顶 播放 窗口 暂停',
+    group: SettingsGroup.playback,
+  ),
   // 纯黑深色/跟随系统取色现行界面无开关、不生效，不进索引
   // 免得搜得到却找不到（幽灵设置）；纯黑旧键已在 local_store
   // 启动迁移清掉，也不要为凑索引接通纯黑。
@@ -473,6 +478,7 @@ bool settingsSearchEntryVisible(
   // 桌面专属（窗口置顶卡 Win/Mac/Linux 都渲染，TV 形态的
   // 桌面窗口同样有，不按 television 挡；小窗置顶仅 Windows）。
   if (matches('窗口置顶')) return desktopPlatform;
+  if (matches('播放中置顶')) return desktopPlatform;
   if (matches('小窗置顶')) return Platform.isWindows;
   // 控制组：分组本身桌面非 TV 才可见，组内再分平台。
   if (matches('快捷键')) return desktopPlatform && !television;
@@ -1116,6 +1122,18 @@ class SettingsSection extends StatelessWidget {
                     saveSetting(context, () => setWindowOnTop(value)),
               ),
             ),
+            ValueListenableBuilder(
+              valueListenable: windowOnTopWhilePlaying,
+              builder: (context, enabled, _) => SwitchTile(
+                title: tr('播放中置顶'),
+                subtitle: tr('仅在播放时置顶窗口，暂停或停止播放后取消置顶'),
+                value: enabled,
+                onChanged: (value) => saveSetting(
+                  context,
+                  () => setWindowOnTopWhilePlaying(value),
+                ),
+              ),
+            ),
             if (Platform.isWindows)
               ValueListenableBuilder(
                 valueListenable: miniWindowOnTop,
@@ -1754,6 +1772,7 @@ class SettingsSection extends StatelessWidget {
         await step(() => setWindowMaximizeKey(null));
         await step(() => editor.save(const ResourceSettings()));
         await step(() => setWindowOnTop(false));
+        await step(() => setWindowOnTopWhilePlaying(false));
         await step(() => setMiniWindowOnTop(true));
       }
     } catch (failure) {

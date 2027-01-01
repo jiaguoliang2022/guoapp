@@ -1714,6 +1714,7 @@ class LocalStore extends ChangeNotifier {
         'playerVolume',
         'miniWindow',
         'windowOnTop',
+        'windowOnTopWhilePlaying',
         'miniWindowOnTop',
         'moduleIndexUrl',
         'showLoginModules',

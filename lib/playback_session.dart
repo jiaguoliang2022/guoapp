@@ -26,6 +26,7 @@ import 'playback_preloader.dart';
 import 'playback_recovery.dart';
 import 'playback_skip.dart';
 import 'playback_stagger.dart';
+import 'window_on_top.dart';
 
 /// 60 帧补帧开启时写的全部 mpv 参数。
 @visibleForTesting
@@ -1060,9 +1061,12 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
   }
 
+  bool get _keepsWindowOnTop => _engaged && _playIntent && _error == null;
+
   void _notify() {
     if (_closed) return;
     _syncHealthTimer();
+    unawaited(syncWindowOnTopPlaying(this, _keepsWindowOnTop));
     notifyListeners();
     _syncMedia();
   }
@@ -4435,6 +4439,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _disposeSession() async {
     final progress = saveProgress();
     _closed = true;
+    unawaited(syncWindowOnTopPlaying(this, false));
     skipNotice.dispose();
     _generation++;
     store.removeListener(_accessChanged);
