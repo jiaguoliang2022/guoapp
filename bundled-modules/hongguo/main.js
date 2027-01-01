@@ -50,6 +50,7 @@ const audioSearchSize = 10;
 const doubleColumnShowType = "506";
 const searchSeriesTab = "29";
 const audioSearchTab = "2";
+const novelSearchTab = "1";
 const tagPanelCategory = "5000";
 
 const paths = {
@@ -2291,6 +2292,13 @@ function createPlaybackBudget() {
 }
 
 function combineMediaErrors(playerError, tabError) {
+  const playerDashOnly = hasErrorFlag(playerError, "dashOnly");
+  const tabDashOnly = hasErrorFlag(tabError, "dashOnly");
+  if ((playerDashOnly || tabDashOnly)
+    && (playerDashOnly || hasErrorFlag(playerError, "missingEpisode"))
+    && (tabDashOnly || hasErrorFlag(tabError, "missingEpisode"))) {
+    return playerDashOnly ? playerError : tabError;
+  }
   const playerText = message(playerError);
   const tabText = message(tabError);
   const text = playerText === tabText
@@ -2314,7 +2322,7 @@ function appMedia(videoId) {
     try {
       return fetchAppMedia(videoId, helper, budget);
     } catch (error) {
-      if (!hasErrorFlag(error, "noCompatibleMedia") || remainingMs(budget.deadline) <= 0) {
+      if (!hasErrorFlag(error, "noCompatibleMedia") || hasErrorFlag(error, "dashOnly") || remainingMs(budget.deadline) <= 0) {
         throw error;
       }
       lastError = error;
@@ -2456,7 +2464,14 @@ function mediaFromModel(model, budget) {
     if (!hasErrorFlag(error, "noCompatibleMedia")) {
       throw error;
     }
-    return fallbackMedia(model, error, budget);
+    if (!hasErrorFlag(error, "dashOnly")) {
+      return fallbackMedia(model, error, budget);
+    }
+    try {
+      return fallbackMedia(model, error, budget);
+    } catch (fallbackError) {
+      throw error;
+    }
   }
   let result = primary;
   if (hasMissingUnsupportedQuality(model, primary)) {
@@ -2553,6 +2568,12 @@ function selectAppMedia(model) {
       continue;
     }
     const media = { referer: mediaReferer, durationMs };
+    const fileHash = mapString(meta, "file_hash").toLowerCase();
+    const fileSize = parseInteger(mapString(meta, "size"));
+    if (/^[a-f0-9]{32}$/.test(fileHash) && Number.isSafeInteger(fileSize) && fileSize > 0) {
+      media.fileHash = fileHash;
+      media.fileSize = fileSize;
+    }
     const encryption = nested(variant, "encrypt_info");
     const spade = mapString(encryption, "spade_a");
     if (spade !== "" || encryption.encrypt === true || mapString(encryption, "encryption_method") === "cenc-aes-ctr") {
@@ -2578,6 +2599,9 @@ function selectAppMedia(model) {
     throw new Error("红果 App 媒体密钥不可用: " + message(keyError));
   }
   const noMedia = (detail) => failure("红果 App 未返回兼容的媒体：" + detail, { noCompatibleMedia: true });
+  if (variants.length === 0 && anyList(nested(model, "dynamic_video").dynamic_video_list).length > 0) {
+    throw failure("这部剧只提供音视频分离的 DASH 线路，暂不支持播放", { noCompatibleMedia: true, dashOnly: true });
+  }
   if (variants.length === 0) {
     throw noMedia("没有返回任何线路");
   }
@@ -3209,9 +3233,22 @@ function searchVideo(page, keyword) {
   return entry;
 }
 
-function search(page, query) {
+function search(page, query, category) {
   page = Math.max(page, 1);
+  const selected = typeof category === "string" ? category.trim() : "";
+  if (selected === "listen") {
+    const audio = searchAudio(page, query, Date.now() + audioSearchTimeoutMs, audioSearchTab, "听书");
+    return { items: audio.items, hasMore: audio.hasMore, warning: "" };
+  }
+  if (selected === "novel") {
+    const novel = searchAudio(page, query, Date.now() + audioSearchTimeoutMs, novelSearchTab, "小说");
+    return { items: novel.items, hasMore: novel.hasMore, warning: "" };
+  }
   const keyword = searchKeyword(query);
+  if (selected === "short_play") {
+    const video = searchVideo(page, keyword);
+    return { items: video.items, hasMore: video.hasMore, warning: video.warning };
+  }
   const phaseKey = "searchAudioPhase:" + keyword;
   if (page === 1) {
     host.cacheSet(phaseKey, null, 0);
@@ -4406,12 +4443,15 @@ function audioCatalogPage(page, category) {
   return { items, hasMore: items.length > 0 && page < 200 };
 }
 
-function searchAudio(page, query, deadline) {
+function searchAudio(page, query, deadline, tabType, categoryLabel) {
+  const tabKey = tabType || audioSearchTab;
+  const label = categoryLabel || "听书";
+  const cacheKey = "audioSearchId:" + tabKey + ":" + query;
   const offset = String((page - 1) * audioSearchSize);
-  const extra = { query, offset, count: String(audioSearchSize), tab_type: audioSearchTab };
+  const extra = { query, offset, count: String(audioSearchSize), tab_type: tabKey };
   if (page > 1) {
     extra.passback = offset;
-    const searchId = host.cacheGet("audioSearchId:" + query);
+    const searchId = host.cacheGet(cacheKey);
     if (searchId !== null) {
       extra.search_id = searchId;
     }
@@ -4419,22 +4459,22 @@ function searchAudio(page, query, deadline) {
   const result = appRequest("GET", paths.audioSearch, extra, null, { deadline });
   let tab = null;
   for (const item of anyList(result.search_tabs)) {
-    if (mapString(item, "tab_type") === audioSearchTab) {
+    if (mapString(item, "tab_type") === tabKey) {
       tab = item;
     }
   }
   if (tab === null) {
-    throw new Error("红果听书搜索未返回有效结果");
+    throw new Error("红果" + label + "搜索未返回有效结果");
   }
   const searchId = mapString(tab, "search_id");
   if (page === 1 && searchId !== "") {
-    host.cacheSet("audioSearchId:" + query, searchId, 30 * minuteMs);
+    host.cacheSet(cacheKey, searchId, 30 * minuteMs);
   }
   const items = [];
   const seen = new Set();
   for (const cell of anyList(tab.data)) {
     for (const book of anyList(isRecord(cell) ? cell.book_data : null)) {
-      const drama = audioDrama(book, "听书");
+      const drama = audioDrama(book, label);
       if (drama !== null && !seen.has(drama.sourceId)) {
         seen.add(drama.sourceId);
         items.push(drama);
