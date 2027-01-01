@@ -1,8 +1,8 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
+
+import 'app_device.dart';
 
 const _key = 'windowOnTop';
 const _miniKey = 'miniWindowOnTop';
@@ -24,12 +24,17 @@ bool get _desktop => switch (defaultTargetPlatform) {
   _ => false,
 };
 
+bool get _miniPinnedBySetting => switch (defaultTargetPlatform) {
+  TargetPlatform.windows => miniWindowOnTop.value,
+  _ => true,
+};
+
+bool get miniWindowAlwaysOnTop =>
+    _miniPinnedBySetting &&
+    (!windowOnTopWhilePlaying.value || _playingOwners.isNotEmpty);
+
 bool get _shouldStayOnTop {
-  if (_miniShown) {
-    return defaultTargetPlatform == TargetPlatform.windows
-        ? miniWindowOnTop.value
-        : true;
-  }
+  if (_miniShown) return miniWindowAlwaysOnTop;
   return windowOnTop.value ||
       windowOnTopWhilePlaying.value && _playingOwners.isNotEmpty;
 }
@@ -40,7 +45,13 @@ Future<void> _applyWindowOnTop() async {
   if (next == _topMost) return;
   _topMost = next;
   try {
-    await windowManager.setAlwaysOnTop(next);
+    if (_miniShown && defaultTargetPlatform == TargetPlatform.windows) {
+      await AppDevice.channel.invokeMethod<void>('setMiniAlwaysOnTop', {
+        'enabled': next,
+      });
+    } else {
+      await windowManager.setAlwaysOnTop(next);
+    }
   } catch (_) {
     _topMost = null;
   }
@@ -55,41 +66,39 @@ Future<void> applyWindowOnTop() {
 Future<void> restoreWindowOnTop() async {
   final preferences = await SharedPreferences.getInstance();
   final always = preferences.getBool(_key) ?? false;
+  final playing = always ? false : preferences.getBool(_playingKey) ?? false;
   windowOnTop.value = always;
-  windowOnTopWhilePlaying.value = always
-      ? false
-      : preferences.getBool(_playingKey) ?? false;
+  windowOnTopWhilePlaying.value = playing;
   miniWindowOnTop.value = preferences.getBool(_miniKey) ?? true;
+  if (always && preferences.getBool(_playingKey) == true) {
+    await preferences.setBool(_playingKey, false);
+  }
   await applyWindowOnTop();
 }
 
 Future<void> setWindowOnTop(bool enabled) async {
-  final preferences = await SharedPreferences.getInstance();
-  await preferences.setBool(_key, enabled);
   windowOnTop.value = enabled;
-  if (enabled && windowOnTopWhilePlaying.value) {
-    await preferences.setBool(_playingKey, false);
-    windowOnTopWhilePlaying.value = false;
-  }
+  if (enabled) windowOnTopWhilePlaying.value = false;
   await applyWindowOnTop();
+  final preferences = await SharedPreferences.getInstance();
+  if (enabled) await preferences.setBool(_playingKey, false);
+  await preferences.setBool(_key, enabled);
 }
 
 Future<void> setWindowOnTopWhilePlaying(bool enabled) async {
-  final preferences = await SharedPreferences.getInstance();
-  await preferences.setBool(_playingKey, enabled);
   windowOnTopWhilePlaying.value = enabled;
-  if (enabled && windowOnTop.value) {
-    await preferences.setBool(_key, false);
-    windowOnTop.value = false;
-  }
+  if (enabled) windowOnTop.value = false;
   await applyWindowOnTop();
+  final preferences = await SharedPreferences.getInstance();
+  if (enabled) await preferences.setBool(_key, false);
+  await preferences.setBool(_playingKey, enabled);
 }
 
 Future<void> setMiniWindowOnTop(bool enabled) async {
-  final preferences = await SharedPreferences.getInstance();
-  await preferences.setBool(_miniKey, enabled);
   miniWindowOnTop.value = enabled;
   await applyWindowOnTop();
+  final preferences = await SharedPreferences.getInstance();
+  await preferences.setBool(_miniKey, enabled);
 }
 
 Future<void> setMiniWindowShown(bool shown) {

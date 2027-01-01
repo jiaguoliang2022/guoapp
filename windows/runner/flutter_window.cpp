@@ -201,6 +201,12 @@ bool FlutterWindow::OnCreate() {
           result->Success();
           return;
         }
+        if (call.method_name() == "setMiniAlwaysOnTop") {
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          SetMiniAlwaysOnTop(args && BoolArgument(*args, "enabled"));
+          result->Success();
+          return;
+        }
         if (call.method_name() == "windowFrame") {
           result->Success(WindowFrame());
           return;
@@ -556,6 +562,13 @@ flutter::EncodableValue FlutterWindow::ExitMiniWindow() {
   return flutter::EncodableValue(values);
 }
 
+void FlutterWindow::SetMiniAlwaysOnTop(bool enabled) {
+  mini_always_on_top_ = enabled;
+  if (!mini_) return;
+  SetWindowPos(GetHandle(), mini_always_on_top_ ? HWND_TOPMOST : HWND_NOTOPMOST,
+               0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 void FlutterWindow::SetMiniPassthrough(bool enabled) {
   if (enabled == mini_passthrough_) return;
   if (enabled && !mini_) return;
@@ -570,7 +583,9 @@ void FlutterWindow::SetMiniPassthrough(bool enabled) {
     if (!mini_had_layered_) {
       SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
     }
-    SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+    SetWindowPos(window,
+                 mini_always_on_top_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0,
+                 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     if (taskbar_) {
       taskbar_->DeleteTab(window);

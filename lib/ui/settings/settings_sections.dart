@@ -1126,7 +1126,7 @@ class SettingsSection extends StatelessWidget {
               valueListenable: windowOnTopWhilePlaying,
               builder: (context, enabled, _) => SwitchTile(
                 title: tr('播放中置顶'),
-                subtitle: tr('仅在播放时置顶窗口，暂停或停止播放后取消置顶'),
+                subtitle: tr('仅在播放时置顶窗口（含小窗），暂停或停止播放后取消置顶'),
                 value: enabled,
                 onChanged: (value) => saveSetting(
                   context,

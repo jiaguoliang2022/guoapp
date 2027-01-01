@@ -337,7 +337,7 @@ class PictureInPicture extends ChangeNotifier {
         await AppDevice.channel.invokeMethod<void>('setMiniWindow', {
           'enabled': true,
           'aspect': ratio,
-          'alwaysOnTop': miniWindowOnTop.value,
+          'alwaysOnTop': miniWindowAlwaysOnTop,
           'passthroughLabel': tr('鼠标穿透'),
           'exitLabel': tr('退出小窗'),
           if (showHint) ...{
@@ -350,10 +350,10 @@ class PictureInPicture extends ChangeNotifier {
             'extent': frame.extent.round(),
           },
         });
+        await setMiniWindowShown(true);
         if (showHint) {
           await preferences.setBool(_miniTrayHintKey, true);
         }
-        await setMiniWindowShown(true);
       } else {
         await _enterMac(ratio, frame);
       }

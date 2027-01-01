@@ -42,6 +42,7 @@ class FlutterWindow : public Win32Window {
   void RecoverStaleSurface();
   void EnterMiniWindow(double aspect, const flutter::EncodableMap& args);
   flutter::EncodableValue ExitMiniWindow();
+  void SetMiniAlwaysOnTop(bool enabled);
   void SetMiniPassthrough(bool enabled);
   void AddTrayIcon(const std::wstring& hint_title = {},
                    const std::wstring& hint_body = {});
