@@ -179,19 +179,21 @@ func (stream *nativeStreamServer) prefetchShouldYield(token string) bool {
 	return false
 }
 
-// waitPrefetchTurn 等到没有其他会话取流再继续预取；
+// waitPrefetchTurn 优先让当前播放取流；其他会话持续取流时
+// 最多等 400ms 就让预取取一小块，避免下一集预取永远轮不到。
 // ctx 到期（预取预算耗尽/取消）返回 false，已取到的部分保留。
 func (stream *nativeStreamServer) waitPrefetchTurn(ctx context.Context, token string) bool {
-	for stream.prefetchShouldYield(token) {
-		timer := time.NewTimer(60 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return false
-		case <-timer.C:
-		}
+	if !stream.prefetchShouldYield(token) {
+		return ctx.Err() == nil
 	}
-	return ctx.Err() == nil
+	timer := time.NewTimer(400 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return ctx.Err() == nil
+	}
 }
 
 func (stream *nativeStreamServer) acquirePrefetch(ctx context.Context) (func(), bool) {
