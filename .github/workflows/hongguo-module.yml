@@ -41,6 +41,7 @@ jobs:
           cache-dependency-path: native/go.sum
       - name: Sync and publish hongguo module
         env:
+          GH_TOKEN: ${{ github.token }}
           SOURCE_REPO: ${{ inputs.source_repo || 'Xanerix/guoapp' }}
           SKIP_PATCHES: ${{ inputs.skip_local_patches }}
           FORCE_SAME: ${{ inputs.force_same }}
