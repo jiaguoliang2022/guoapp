@@ -29,9 +29,10 @@ bool get _miniPinnedBySetting => switch (defaultTargetPlatform) {
   _ => true,
 };
 
-bool get miniWindowAlwaysOnTop =>
-    _miniPinnedBySetting &&
-    (!windowOnTopWhilePlaying.value || _playingOwners.isNotEmpty);
+bool get miniWindowAlwaysOnTop {
+  if (windowOnTopWhilePlaying.value) return _playingOwners.isNotEmpty;
+  return _miniPinnedBySetting;
+}
 
 bool get _shouldStayOnTop {
   if (_miniShown) return miniWindowAlwaysOnTop;
