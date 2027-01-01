@@ -199,6 +199,21 @@ def main() -> None:
     print(f"上游 {remote}，本地 {local}")
     if args.force_same and remote == local:
         print("--force-same：同版本重新提取覆盖")
+    elif not newer(remote, local) and code != (TARGET / "main.js").read_text(
+        encoding="utf-8"
+    ):
+        # 本地版本号因补丁手动升版领先上游（如本地 1.0.16、
+        # 上游 1.0.14），但上游代码已变（2027-01-01 实证：
+        # 新增小说搜索/DASH 处理且改 CRLF）。只看版本号会
+        # 永远停在旧代码，官方协议一变即失效；代码不同就
+        # 采用上游新代码，本地版本号末位 +1 发布，永不降级。
+        parts = local.lstrip("vV").split("-")[0].split("+")[0].split(".")
+        parts[-1] = str(int(parts[-1]) + 1)
+        bumped = ".".join(parts)
+        data = json.loads(manifest)
+        data["version"] = bumped
+        manifest = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        print(f"上游代码已变但版本号落后，采用新代码并升版 {local} -> {bumped}")
     elif not newer(remote, local):
         print("本地已是最新，无需同步")
         # 通道修复（310 根因）：本地版可能由手动补丁升版而

@@ -2,9 +2,9 @@
   "format": 1,
   "apis": {
     "1": {
-      "version": "1.0.16",
-      "sha256": "c8366865d5271f2e889c43cf9f9e6878d3636f405995a6d4abb0269e0b31c59e",
-      "path": "hongguo-1.0.16.zip"
+      "version": "1.0.17",
+      "sha256": "fca593cef555e2e4e754a5314e16843740d47ecd1e37d91fc20081de37a2c3eb",
+      "path": "hongguo-1.0.17.zip"
     }
   }
 }

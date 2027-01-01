@@ -231,6 +231,9 @@ def _apply_reviews(code: str) -> str:
 
 def apply(code: str) -> str:
     """对上游切出的 main.js 重放本地补丁；已含补丁则原样返回。"""
+    # 上游 2027-01-01 起 main.js 改 CRLF 换行，锚点按 LF 写，
+    # 先归一化再匹配，产出也统一 LF（与既有内置模块一致）。
+    code = code.replace("\r\n", "\n").replace("\r", "\n")
     if MARKER not in code:
         for old, new in PATCHES:
             if code.count(old) != 1:
