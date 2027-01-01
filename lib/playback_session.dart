@@ -2572,6 +2572,7 @@ class PlaybackSession extends ChangeNotifier {
     _bufferingWatchdog.reset();
     if (index != _index) {
       _online = false;
+      _hardwareDecodeReloads = 0;
       // 自动换线/换站时集号不变但下标可能变，已试记录不能清，
       // 否则会在失败线路/站点间来回跳。
       if (!autoSwitch) {
@@ -2673,6 +2674,7 @@ class PlaybackSession extends ChangeNotifier {
     _health.reset();
     _resetSkipEpisodeState();
     if (recovery == null) {
+      _hardwareDecodeReloads = 0;
       _recovery.reset();
       _playIntent = playWhenReady;
       if (index != _index || position == 0) _resetSkip();

@@ -72,17 +72,15 @@ void main() {
   });
 
   group('硬件解码掉线', () {
-    test('先见到硬解才武装，连续两次无硬解判定掉线', () {
+    test('连续两次无硬解判定掉线', () {
       final watchdog = HardwareDecodeWatchdog();
-      expect(watchdog.sample(''), isFalse);
-      expect(watchdog.sample(''), isFalse);
-      expect(watchdog.sample('d3d11va'), isFalse);
       expect(watchdog.sample(''), isFalse);
       expect(watchdog.sample(''), isTrue);
       expect(watchdog.sample(''), isFalse);
+      expect(watchdog.sample('d3d11va'), isFalse);
     });
 
-    test('恢复硬解后重新武装', () {
+    test('恢复硬解后重新计数', () {
       final watchdog = HardwareDecodeWatchdog();
       watchdog.sample('d3d11va');
       watchdog.sample('');

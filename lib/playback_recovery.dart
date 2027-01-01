@@ -142,27 +142,21 @@ class PlaybackCancelRetry {
 class HardwareDecodeWatchdog {
   static const strikes = 2;
 
-  bool _armed = false;
   int _count = 0;
 
-  void reset() {
-    _armed = false;
-    _count = 0;
-  }
+  void reset() => _count = 0;
 
-  /// 回读 mpv hwdec-current：先见到硬解才算武装（起播前的
-  /// 临时空值、本就解不了硬解的集不会误判），之后连续 2 次
-  /// 空/no/unavailable 判定掉线。
+  /// 回读 mpv hwdec-current：连续 2 次空/no/unavailable
+  /// 判定掉线。调用方只在画面已播过 2 秒后采样，起播前的
+  /// 临时空值不计入；新开集一开始就没启用硬解也必须能恢复。
   bool sample(String current) {
     final value = current.trim().toLowerCase();
     if (value.isEmpty || value == 'no' || value == 'unavailable') {
-      if (!_armed) return false;
       _count++;
       if (_count < strikes) return false;
       reset();
       return true;
     }
-    _armed = true;
     _count = 0;
     return false;
   }
