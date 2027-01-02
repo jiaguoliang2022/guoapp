@@ -26,6 +26,7 @@ import 'playback_preloader.dart';
 import 'playback_recovery.dart';
 import 'playback_skip.dart';
 import 'playback_stagger.dart';
+import 'window_on_top.dart';
 
 /// 60 帧补帧开启时写的全部 mpv 参数。
 @visibleForTesting
@@ -449,6 +450,7 @@ class PlaybackSession extends ChangeNotifier {
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
   final _recovery = PlaybackRecovery();
+  final _cancelRetry = PlaybackCancelRetry();
 
   /// 开播后台任务错峰：下一季预热/周期进度保存经它启动，
   /// 与开播 5 秒预载启动闸门错开（启动间隔预算 400ms），
@@ -472,6 +474,9 @@ class PlaybackSession extends ChangeNotifier {
   /// 持续缓冲 10 秒看门狗：健康检查每秒喂数，触发后走
   /// 现有自动换线（已试记录防循环），见 _checkHealth。
   final _bufferingWatchdog = BufferingWatchdog();
+  final _silentStall = SilentStallWatchdog();
+  final _hardwareDecode = HardwareDecodeWatchdog();
+  int _hardwareDecodeReloads = 0;
 
   /// 60 帧补帧实际状态（mpv only）：_interpolationActive 由
   /// 采样回读 mpv interpolation 属性确认，不凭开关猜；
@@ -850,13 +855,19 @@ class PlaybackSession extends ChangeNotifier {
 
   void _syncHealthTimer() {
     if (_shouldMonitorHealth) {
-      _healthTimer ??= Timer.periodic(
-        const Duration(seconds: 1),
-        (_) => _checkHealth(),
-      );
+      if (_healthTimer == null) {
+        _silentStall.reset();
+        _hardwareDecode.reset();
+        _healthTimer = Timer.periodic(
+          const Duration(seconds: 1),
+          (_) => _checkHealth(),
+        );
+      }
     } else {
       _healthTimer?.cancel();
       _healthTimer = null;
+      _silentStall.reset();
+      _hardwareDecode.reset();
       _health.reset();
       // 不监测期间（加载/暂停/后台/报错）缓冲不累计，
       // 恢复监测后从零计 10 秒，不拿旧账立刻换线。
@@ -921,10 +932,64 @@ class PlaybackSession extends ChangeNotifier {
       );
       unawaited(_recover('position_stalled_20s'));
     }
+    if (_silentStall.tick(
+      playing: player.state.playing,
+      buffering: player.state.buffering,
+      playIntent: _playIntent,
+      completed: player.state.completed,
+      position: player.state.position,
+      now: DateTime.now(),
+    )) {
+      _diary(
+        '[Play] 静默停滞检测 位置=${player.state.position.inSeconds}s '
+        '播放=${player.state.playing} 缓冲=${player.state.buffering}',
+      );
+      unawaited(_recover('silent_stall'));
+      return;
+    }
     // 补帧掉帧采样节流：健康检查 1 秒一轮，隔轮采样，
     // 属性回读不进每秒热路径。
     if (++_interpolationTick % 2 == 0) {
       unawaited(_sampleInterpolation());
+    }
+    unawaited(_sampleHardwareDecode());
+  }
+
+  /// 硬件解码掉线巡检（Windows/macOS 实测 hwdec-current 会在
+  /// 长连播中途变空、pixelformat 转 null）：掉线后整集
+  /// 1080p HEVC 软解，画面一卡一卡，退出重进才恢复。连续
+  /// 2 次回读不到硬解即恢复（软解卡住时每轮都要秒级响应，
+  /// 不能等攒满 3 次），最多 2 次；用户本就选软解或本集
+  /// 无视频轨不介入。掉线时播放器常已在缓冲/停住，不能
+  /// 要求正在播，否则卡住这段永远采不到。
+  Future<void> _sampleHardwareDecode() async {
+    if (_closed || (!Platform.isWindows && !Platform.isMacOS)) return;
+    if (store.playbackPreferences.televisionDecoder ==
+        TelevisionDecoder.software) {
+      return;
+    }
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    if (!ready || audio || player.state.completed) return;
+    if (player.state.position < const Duration(seconds: 2)) return;
+    final String current;
+    try {
+      current = await platform.getProperty('hwdec-current');
+    } catch (_) {
+      return;
+    }
+    if (_closed || player.platform != platform) return;
+    if (!_hardwareDecode.sample(current)) return;
+    if (_hardwareDecodeReloads >= 2) return;
+    _hardwareDecodeReloads++;
+    _diary('[Play] 硬件解码掉线（hwdec-current=$current），重开当前集恢复硬解');
+    final target = player.state.position;
+    // 第一次重开媒体即可；仍掉线说明播放器/输出已坏，只有
+    // 全新实例能恢复（实测退出重进才好转），改换备用播放器。
+    if (_hardwareDecodeReloads == 1) {
+      await _reopen(target);
+    } else {
+      await _reloadWithFreshPlayer(target.inMilliseconds / 1000);
     }
   }
 
@@ -996,9 +1061,12 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
   }
 
+  bool get _keepsWindowOnTop => _engaged && _playIntent && _error == null;
+
   void _notify() {
     if (_closed) return;
     _syncHealthTimer();
+    unawaited(syncWindowOnTopPlaying(this, _keepsWindowOnTop));
     notifyListeners();
     _syncMedia();
   }
@@ -2177,7 +2245,7 @@ class PlaybackSession extends ChangeNotifier {
     _localFailure = current.local;
     _loginRequired = false;
     final symptom = switch (reason) {
-      'position_stalled_20s' => tr('画面长时间没有进度'),
+      'position_stalled_20s' || 'silent_stall' => tr('画面长时间没有进度'),
       'buffering_stalled_10s' => tr('持续缓冲没有恢复'),
       'early_completion' => tr('视频提前结束'),
       'open_exception' => tr('视频打开失败'),
@@ -2494,6 +2562,7 @@ class PlaybackSession extends ChangeNotifier {
     bool applyIntro = true,
   }) async {
     if (!_usable || index < 0 || index >= detail.episodes.length) return;
+    if (recovery == null) _cancelRetry.reset();
     _queueRetryAt = DateTime(2000);
     _standbyRetryAt = DateTime(2000);
     endBoost();
@@ -2503,6 +2572,7 @@ class PlaybackSession extends ChangeNotifier {
     _bufferingWatchdog.reset();
     if (index != _index) {
       _online = false;
+      _hardwareDecodeReloads = 0;
       // 自动换线/换站时集号不变但下标可能变，已试记录不能清，
       // 否则会在失败线路/站点间来回跳。
       if (!autoSwitch) {
@@ -2604,6 +2674,7 @@ class PlaybackSession extends ChangeNotifier {
     _health.reset();
     _resetSkipEpisodeState();
     if (recovery == null) {
+      _hardwareDecodeReloads = 0;
       _recovery.reset();
       _playIntent = playWhenReady;
       if (index != _index || position == 0) _resetSkip();
@@ -2690,11 +2761,13 @@ class PlaybackSession extends ChangeNotifier {
         );
         if (!_current(ticket)) return;
         _openedIndex = index;
+        _cancelRetry.reset();
         _health.reset();
         await _applySubtitles(player, plan);
         await _setRate(_rate);
         if (!_current(ticket)) return;
         _loading = false;
+        _hardwareDecode.reset();
         _applyIntroNotice(skipIntro ? introSeconds : 0);
         final keepPlaying = _foreground && _playIntent;
         if (Platform.isIOS && startPlaying != keepPlaying) {
@@ -2722,6 +2795,18 @@ class PlaybackSession extends ChangeNotifier {
           }
           if (_current(ticket)) {
             _outroAdvancing = false;
+            final retryDelay = _diagnostic(error) == 'context canceled'
+                ? _cancelRetry.next()
+                : null;
+            if (retryDelay != null) {
+              _diary(
+                '[Play] 播放请求被取消，${retryDelay.inMilliseconds}ms 后重试',
+              );
+              unawaited(
+                _retryAfterCancel(ticket, index, position, retryDelay),
+              );
+              return;
+            }
             _diary('[Play] 无法播放：${_diagnostic(error)}');
             _loading = false;
             _localFailure = error is AppFailure && error.code == 'local_media';
@@ -2740,6 +2825,98 @@ class PlaybackSession extends ChangeNotifier {
       if (_openingVideoGeneration == ticket) _openingVideoGeneration = null;
       if (warmed != null && !installed) await _release(warmed.session);
       if (retained != null) await _release(retained!.session);
+    }
+  }
+
+  Future<void> _retryAfterCancel(
+    int ticket,
+    int index,
+    double position,
+    Duration delay,
+  ) async {
+    await Future<void>.delayed(delay);
+    if (!_current(ticket)) return;
+    await play(
+      index,
+      position: position,
+      recovery: PlaybackRecoveryAction.refresh,
+    );
+  }
+
+  /// 换一个全新播放器实例继续当前集（硬解掉线重开媒体无效时）。
+  /// Windows/macOS 主窗默认带 standby 播放器，直接互换角色：
+  /// 旧实例连视频输出一起丢给 standby 位停掉，新实例重新建
+  /// 解码/渲染输出，等效退出重进的恢复效果。没有 standby
+  /// （低内存）时退回重开媒体。
+  Future<void> _reloadWithFreshPlayer(double position) async {
+    final plan = _plan;
+    final next = _standby;
+    if (plan == null ||
+        next == null ||
+        _closed ||
+        identical(next, _player) ||
+        player.state.duration <= Duration.zero) {
+      await _reopen(Duration(milliseconds: (position * 1000).round()));
+      return;
+    }
+    // 只清预开记录，不丢播放器：_dropStandby 会停掉并释放
+    // 这个即将接管的实例。
+    _standbyExpiryTimer?.cancel();
+    _standbyExpiryTimer = null;
+    _cancelStandbyIdle();
+    _standbySeasonId = '';
+    _standbyPlan = null;
+    _standbyIndex = -1;
+    _standbyIntroSeconds = 0;
+    _standbyOpen = false;
+    final ticket = ++_generation;
+    final previous = _player;
+    final volume = previous.state.volume;
+    _seekSequence++;
+    _seekWatchdog?.cancel();
+    _pendingError = false;
+    _errorTimer?.cancel();
+    _health.reset();
+    _hardwareDecode.reset();
+    _videoOutputSession = '';
+    _player = next;
+    _standby = previous;
+    _resumePosition = position;
+    _openedIndex = _index;
+    _acceptErrors = true;
+    _bind();
+    _notify();
+    final stopping = previous.stop().catchError((Object _) {});
+    try {
+      await _configure(next, plan);
+      if (!_current(ticket)) return;
+      await _limitCache(next, !_engaged);
+      await _prepareVolumeMax(next);
+      await next.setVolume(clampVolume(volume, boost: volumeBoost));
+      await next.open(
+        Media(
+          _mediaUrl(next, plan),
+          httpHeaders: plan.headers,
+          start: position > 0
+              ? Duration(milliseconds: (position * 1000).round())
+              : null,
+          extras: _mediaExtras(
+            'ep:$_index:${++_queueSequence}',
+            detail.drama,
+            detail.episodes[_index],
+            plan: plan,
+          ),
+        ),
+        play: _foreground && _playIntent,
+      );
+      if (!_current(ticket)) return;
+      await _applySubtitles(next, plan);
+      _openedIndex = _index;
+      _health.reset();
+    } catch (_) {
+      if (_current(ticket)) _queueRecovery('open_exception');
+    } finally {
+      await stopping;
     }
   }
 
@@ -4264,6 +4441,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _disposeSession() async {
     final progress = saveProgress();
     _closed = true;
+    unawaited(syncWindowOnTopPlaying(this, false));
     skipNotice.dispose();
     _generation++;
     store.removeListener(_accessChanged);

@@ -201,6 +201,12 @@ bool FlutterWindow::OnCreate() {
           result->Success();
           return;
         }
+        if (call.method_name() == "setMiniAlwaysOnTop") {
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          SetMiniAlwaysOnTop(args && BoolArgument(*args, "enabled"));
+          result->Success();
+          return;
+        }
         if (call.method_name() == "windowFrame") {
           result->Success(WindowFrame());
           return;
@@ -217,6 +223,11 @@ bool FlutterWindow::OnCreate() {
         if (call.method_name() == "setBossKey") {
           result->Success(flutter::EncodableValue(SetBossKey(
               std::get_if<flutter::EncodableMap>(call.arguments()))));
+          return;
+        }
+        if (call.method_name() == "toggleMaximize") {
+          ToggleMaximized();
+          result->Success();
           return;
         }
         if (call.method_name() == "setMiniEdgeSnap") {
@@ -551,6 +562,13 @@ flutter::EncodableValue FlutterWindow::ExitMiniWindow() {
   return flutter::EncodableValue(values);
 }
 
+void FlutterWindow::SetMiniAlwaysOnTop(bool enabled) {
+  mini_always_on_top_ = enabled;
+  if (!mini_) return;
+  SetWindowPos(GetHandle(), mini_always_on_top_ ? HWND_TOPMOST : HWND_NOTOPMOST,
+               0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 void FlutterWindow::SetMiniPassthrough(bool enabled) {
   if (enabled == mini_passthrough_) return;
   if (enabled && !mini_) return;
@@ -565,7 +583,9 @@ void FlutterWindow::SetMiniPassthrough(bool enabled) {
     if (!mini_had_layered_) {
       SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
     }
-    SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+    SetWindowPos(window,
+                 mini_always_on_top_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0,
+                 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     if (taskbar_) {
       taskbar_->DeleteTab(window);
@@ -770,6 +790,7 @@ void FlutterWindow::ToggleHidden() {
     if (device_channel_) device_channel_->InvokeMethod("bossKeyHidden", nullptr);
     RemoveTrayIcon();
     ShowWindow(window, SW_HIDE);
+    SyncWindowVisibility();
     return;
   }
   if (mini_ && mini_passthrough_) {
@@ -782,9 +803,30 @@ void FlutterWindow::ToggleHidden() {
   }
   ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
   SetForegroundWindow(window);
+  SyncWindowVisibility();
   if (mini_) {
     AddTrayIcon();
   }
+}
+
+void FlutterWindow::ToggleMaximized() {
+  HWND window = GetHandle();
+  if (!IsWindowVisible(window) || mini_ || fullscreen_) return;
+  ShowWindow(window,
+             IsZoomed(window) || IsIconic(window) ? SW_RESTORE
+                                                   : SW_SHOWMAXIMIZED);
+  SetForegroundWindow(window);
+}
+
+void FlutterWindow::SyncWindowVisibility() {
+  HWND window = GetHandle();
+  if (!window || !device_channel_) return;
+  const bool visible = IsWindowVisible(window) && !IsIconic(window);
+  if (visible == window_visible_) return;
+  window_visible_ = visible;
+  device_channel_->InvokeMethod(
+      "windowVisibilityChanged",
+      std::make_unique<flutter::EncodableValue>(visible));
 }
 
 void FlutterWindow::KeepMiniAspect(WPARAM edge, RECT* frame) {
@@ -867,6 +909,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       size_move_moving_notified_ = true;
     }
   }
+
+  SyncWindowVisibility();
 
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_ && forward_to_plugins) {

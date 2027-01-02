@@ -16,6 +16,7 @@ import 'boss_key.dart';
 import 'crash_reporter.dart';
 import 'core_bridge.dart';
 import 'diary_service.dart';
+import 'desktop_window_visibility.dart';
 import 'image_cache_budget.dart';
 import 'local_files.dart';
 import 'local_resources.dart';
@@ -72,8 +73,7 @@ Future<void> main() async {
     enablePortableData();
     if (portableDataPath == null) await migrateWindowsData();
     await windowManager.ensureInitialized();
-    // Windows 启动设最小尺寸（此前只有 mac/linux 与小窗
-    // 恢复时设，315 统一 720×480）；记住的窗口大小照常恢复。
+    // Windows 启动设最小尺寸；记住的窗口大小照常恢复。
     try {
       await windowManager.setMinimumSize(desktopMinimumSize);
     } catch (_) {}
@@ -104,6 +104,7 @@ Future<void> main() async {
     await Future.wait([
       restoreWindowOnTop(),
       if (Platform.isWindows || Platform.isMacOS) restoreBossKey(),
+      if (Platform.isWindows || Platform.isMacOS) restoreWindowMaximizeKey(),
       if (Platform.isWindows) restoreMiniEdgeSnap(),
     ]);
   }
@@ -222,9 +223,10 @@ class _AppBootstrapState extends State<AppBootstrap>
     DiaryService.add('[App] 生命周期：${state.name}');
     // 切后台/退出上传：指纹未变直接跳过，失败不阻塞，
     // 状态在设置「数据中心」里可见。
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.detached) {
+    if ((state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.detached) &&
+        !desktopAppVisible(state)) {
       unawaited(SyncService.instance.pushOnBackground());
     }
     if (state == AppLifecycleState.resumed) {

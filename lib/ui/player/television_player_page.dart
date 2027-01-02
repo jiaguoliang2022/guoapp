@@ -25,6 +25,7 @@ import 'danmaku_overlay.dart';
 import 'danmaku_settings.dart';
 import 'episode_order.dart';
 import 'fade_presence.dart';
+import 'mini_player.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
 import 'playback_state_badge.dart';
@@ -526,7 +527,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _session.setForeground(state == AppLifecycleState.resumed);
+    _session.setForeground(
+      widget.pcMode ? playerVisible(state) : state == AppLifecycleState.resumed,
+    );
   }
 
   void _changed() {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -13,6 +14,7 @@ import '../app_flavor.dart';
 import '../app_language.dart';
 import '../background_downloads.dart';
 import '../background_playback.dart';
+import '../boss_key.dart';
 import '../content_translation.dart';
 import '../core_bridge.dart';
 import '../local_resources.dart'
@@ -24,6 +26,7 @@ import '../local_resources.dart'
         scanContainsLocalScript,
         writeLocalResourceFile;
 import '../local_store.dart';
+import '../picture_in_picture.dart';
 import '../remote/remote_protocol.dart'
     show ScriptAlreadyExists, preserveDisplayModeInBackup, scriptPushIsPython;
 import '../remote/lan_merge.dart' show LanMergeOutcome;
@@ -269,6 +272,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     // 本 handler 在 App 启动时最先注册，播放页后注册，
     // 硬件键按注册序分发，自救先行。
     HardwareKeyboard.instance.addHandler(_rescueRemoteHardwareKey);
+    HardwareKeyboard.instance.addHandler(_windowMaximizeShortcut);
     _loadSystemColor();
   }
 
@@ -285,6 +289,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     _backgroundPlayback.dispose();
     FocusManager.instance.removeListener(_rememberFocus);
     HardwareKeyboard.instance.removeHandler(_rescueRemoteHardwareKey);
+    HardwareKeyboard.instance.removeHandler(_windowMaximizeShortcut);
     FocusManager.instance
       ..removeEarlyKeyEventHandler(_keyboardModality)
       ..removeEarlyKeyEventHandler(_blockKeyboardFocus)
@@ -443,6 +448,25 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     // 平板播放页还会处理同一键（方向键调音量/快进、空格
     // 暂停、回车翻全屏），与切形态双重动作。
     PlayerKeyClaim.claim(event);
+    return true;
+  }
+
+  bool _windowMaximizeShortcut(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    if (defaultTargetPlatform != TargetPlatform.windows &&
+        defaultTargetPlatform != TargetPlatform.macOS) {
+      return false;
+    }
+    if (PictureInPicture.instance.shown || focusedTextField() != null) {
+      return false;
+    }
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+      return false;
+    }
+    if (!windowMaximizeShortcutMatches(event)) return false;
+    PlayerKeyClaim.claim(event);
+    unawaited(toggleWindowMaximized());
     return true;
   }
 

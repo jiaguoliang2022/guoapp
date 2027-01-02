@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'desktop_window_visibility.dart';
 import 'playback_session.dart';
 import 'ui/player/playback_handle.dart';
 
@@ -116,9 +117,7 @@ class BackgroundPlaybackController extends ChangeNotifier {
   }
 
   void syncAppLifecycle(AppLifecycleState state) {
-    _appVisible =
-        state == AppLifecycleState.resumed ||
-        state == AppLifecycleState.inactive;
+    _appVisible = desktopAppVisible(state);
     final current = _handle;
     if (current == null) return;
     current.session.setForeground(_appVisible);

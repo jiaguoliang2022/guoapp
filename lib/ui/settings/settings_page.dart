@@ -439,9 +439,9 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingsGroup.danmaku => tr('字号、颜色、显示区域与屏蔽词'),
       SettingsGroup.bindings =>
         Platform.isWindows
-            ? tr('老板键、小窗贴边与播放器键位')
+            ? tr('老板键、窗口最大化、小窗贴边与播放器键位')
             : Platform.isMacOS
-            ? tr('老板键与播放器键位')
+            ? tr('老板键、窗口最大化与播放器键位')
             : tr('播放器键位与鼠标控制'),
       SettingsGroup.download =>
         Platform.isAndroid ? tr('默认画质、同时下载数量、自动导出') : tr('默认画质、VIP 集、同时下载数量'),

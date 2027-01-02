@@ -10,14 +10,21 @@ class BossKeyTile extends StatelessWidget {
   const BossKeyTile({super.key});
 
   Future<void> _choose(BuildContext context) async {
-    await suspendBossKey();
-    if (!context.mounted) return resumeBossKey();
-    final choice = await showDialog<({BossKey? key})>(
-      context: context,
-      builder: (context) => const _BossKeyDialog(),
-    );
-    if (choice == null || !context.mounted) return resumeBossKey();
-    await saveSetting(context, () => setBossKey(choice.key));
+    await suspendDesktopHotKeys();
+    try {
+      final choice = await showDialog<({BossKey? key})>(
+        context: context,
+        builder: (context) => _HotKeyDialog(
+          title: tr('老板键'),
+          current: bossKey.value,
+        ),
+      );
+      if (choice != null && context.mounted) {
+        await saveSetting(context, () => setBossKey(choice.key));
+      }
+    } finally {
+      await resumeDesktopHotKeys();
+    }
   }
 
   @override
@@ -60,14 +67,80 @@ class BossKeySwitchTile extends StatelessWidget {
   );
 }
 
-class _BossKeyDialog extends StatefulWidget {
-  const _BossKeyDialog();
+class WindowMaximizeKeyTile extends StatelessWidget {
+  const WindowMaximizeKeyTile({super.key});
+
+  Future<void> _choose(BuildContext context) async {
+    await suspendDesktopHotKeys();
+    try {
+      final choice = await showDialog<({BossKey? key})>(
+        context: context,
+        builder: (context) => _HotKeyDialog(
+          title: tr('最大化 / 向下还原'),
+          current: windowMaximizeKey.value,
+        ),
+      );
+      if (choice != null && context.mounted) {
+        await saveSetting(context, () => setWindowMaximizeKey(choice.key));
+      }
+    } finally {
+      await resumeDesktopHotKeys();
+    }
+  }
 
   @override
-  State<_BossKeyDialog> createState() => _BossKeyDialogState();
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([windowMaximizeKey, windowMaximizeKeyEnabled]),
+    builder: (context, _) {
+      final value = windowMaximizeKey.value;
+      return SettingsTile(
+        title: tr('最大化 / 向下还原'),
+        subtitle: value != null && !windowMaximizeKeyEnabled.value
+            ? tr('已关闭，可用下方开关重新开启')
+            : tr('仅在糖果窗口处于活动状态时，按下快捷键切换最大化与还原'),
+        value: value?.label ?? tr('未设置'),
+        onTap: () => _choose(context),
+      );
+    },
+  );
 }
 
-class _BossKeyDialogState extends State<_BossKeyDialog> {
+class WindowMaximizeKeySwitchTile extends StatelessWidget {
+  const WindowMaximizeKeySwitchTile({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([windowMaximizeKey, windowMaximizeKeyEnabled]),
+    builder: (context, _) {
+      final value = windowMaximizeKey.value;
+      return SwitchTile(
+        title: tr('启用窗口最大化快捷键'),
+        subtitle: value == null
+            ? tr('先设置上方「最大化 / 向下还原」快捷键，再开启')
+            : tr('窗口快捷键：{0}，仅在糖果窗口处于活动状态时生效', [value.label]),
+        value: value != null && windowMaximizeKeyEnabled.value,
+        onChanged: value == null
+            ? null
+            : (enabled) => saveSetting(
+                context,
+                () => setWindowMaximizeKeyEnabled(enabled),
+              ),
+      );
+    },
+  );
+}
+
+class _HotKeyDialog extends StatefulWidget {
+  const _HotKeyDialog({required this.title, required this.current});
+
+  final String title;
+  final BossKey? current;
+
+  @override
+  State<_HotKeyDialog> createState() => _HotKeyDialogState();
+}
+
+class _HotKeyDialogState extends State<_HotKeyDialog> {
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     final value = BossKey.fromEvent(event);
     if (value == null) return KeyEventResult.ignored;
@@ -77,12 +150,12 @@ class _BossKeyDialogState extends State<_BossKeyDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final current = bossKey.value;
+    final current = widget.current;
     return Focus(
       autofocus: true,
       onKeyEvent: _onKey,
       child: AlertDialog(
-        title: Text(tr('老板键')),
+        title: Text(widget.title),
         content: Text(
           [
             tr('按下新的快捷键：字母、数字或 F1~F12，可搭配修饰键。'),

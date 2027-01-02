@@ -59,6 +59,37 @@ void main() {
     });
   });
 
+  group('取消重试', () {
+    test('三次递增退避后停止，成功后重置', () {
+      final retry = PlaybackCancelRetry();
+      expect(retry.next(), const Duration(milliseconds: 350));
+      expect(retry.next(), const Duration(milliseconds: 700));
+      expect(retry.next(), const Duration(milliseconds: 1050));
+      expect(retry.next(), isNull);
+      retry.reset();
+      expect(retry.next(), const Duration(milliseconds: 350));
+    });
+  });
+
+  group('硬件解码掉线', () {
+    test('连续两次无硬解判定掉线', () {
+      final watchdog = HardwareDecodeWatchdog();
+      expect(watchdog.sample(''), isFalse);
+      expect(watchdog.sample(''), isTrue);
+      expect(watchdog.sample(''), isFalse);
+      expect(watchdog.sample('d3d11va'), isFalse);
+    });
+
+    test('恢复硬解后重新计数', () {
+      final watchdog = HardwareDecodeWatchdog();
+      watchdog.sample('d3d11va');
+      watchdog.sample('');
+      watchdog.sample('d3d11va');
+      expect(watchdog.sample(''), isFalse);
+      expect(watchdog.sample(''), isTrue);
+    });
+  });
+
   group('自动换站候选', () {
     Drama drama(String source, String id) =>
         Drama(id: id, source: source, title: '演示剧');

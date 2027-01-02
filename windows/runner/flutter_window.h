@@ -42,6 +42,7 @@ class FlutterWindow : public Win32Window {
   void RecoverStaleSurface();
   void EnterMiniWindow(double aspect, const flutter::EncodableMap& args);
   flutter::EncodableValue ExitMiniWindow();
+  void SetMiniAlwaysOnTop(bool enabled);
   void SetMiniPassthrough(bool enabled);
   void AddTrayIcon(const std::wstring& hint_title = {},
                    const std::wstring& hint_body = {});
@@ -52,6 +53,8 @@ class FlutterWindow : public Win32Window {
   bool SetWindowFrame(const flutter::EncodableMap& args);
   bool SetBossKey(const flutter::EncodableMap* args);
   void ToggleHidden();
+  void ToggleMaximized();
+  void SyncWindowVisibility();
 
   // The project to run.
   flutter::DartProject project_;
@@ -88,6 +91,7 @@ class FlutterWindow : public Win32Window {
   LONG style_before_mini_ = 0;
   WINDOWPLACEMENT placement_before_mini_{};
   mini_edge_snap::Controller edge_snap_;
+  bool window_visible_ = true;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

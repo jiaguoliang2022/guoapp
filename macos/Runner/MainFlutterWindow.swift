@@ -50,6 +50,17 @@ private func toggleHidden() {
   }
 }
 
+private func toggleMaximized() {
+  guard let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.canBecomeMain }),
+        window.isVisible, !window.styleMask.contains(.fullScreen) else { return }
+  if window.isMiniaturized {
+    window.deminiaturize(nil)
+  } else {
+    window.zoom(nil)
+  }
+  NSApp.activate(ignoringOtherApps: true)
+}
+
 private func setBossKey(_ args: [String: Any]?) -> Bool {
   if let ref = bossKeyRef {
     UnregisterEventHotKey(ref)
@@ -70,9 +81,9 @@ private func setBossKey(_ args: [String: Any]?) -> Bool {
   if args["alt"] as? Bool == true { modifiers |= UInt32(optionKey) }
   if args["shift"] as? Bool == true { modifiers |= UInt32(shiftKey) }
   if args["meta"] as? Bool == true { modifiers |= UInt32(cmdKey) }
-  let id = EventHotKeyID(signature: OSType(0x444A424B), id: 1)
+  let hotKeyID = EventHotKeyID(signature: OSType(0x444A424B), id: 1)
   return RegisterEventHotKey(
-    UInt32(code), modifiers, id, GetApplicationEventTarget(), 0, &bossKeyRef) == noErr
+    UInt32(code), modifiers, hotKeyID, GetApplicationEventTarget(), 0, &bossKeyRef) == noErr
 }
 
 class MainFlutterWindow: NSWindow {
@@ -129,6 +140,11 @@ class MainFlutterWindow: NSWindow {
       }
       if call.method == "setBossKey" {
         result(setBossKey(call.arguments as? [String: Any]))
+        return
+      }
+      if call.method == "toggleMaximize" {
+        toggleMaximized()
+        result(nil)
         return
       }
       guard call.method == "systemProxy" else {

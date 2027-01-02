@@ -159,6 +159,25 @@ func (stream *nativeStreamServer) sessionServing(token string) bool {
 	return stream.activeServes[token] > 0
 }
 
+func (stream *nativeStreamServer) currentServeToken() string {
+	stream.serveMu.Lock()
+	defer stream.serveMu.Unlock()
+	for token, active := range stream.activeServes {
+		if active > 0 {
+			return token
+		}
+	}
+	var current string
+	var latest time.Time
+	for token, ended := range stream.lastServeEnds {
+		if ended.After(latest) {
+			latest = ended
+			current = token
+		}
+	}
+	return current
+}
+
 // prefetchShouldYield 其他会话正在被播放器取流（或刚取完
 // 一个分片、马上会取下一个）时预取应让路：当前集缓冲健康
 // 优先于下一集提前量。250ms 宽限覆盖分片之间的取流间隙。
@@ -179,10 +198,23 @@ func (stream *nativeStreamServer) prefetchShouldYield(token string) bool {
 	return false
 }
 
-// waitPrefetchTurn 等到没有其他会话取流再继续预取；
-// ctx 到期（预取预算耗尽/取消）返回 false，已取到的部分保留。
+func (stream *nativeStreamServer) otherSessionServing(token string) bool {
+	stream.serveMu.Lock()
+	defer stream.serveMu.Unlock()
+	for other, active := range stream.activeServes {
+		if other != token && active > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// waitPrefetchTurn 优先让当前播放取流；其他会话持续取流时
+// 严格让路，只有分片间短暂间隙最多等 400ms 就取一小块，
+// 避免下一集预取永远轮不到。ctx 到期（预取预算耗尽/取消）
+// 返回 false，已取到的部分保留。
 func (stream *nativeStreamServer) waitPrefetchTurn(ctx context.Context, token string) bool {
-	for stream.prefetchShouldYield(token) {
+	for stream.otherSessionServing(token) {
 		timer := time.NewTimer(60 * time.Millisecond)
 		select {
 		case <-ctx.Done():
@@ -191,7 +223,17 @@ func (stream *nativeStreamServer) waitPrefetchTurn(ctx context.Context, token st
 		case <-timer.C:
 		}
 	}
-	return ctx.Err() == nil
+	if !stream.prefetchShouldYield(token) {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(400 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return ctx.Err() == nil
+	}
 }
 
 func (stream *nativeStreamServer) acquirePrefetch(ctx context.Context) (func(), bool) {
@@ -215,6 +257,7 @@ func (stream *nativeStreamServer) acquirePrefetch(ctx context.Context) (func(), 
 // 播放列表/密钥/初始化段不淘汰（体积小且切集起播依赖）。
 // 被淘汰分片只清 data，address 保留，回跳时重新向上游取。
 func (stream *nativeStreamServer) enforceDataBudget(budget int64, keepToken, keepID string) {
+	playToken := stream.currentServeToken()
 	type candidate struct {
 		token     string
 		id        string
@@ -245,6 +288,9 @@ func (stream *nativeStreamServer) enforceDataBudget(budget int64, keepToken, kee
 					continue
 				}
 				if token == keepToken && id == keepID {
+					continue
+				}
+				if token == playToken && !asset.served {
 					continue
 				}
 				entry := candidate{

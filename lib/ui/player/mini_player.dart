@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../app_language.dart';
+import '../../desktop_window_visibility.dart';
 import '../../picture_in_picture.dart';
 import '../../desktop_player_bindings.dart';
 import '../../playback_session.dart';
@@ -17,10 +18,7 @@ import 'player_video.dart';
 import 'player_input.dart';
 
 bool playerVisible(AppLifecycleState? state) =>
-    state == null ||
-    state == AppLifecycleState.resumed ||
-    state == AppLifecycleState.inactive ||
-    PictureInPicture.instance.active;
+    desktopAppVisible(state) || PictureInPicture.instance.active;
 
 Widget _video(PlaybackHandle handle) => PlayerVideo(
   key: ValueKey(handle.session.player),

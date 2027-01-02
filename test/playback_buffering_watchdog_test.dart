@@ -80,6 +80,62 @@ void main() {
     });
   });
 
+  group('静默停滞看门狗', () {
+    final t0 = DateTime(2026, 12, 30, 8);
+
+    bool tick(
+      SilentStallWatchdog watchdog,
+      int seconds, {
+      bool playing = false,
+      bool buffering = false,
+      bool playIntent = true,
+      bool completed = false,
+      int positionSeconds = 30,
+    }) => watchdog.tick(
+      playing: playing,
+      buffering: buffering,
+      playIntent: playIntent,
+      completed: completed,
+      position: Duration(seconds: positionSeconds),
+      now: t0.add(Duration(seconds: seconds)),
+    );
+
+    test('有播放意图但既不播也不缓冲满 8 秒触发一次', () {
+      final watchdog = SilentStallWatchdog();
+      for (var second = 0; second < 8; second++) {
+        expect(tick(watchdog, second), isFalse, reason: '第 $second 秒');
+      }
+      expect(tick(watchdog, 8), isTrue);
+      expect(tick(watchdog, 9), isFalse);
+    });
+
+    test('用户暂停/已播完/正常在播不累计', () {
+      final watchdog = SilentStallWatchdog();
+      for (var second = 0; second < 20; second++) {
+        expect(tick(watchdog, second, playIntent: false), isFalse);
+        expect(tick(watchdog, second, completed: true), isFalse);
+        expect(tick(watchdog, second, playing: true), isFalse);
+        expect(tick(watchdog, second, buffering: true), isFalse);
+      }
+      for (var second = 20; second < 28; second++) {
+        expect(tick(watchdog, second), isFalse);
+      }
+      expect(tick(watchdog, 28), isTrue);
+    });
+
+    test('位置推进重新计时', () {
+      final watchdog = SilentStallWatchdog();
+      for (var second = 0; second < 7; second++) {
+        expect(tick(watchdog, second), isFalse);
+      }
+      expect(tick(watchdog, 7, positionSeconds: 31), isFalse);
+      for (var second = 8; second < 15; second++) {
+        expect(tick(watchdog, second, positionSeconds: 31), isFalse);
+      }
+      expect(tick(watchdog, 15, positionSeconds: 31), isTrue);
+    });
+  });
+
   group('预开下一集节流门', () {
     bool allowed({
       int aheadMs = 0,

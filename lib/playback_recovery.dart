@@ -83,6 +83,85 @@ class BufferingWatchdog {
   }
 }
 
+class SilentStallWatchdog {
+  static const timeout = Duration(seconds: 8);
+
+  DateTime? _since;
+  Duration? _position;
+  bool _fired = false;
+
+  void reset() {
+    _since = null;
+    _position = null;
+    _fired = false;
+  }
+
+  bool tick({
+    required bool playing,
+    required bool buffering,
+    required bool playIntent,
+    required bool completed,
+    required Duration position,
+    required DateTime now,
+  }) {
+    if (!playIntent || completed || playing || buffering) {
+      reset();
+      return false;
+    }
+    if (_position != position) {
+      _position = position;
+      _since = now;
+      _fired = false;
+      return false;
+    }
+    if (_fired) return false;
+    _since ??= now;
+    if (now.difference(_since!) >= timeout) {
+      _fired = true;
+      return true;
+    }
+    return false;
+  }
+}
+
+class PlaybackCancelRetry {
+  static const maxAttempts = 3;
+  static const step = Duration(milliseconds: 350);
+
+  int _attempts = 0;
+
+  void reset() => _attempts = 0;
+
+  Duration? next() {
+    if (_attempts >= maxAttempts) return null;
+    _attempts++;
+    return step * _attempts;
+  }
+}
+
+class HardwareDecodeWatchdog {
+  static const strikes = 2;
+
+  int _count = 0;
+
+  void reset() => _count = 0;
+
+  /// 回读 mpv hwdec-current：连续 2 次空/no/unavailable
+  /// 判定掉线。调用方只在画面已播过 2 秒后采样，起播前的
+  /// 临时空值不计入；新开集一开始就没启用硬解也必须能恢复。
+  bool sample(String current) {
+    final value = current.trim().toLowerCase();
+    if (value.isEmpty || value == 'no' || value == 'unavailable') {
+      _count++;
+      if (_count < strikes) return false;
+      reset();
+      return true;
+    }
+    _count = 0;
+    return false;
+  }
+}
+
 /// 预开下一集的节流门（305）：当前集缓冲领先 ≥8 秒才预开
 /// （standby 预开/队列入队），不与当前集抢带宽。例外：
 /// 本地集不占带宽、缓冲领先上报不可信的播放器（iOS mpv

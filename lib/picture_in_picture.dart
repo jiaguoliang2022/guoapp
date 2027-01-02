@@ -28,10 +28,7 @@ typedef IOSPictureInPicturePlayback = ({
   double rate,
 });
 
-/// 桌面主窗最小尺寸（315）：原 960×640 小窗缩不下去，
-/// 与全屏观感接近；降到 720×480 让小窗真小，栅格随宽
-/// 减列重排（pcTvGridColumns），不挤压。
-const desktopMinimumSize = Size(720, 480);
+const desktopMinimumSize = Size(50, 50);
 const _miniExtent = 480.0;
 const _miniTrayHintKey = 'miniTrayHintShown';
 
@@ -340,7 +337,7 @@ class PictureInPicture extends ChangeNotifier {
         await AppDevice.channel.invokeMethod<void>('setMiniWindow', {
           'enabled': true,
           'aspect': ratio,
-          'alwaysOnTop': miniWindowOnTop.value,
+          'alwaysOnTop': miniWindowAlwaysOnTop,
           'passthroughLabel': tr('鼠标穿透'),
           'exitLabel': tr('退出小窗'),
           if (showHint) ...{
@@ -353,6 +350,7 @@ class PictureInPicture extends ChangeNotifier {
             'extent': frame.extent.round(),
           },
         });
+        await setMiniWindowShown(true);
         if (showHint) {
           await preferences.setBool(_miniTrayHintKey, true);
         }
@@ -362,6 +360,7 @@ class PictureInPicture extends ChangeNotifier {
     } catch (_) {
       _window = false;
       _windowPassthrough = false;
+      await setMiniWindowShown(false);
       notifyListeners();
     }
   }
@@ -406,7 +405,7 @@ class PictureInPicture extends ChangeNotifier {
       windowButtonVisibility: false,
     );
     await windowManager.setMinimumSize(const Size(120, 120));
-    await windowManager.setAlwaysOnTop(true);
+    await setMiniWindowShown(true);
     await windowManager.setAspectRatio(ratio);
     final size = _miniSize(ratio, frame?.extent ?? _miniExtent);
     if (frame != null) {
@@ -469,18 +468,17 @@ class PictureInPicture extends ChangeNotifier {
         frame = await _exitMac();
       }
     } catch (_) {}
-    await applyWindowOnTop();
-    await WidgetsBinding.instance.endOfFrame;
     _window = false;
     _windowPassthrough = false;
     _windowRatio = null;
+    await setMiniWindowShown(false);
+    await WidgetsBinding.instance.endOfFrame;
     notifyListeners();
     return frame;
   }
 
   Future<MiniWindowFrame> _exitMac() async {
     final bounds = await windowManager.getBounds();
-    await windowManager.setAlwaysOnTop(false);
     await windowManager.setAspectRatio(0);
     await windowManager.setTitleBarStyle(TitleBarStyle.normal);
     await windowManager.setMinimumSize(desktopMinimumSize);
